@@ -11,7 +11,12 @@ chk() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1（期望 $3，实际 $2�
 MOD=$(cd "$(dirname "$0")/.." && pwd)
 MU=/data/adb/modules_update/quickcharge
 
-up() { u=$(cut -d. -f1 /proc/uptime 2>/dev/null); case "$u" in ''|*[!0-9]*) u=100 ;; esac; printf '%s' "$u"; }
+# 时钟固定成一个足够大的值，不读 /proc/uptime。
+# CI runner 刚启动时 uptime 只有几秒，「300 秒前的心跳」会写成负数，被
+# sd_hb_age 当成「没有心跳记录 → 刚启动」——同一份用例在开发机绿、在 CI 红。
+# 单元测试不该依赖宿主跑了多久；qc_up / sd_now_up 在 run_sh 里一起替换。
+UP=${QC_TEST_UPTIME:-10000}
+up() { printf '%s' "$UP"; }
 
 setup() {
     stop_daemon
@@ -37,11 +42,18 @@ stop_daemon() {
 }
 
 hb() {  # $1=多少秒前的心跳
-    printf '%s %s\n' "$(( $(up) - $1 ))" "${D_PID:-$$}" >"$BASE/data/run/hb"
+    t=$(( UP - $1 ))
+    [ "$t" -lt 0 ] && t=0
+    printf '%s %s\n' "$t" "${D_PID:-$$}" >"$BASE/data/run/hb"
 }
 
 run_sh() {
-    SD_DATA=$BASE/data MODDIR=$MOD sh -c '. "$MODDIR/lib/qc.sh"; sd_state_load; '"$1" 2>/dev/null
+    SD_DATA=$BASE/data MODDIR=$MOD QC_TEST_UPTIME=$UP sh -c '
+        . "$MODDIR/lib/qc.sh"
+        qc_up() { printf "%s" "${QC_TEST_UPTIME:-10000}"; }
+        sd_now_up() { _sd_rv=$(qc_up); }
+        sd_state_load
+        '"$1" 2>/dev/null
 }
 state() { run_sh 'sd_module_state; printf "%s" "$_sd_ms"'; }
 why()   { run_sh 'sd_module_state; printf "%s" "$_sd_ms_why"'; }
