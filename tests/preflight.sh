@@ -155,8 +155,18 @@ hasq "$A/lib" "qc_phase_boot" "phase 判据认 boot_id"
 has  "$A/post-fs-data.sh" "boot=%s" "post-fs-data 落痕带 boot_id"
 nhasq "$A/lib" 'up" -le 600' "旧格式不再按 600 秒收紧"
 hasq "$A/lib" "sd_scr_node_bad" "写入失败的节点进 bad 并轮换"
-has  "$A/service.sh" "_mnt_n" "产物为 0 且清单有记录才重建"
 hasq "$A/lib" 'del "/$rel"' "NoMount 逐条 nm del 后再 add"
+
+# 3.2.4：真机日志里 post-fs-data 打着「执行 rebuild 重建」却什么都没做，
+# service 的兜底又被 mounts.list 条件挡住 —— NoMount 模式下它恒为空，于是
+# 每次开机 0 挂载，用户只能手点「重挂」。守卫盯四件事：空判据数文件而不是
+# 目录项、mount 自己会重建、守护会兜底、env 里有产物数可对照。
+hasq "$A/lib" "sd_ovr_file_count" "覆盖层空判据按文件数（目录残骸不算）"
+hasq "$A/lib" "sd_mount_watch" "有守护侧覆盖层兜底"
+has  "$A/service.sh" "sd_mount_watch" "守护循环接了 sd_mount_watch"
+nhas "$A/service.sh" "_mnt_n" "兜底不再依赖恒空的 mounts.list"
+hasq "$A/lib" "已按镜像目录复原" "nm.list 丢了能按镜像复原"
+hasq "$A/lib" '产物=$_ovn' "env phase 行带产物数"
 
 # 3.2.2：PMS110 上 10 个 AOSP 候选一个都不存在，fcc 直接判 none，亮屏快充
 # 整条路径放弃；而 ColorOS 15/16 的节点叫 bcc_current / normal_current_now。

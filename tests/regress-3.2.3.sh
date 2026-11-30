@@ -84,13 +84,23 @@ ckhas "env 行不再出现空括号" "alive=no(0/2" "$out"
 ckhas "env 行带原因" "没有本模块的挂载" "$out"
 
 # --------------------------------------------- 3. 产物为 0 时点名并说明原因
-rm -f "$MOD"/files/* 2>/dev/null
+# 3.2.4 起这里会真的重建（3.2.3 只打了一句「执行 rebuild 重建」），所以先把
+# 扫描目录指向一个空目录：本机确实没有可改写配置时，重建结果仍是 0，此时
+# 不能写 mounts.list、也不能假装挂上了。
+rm -rf "$MOD/files"; mkdir -p "$MOD/files/vendor/etc"
 printf 'old-fingerprint\n' >"$SD_BUILT"
+mkdir -p "$T/cfg-empty"
+_cfg_bak=$SD_CFG_DIRS
+SD_CFG_DIRS="$T/cfg-empty"
+rm -f "$SD_RUN/ovr.try"
 : >"$SD_DATA/log.txt"
 sd_mount_overrides >/dev/null 2>&1
 lg=$(cat "$SD_DATA/log.txt" 2>/dev/null)
 ckhas "空产物：报「产物为 0」" "覆盖层产物为 0" "$lg"
+ckhas "空产物：真的去重建了" "重建覆盖层" "$lg"
+ckhas "空产物：重建后仍空要说明" "没有可覆盖的配置" "$lg"
 ck "空产物：不写 mounts.list" 0 "$(wc -c <"$SD_MOUNTS" 2>/dev/null | tr -d ' ')"
+SD_CFG_DIRS=$_cfg_bak
 
 # ------------------------------------------------- 4. NoMount 走 nm add 注入
 mkdir -p "$NMROOT/bin"

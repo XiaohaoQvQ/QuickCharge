@@ -112,9 +112,13 @@ if [ "$(sd_state_get overrides_off 0)" = 1 ]; then
 fi
 
 need=0
-if [ ! -d "$SD_OVERRIDES" ] || [ -z "$(ls -A "$SD_OVERRIDES" 2>/dev/null)" ]; then
+# 判「覆盖层有没有内容」必须数文件：sd_transform 会先 mkdir -p 再决定跳过，
+# 上一次生成失败留下的是空目录，ls -A 看得见、find -type f 是 0。用目录项
+# 判空就会把这种残骸当成「已生成」，之后每次开机都跳过重建 → 0 挂载。
+_ovfc=$(sd_ovr_file_count)
+if [ "$_ovfc" -eq 0 ]; then
     need=1
-    sd_info boot "覆盖层为空，现场生成"
+    sd_info boot "覆盖层为空(0 个文件)，现场生成"
 else
     cur=$(sd_fingerprint)
     old=$(cat "$SD_BUILT" 2>/dev/null)
@@ -122,6 +126,8 @@ else
     if [ -n "$cur" ] && [ "$cur" != "$old" ]; then
         need=1
         sd_info boot "系统版本变化(${old:-未知} → $cur)，重建覆盖层"
+    else
+        sd_info boot "覆盖层 $_ovfc 个文件，指纹一致，沿用"
     fi
 fi
 

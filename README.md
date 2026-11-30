@@ -6,7 +6,7 @@ ColorOS / RealmeUI 的温控与充电策略改写模块。纯 shell 实现，安
 > C 版见独立仓库 [QuickCharge-C](https://github.com/XiaohaoQvQ/QuickCharge-C)：把同一个守护逻辑用 C 重写，每 tick 从 1.3 ms 降到 0.14 ms。
 > 两版功能等价，可以随时互换，详见 [第 3 节](#3-与-c-版的对比)。
 
-- 当前版本：`3.2.3`（`versionCode 3020301`）；C 版仍是 `3.1.18-c`，等 shell 侧稳定后跟进
+- 当前版本：`3.2.4`（`versionCode 3020401`）；C 版仍是 `3.1.18-c`，等 shell 侧稳定后跟进
 - 模块 ID：`quickcharge`
 - 数据目录：`/data/adb/quickcharge`
 - 适用：Magisk / KernelSU / APatch
@@ -37,7 +37,7 @@ ColorOS / RealmeUI 的温控与充电策略改写模块。纯 shell 实现，安
 这个守护进程每 15 秒读几十个 sysfs 小文件、算一遍目标、偶尔写几个节点。
 用 shell 写它有实打实的代价（每轮 4 次 fork、1.3 ms），但换来三件事：
 
-**能读。** 逻辑在 `lib/` 下按域拆成 15 个文件，合计 5122 行，没有编译产物。想知道"为什么
+**能读。** 逻辑在 `lib/` 下按域拆成 15 个文件，合计 5269 行，没有编译产物。想知道"为什么
 我的手机没效果"，`grep` 一下就能找到判定分支。
 
 **能改。** 现场发现某个机型的温区名字不一样，改一行正则、`action.sh restart` 就生效。
@@ -392,7 +392,7 @@ su 0 sh -c 'sh /data/adb/modules/quickcharge/uninstall.sh'
 
 | 仓库 | 当前版本 | 包名 | versionCode |
 |---|---|---|---|
-| [QuickCharge](https://github.com/XiaohaoQvQ/QuickCharge)（shell） | `3.2.3` | `QuickCharge-v3.2.3.zip` | 3020301 |
+| [QuickCharge](https://github.com/XiaohaoQvQ/QuickCharge)（shell） | `3.2.4` | `QuickCharge-v3.2.4.zip` | 3020401 |
 | [QuickCharge-C](https://github.com/XiaohaoQvQ/QuickCharge-C)（C 守护） | `3.1.18-c` | `QuickCharge-v3.1.18-c.zip` | 3011800 |
 
 每个仓库的 Release 只附自己那一份模块包，装哪个版本就去哪个仓库下载，不会混。
@@ -400,11 +400,11 @@ su 0 sh -c 'sh /data/adb/modules/quickcharge/uninstall.sh'
 发行版标题统一为「产品全名 + 版本号」，不带摘要：
 
 ```
-Quick Charge v3.2.3
+Quick Charge v3.2.4
 Quick Charge v3.1.18-c
 ```
 
-tag 与标题一致：shell 仓 `v3.2.3`，C 仓 `3.1.18-c`。历史发行版从 2.9.49 起全部按这个规则重建过，
+tag 与标题一致：shell 仓 `v3.2.4`，C 仓 `3.1.18-c`。历史发行版从 2.9.49 起全部按这个规则重建过，
 更早的版本只统一了标题，正文保持原样。
 
 ### 版本号规则（3.0 起）
@@ -425,6 +425,7 @@ tag 与标题一致：shell 仓 `v3.2.3`，C 仓 `3.1.18-c`。历史发行版从
 | `3.1.18` | `3011801` | `3011800` |
 | `3.2.2` | `3020201` | —（C 仓待迁移） |
 | `3.2.3` | `3020301` | —（C 仓待迁移） |
+| `3.2.4` | `3020401` | —（C 仓待迁移） |
 
 修订占两位（`00`–`99`），所以「修订到 100 进一位」正好对上「次版本 +1」，两条规则不再打架。
 
@@ -449,9 +450,9 @@ updateJson=https://github.com/XiaohaoQvQ/QuickCharge/releases/latest/download/up
 
 ```json
 {
-  "version": "3.2.3",
-  "versionCode": 3020301,
-  "zipUrl": "https://github.com/XiaohaoQvQ/QuickCharge/releases/download/v3.2.3/QuickCharge-v3.2.3.zip",
+  "version": "3.2.4",
+  "versionCode": 3020401,
+  "zipUrl": "https://github.com/XiaohaoQvQ/QuickCharge/releases/download/v3.2.4/QuickCharge-v3.2.4.zip",
   "changelog": "https://github.com/XiaohaoQvQ/QuickCharge/releases/latest/download/RELEASE.md"
 }
 ```

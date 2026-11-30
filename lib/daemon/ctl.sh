@@ -102,6 +102,17 @@ sd_daemon_ver_chk() {
     return 0
 }
 
+# 刚拉起的子进程还活着吗。service.sh --daemon 一进 sd_daemon() 就把自己的
+# $$ 写进 launch.pid，所以在它拿到锁之前也能回答「它在启动中」。
+sd_launch_alive() {
+    local p
+    read -r p 2>/dev/null <"$SD_RUN/launch.pid"
+    case "$p" in ''|*[!0-9]*) return 1 ;; esac
+    sd_pid_alive "$p" || return 1
+    [ -r "/proc/$p/cmdline" ] && grep -q "service\.sh" "/proc/$p/cmdline" 2>/dev/null && return 0
+    return 1
+}
+
 sd_daemon_launch() {
     local i=0 round=0 h="" m="${MODDIR:-${SD_MODDIR:-}}"
     [ -n "$m" ] && [ -f "$m/service.sh" ] || return 1
@@ -109,19 +120,28 @@ sd_daemon_launch() {
     sd_daemon_ver_chk >/dev/null 2>&1
     sd_daemon_pid >/dev/null && return 0
     mkdir -p "$SD_RUN" 2>/dev/null
-    sd_stale_clean && sd_info daemon "清理残留锁(旧 pid=${_sd_stale_pid:-?})，重新拉起"
+    sd_stale_clean && sd_info daemon "清理残留锁(旧 pid=${_sd_stale_pid:-未知})，重新拉起"
     while [ "$round" -lt 2 ]; do
+        rm -f "$SD_RUN/launch.pid" 2>/dev/null
         if command -v setsid >/dev/null 2>&1; then
             setsid sh "$m/service.sh" --daemon </dev/null >/dev/null 2>&1 &
         else
             nohup sh "$m/service.sh" --daemon </dev/null >/dev/null 2>&1 &
         fi
         i=0
-        while [ "$i" -lt 60 ]; do
+        # 开机早期 I/O 很挤，子进程从 exec 到拿到锁要十几秒（真机日志：
+        # 09:43:47 拉起、09:43:59 才写 pid）。窗口给到 30 秒，并且中途只
+        # 要子进程还活着就继续等 —— 以前 9 秒等不到就再起一个，第二个
+        # 抢锁后退出，日志里多一条没头没脑的「已有守护在运行」。
+        while [ "$i" -lt 120 ]; do
             sd_daemon_pid >/dev/null && return 0
-            sleep 0.15
+            sleep 0.25
             i=$((i + 1))
         done
+        if sd_launch_alive; then
+            sd_info daemon "守护进程已在启动中(pid=$(cat "$SD_RUN/launch.pid" 2>/dev/null))，不再重复拉起"
+            return 0
+        fi
         round=$((round + 1))
         # 第二轮不再 sd_stale_clean：第一轮起的进程可能只是还没被调度到，
         # 清锁会把它变成孤儿（锁被抢、自己退出），日志里就出现「拉起失败」

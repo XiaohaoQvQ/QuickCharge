@@ -2,6 +2,16 @@
 # Quick Charge (QC) — cfg/transform.sh
 # 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
 
+# 覆盖层里真正能挂出去的文件数。目录项不算：sd_transform 会先 mkdir -p 再决定
+# 跳过/无差异，于是「上次生成失败」留下的是一串空目录 —— 用 [ -n "$(ls -A)" ]
+# 判空会把这种残骸当成「有内容」，指纹又对得上，于是永远不再重建。
+sd_ovr_file_count() {
+    local n
+    n=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')
+    case "$n" in ''|*[!0-9]*) n=0 ;; esac
+    printf '%s' "$n"
+}
+
 sd_count_tags() { grep -o '<[/]*[A-Za-z_]' "$1" 2>/dev/null | wc -l | tr -d ' '; }
 
 sd_xml_balanced() {
@@ -251,7 +261,7 @@ sd_override_selftest() {
 }
 
 sd_build_overrides() {
-    local fp base f rel lf ok skip fail
+    local fp base f rel lf ok skip fail same _fc
     fp=$(sd_fingerprint)
 
     # 用户用 `action.sh overrides off` 关掉配置改写时，一个文件也不生成。
@@ -266,10 +276,17 @@ sd_build_overrides() {
         ""|/|/files) sd_err override "覆盖层路径异常($SD_OVERRIDES)，中止"; return 1 ;;
     esac
 
-    if [ -f "$SD_BUILT" ] && [ "$(cat "$SD_BUILT" 2>/dev/null)" = "$fp" ] \
-        && [ -n "$(ls -A "$SD_OVERRIDES" 2>/dev/null)" ]; then
-        sd_info override "配置已是最新($fp)，跳过"
-        return 0
+    # 指纹相同只是「同一份系统配置」，不代表覆盖层还在：模块更新会把
+    # $MODDIR/files 整个换掉，built.id 却留在 /data；上一次生成中途失败
+    # （分区没就绪、格式全不符）也会留下空目录。必须以「文件数 > 0」为判据，
+    # 否则一次坏生成会被当成「已是最新」，之后每次开机都是 0 挂载。
+    _fc=$(sd_ovr_file_count)
+    if [ -f "$SD_BUILT" ] && [ "$(cat "$SD_BUILT" 2>/dev/null)" = "$fp" ]; then
+        if [ "$_fc" -gt 0 ]; then
+            sd_info override "配置已是最新($fp)，沿用 $_fc 个文件"
+            return 0
+        fi
+        sd_warn override "指纹一致但覆盖层是空的（只有目录残骸），重建"
     fi
 
     sd_info override "开始生成，指纹=$fp"
@@ -309,7 +326,15 @@ sd_build_overrides() {
 
     printf '%s' "$fp" 2>/dev/null >"$SD_BUILT"
     sd_info override "扫描: $(for _d in $SD_CFG_DIRS; do [ -d "$_d" ] && printf '%s ' "${_d#/}"; done)"
-    sd_info override "生成完成，文件数=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')"
+    _fc=$(sd_ovr_file_count)
+    if [ "$_fc" -eq 0 ]; then
+        # 0 个产物不是「成功」：要么本机确实没有这些配置，要么这一轮
+        # /vendor、/odm 还没挂上读不到源。built.id 照样写，但下一次
+        # 判活会按文件数重来（见上面），不会把空层当成最新。
+        sd_warn override "生成结果为空：本机没有可改写的配置，或本轮源文件不可读"
+    else
+        sd_info override "生成完成，文件数=$_fc"
+    fi
 }
 
 SD_NM_ROOT="$MODDIR/system"
