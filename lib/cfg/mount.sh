@@ -520,7 +520,7 @@ qc_overrides_state() {
 # 目录），这里自动补一次，不必让用户去面板点「重挂」。只在有历史产物时重试
 # —— 一台本来就没有可改写配置的机器，重试毫无意义。
 sd_mount_watch() {
-    local st n=0 last=0 step gap
+    local st n=0 last=0 step gap now
     [ "$(sd_state_get overrides_off 0)" = 1 ] && return 0
     # 安全模式是 post-fs-data 的结论（连续开机没跑完，主动跳过挂载）。
     # 守护侧的兜底不能把它推翻，否则「安全模式」这一版等于不存在。
@@ -539,18 +539,21 @@ sd_mount_watch() {
     # 都 del/add，失败再跑 metamount.sh，等于反复打断它的注入器。现在改成
     # 60 秒 → 3 分钟 → 10 分钟，并且 NoMount 不应答就整轮挂起，本次开机
     # 不再试。用户的重启/重装永远比自动重试有效。
+    # 时钟基准可注入：单元测试不能依赖宿主跑了多久（CI runner 开机才几秒，
+    # 60 秒节流会恒真，用例在开发机绿、在 CI 红）。
+    now=${SD_MW_UP:-$(qc_up)}
     case "$n" in
         0) gap=60 ;;
         1) gap=180 ;;
         2) gap=600 ;;
         *) return 0 ;;
     esac
-    [ $(( $(qc_up) - last )) -ge "$gap" ] || return 0
+    [ $(( now - last )) -ge "$gap" ] || return 0
 
     if sd_nm_active && ! sd_nm_health; then
         # 开机早期 NoMount 的 daemon 可能还没起来，一次不应答不能判死；
         # 3 分钟内只记一条、下一拍再来。超过 3 分钟仍不应答才是真挂了。
-        if [ "$(qc_up)" -lt "${SD_NM_BOOT_GRACE:-180}" ]; then
+        if [ "$now" -lt "${SD_NM_BOOT_GRACE:-180}" ]; then
             sd_info mount "NoMount 尚未就绪（${_sd_nm_why:-nm ver 超时}），稍后重试"
             return 0
         fi
@@ -560,7 +563,7 @@ sd_mount_watch() {
     fi
 
     n=$((n + 1))
-    printf '%s %s\n' "$(qc_up)" "$n" >"$SD_RUN/mw.state" 2>/dev/null
+    printf '%s %s\n' "$now" "$n" >"$SD_RUN/mw.state" 2>/dev/null
     sd_mount_overrides
     st=$(qc_overrides_state)
     if [ "$st" = yes ]; then
