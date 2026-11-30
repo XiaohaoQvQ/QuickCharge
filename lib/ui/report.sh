@@ -85,15 +85,16 @@ sd_dump_env() {
     # 因为 env 里没有任何可对照的数字。这里直接给四个：产物数、挂载条数、
     # 注入方式、存活判定 —— 一行就能定性，不用推理。
     local _ovn _ovm _ovnm _ovalive
-    _ovn=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')
-    [ -n "$_ovn" ] 2>/dev/null || _ovn=0
+    _ovn=$(sd_ovr_file_count)
     _ovm=$(awk -v b="$SD_OVERRIDES/" '
         { i = 0
           for (k = 1; k <= NF; k++) if ($k == "-") { i = k; break }
           if (i > 0 && index($4, b) == 1) n++ }
         END { print n + 0 }' /proc/self/mountinfo 2>/dev/null)
     [ -n "$_ovm" ] 2>/dev/null || _ovm=0
-    if sd_nm_active; then _ovnm=nomount; else _ovnm=bind; fi
+    # 用 sd_mount_mode 而不是 sd_nm_active：NoMount 在位但清单空时前者是
+    # nomount-idle，后者会写成 nomount，看起来像「注入方式已就绪」，其实没有。
+    _ovnm=$(sd_mount_mode)
     # 三态：yes / partial / no。partial 以前被并进 yes，看起来「已生效」，
     # 实际只挂上一部分 —— 这一行就是给那类情况留的对照数字。
     # 明细必须从全局取：$(qc_overrides_state) 是子 shell，_qc_mnt_* 出了
@@ -113,7 +114,10 @@ sd_dump_env() {
     if [ -z "$_pb" ]; then _pb=无
     elif [ "$_pb" = "$_cb" ]; then _pb=match
     else _pb=diff; fi
-    _sd_emit I env "phase=$_pfs（step=${_pstep:-?} boot=$_pb）"
+    # 产物数写进同一行：phase=ok 只说明 post-fs-data 跑到了最后一步，
+    # 不代表它真生成了东西。3.2.3 的日志里 phase=ok 与 overrides=0 同时出现，
+    # 服务端据此判「已就绪」，兜底重建就被跳过了。
+    _sd_emit I env "phase=$_pfs（step=${_pstep:-?} boot=$_pb 产物=$_ovn）"
 
     # 下面三行是「一次定位」的关键：协议、屏幕、FCC 三处判定的原始输入。
     # 没有它们，日志里只能看到结论（公有快充 / scr=0 / 写不进去），看不出为什么。

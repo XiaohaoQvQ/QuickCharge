@@ -81,6 +81,9 @@ sd_daemon() {
     _sd_reload=0
 
     mkdir -p "$SD_RUN" 2>/dev/null
+    # 先把「我在启动」写出去，父进程（sd_daemon_launch）才知道这个 pid 该等
+    # 而不是再拉一个。拿到锁之后再换成正式的 daemon.pid。
+    printf '%s\n' "$$" >"$SD_RUN/launch.pid" 2>/dev/null
 
     # C 守护包：把热路径整个交给 qcmon，不再走下面的 shell 循环。
     # 只认 module.prop 的 channel=c：3.1.2/3.1.3 的 shell 包误带了二进制，
@@ -100,6 +103,7 @@ sd_daemon() {
             rm -rf "$lock" 2>/dev/null
             # 指纹先落地再 exec：下一轮 boot 段靠它判断跑的是不是这份代码
             sd_code_ver >"$SD_RUN/daemon.ver" 2>/dev/null
+            rm -f "$SD_RUN/launch.pid" 2>/dev/null
             exec "$MODDIR/bin/qcmon"
         fi
         sd_warn daemon "bin/qcmon 无法执行，回退 shell 守护"
@@ -133,6 +137,7 @@ sd_daemon() {
     sd_code_ver >"$SD_RUN/daemon.ver" 2>/dev/null
     printf '%s\n' "$$" >"$lock/pid"
     printf '%s\n' "$$" >"$SD_RUN/daemon.pid"
+    rm -f "$SD_RUN/launch.pid" 2>/dev/null
     sd_hb_write
 
     sd_state_load
@@ -140,7 +145,7 @@ sd_daemon() {
     sd_session daemon "守护启动"
     sd_info daemon "守护启动 pid=$$"
 
-    trap 'sd_info daemon "收到 TERM，退出"; rm -rf "$SD_RUN/daemon.lock"; rm -f "$SD_RUN/daemon.pid" "$SD_RUN/daemon.ver"; exit 0' TERM INT
+    trap 'sd_info daemon "收到 TERM，退出"; rm -rf "$SD_RUN/daemon.lock"; rm -f "$SD_RUN/daemon.pid" "$SD_RUN/daemon.ver" "$SD_RUN/launch.pid"; exit 0' TERM INT
 
     trap 'sd_info daemon "收到重载信号，立即刷新参数"; [ -n "${_sd_sp:-}" ] && kill "$_sd_sp" 2>/dev/null; _sd_reload=1' USR1
 
@@ -181,6 +186,11 @@ sd_daemon() {
 
         # 电流节点在启动早期可能还没就绪，数量变了补一条（见 sd_curr_watch）
         if [ $((cnt % 4)) -eq 1 ]; then sd_curr_watch; fi
+
+        # 覆盖层兜底：开机阶段没挂上（生成失败、NoMount 规则晚到）就在守护里
+        # 自动补，不再让用户去面板点「重挂」。第一次进循环就试一次，之后每
+        # 8 拍（默认 2 分钟）一次，函数内部还有 60 秒节流与 5 次上限。
+        if [ "$cnt" -eq 1 ] || [ $((cnt % 8)) -eq 4 ]; then sd_mount_watch; fi
 
         # 屏幕判定只影响日志与轮询间隔，不再影响是否解除降流。
         # 但判错了会影响读数，所以每轮守护启动记一次，排查时一眼能看出。
@@ -276,7 +286,7 @@ sd_daemon() {
         _sd_pause "$_ws"
     done
 
-    rm -rf "$SD_RUN/daemon.lock" "$SD_RUN/daemon.pid" "$SD_RUN/daemon.ver"
+    rm -rf "$SD_RUN/daemon.lock" "$SD_RUN/daemon.pid" "$SD_RUN/daemon.ver" "$SD_RUN/launch.pid"
     sd_info daemon "守护已停止"
 }
 
@@ -316,24 +326,21 @@ sd_wait_boot 60 || { sd_warn boot "boot_completed 未在 60s 内就绪，退出"
 
 printf '0\n' 2>/dev/null >"$SD_DATA/boot.count"
 
-_ovn=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')
-case "$_ovn" in ''|*[!0-9]*) _ovn=0 ;; esac
-# mounts.list 是「上一次成功挂过的目标」。产物被清空而清单还在，说明镜像
-# 被换掉了（模块更新会整目录替换 $MODDIR/files，built.id 却留在 /data）。
-_mnt_n=$(grep -c . "$SD_MOUNTS" 2>/dev/null)
-case "$_mnt_n" in ''|*[!0-9]*) _mnt_n=0 ;; esac
+_ovn=$(sd_ovr_file_count)
 
 if [ "$_pfs_state" = stuck ] || \
-   { [ "$_ovn" -eq 0 ] && [ "$_mnt_n" -gt 0 ] && \
+   { [ "$_ovn" -eq 0 ] && \
      [ "$(sd_state_get overrides_off 0)" != 1 ] && [ "$_pfs_state" != safe ]; }; then
-    # post-fs-data 没跑完，或者产物被人清空了（模块更新会把 $MODDIR/files
-    # 整个换掉，而 built.id 还留在 /data）。两种情况都重建比补挂可靠，
+    # post-fs-data 没跑完，或者产物是空的（模块更新把 $MODDIR/files 整个
+    # 换掉、上一次生成中途失败只留下空目录）。两种情况都重建比补挂可靠，
     # 也不依赖 sd_mounts_alive 的判断（它现在不再拿「内容相同」当证据）。
-    # 注意 sd_build_overrides 指纹相同会短路，日志里跟着一条「配置已是最新」是正常现象。
+    #
+    # 3.2.3 这里多要求了「mounts.list 还有记录」，而 NoMount 模式下
+    # sd_mount_overrides 本来就会把 mounts.list 清空 —— 条件永远不成立，
+    # 兜底等于没有，于是开机照旧 0 挂载，用户只能手点「重挂」。
     [ "$_pfs_state" = stuck ] && sd_info boot "post-fs-data 未完成，走重建 + 补挂兜底"
-    if [ "$_ovn" -eq 0 ] && [ "$_mnt_n" -gt 0 ]; then
-        sd_warn boot "覆盖层产物为 0（mounts.list 仍有 ${_mnt_n} 条），走重建 + 补挂兜底"
-    fi
+    [ "$_ovn" -eq 0 ] && [ "$_pfs_state" != stuck ] && \
+        sd_warn boot "覆盖层产物为 0（mode=$(sd_mount_mode)），走重建 + 补挂兜底"
     sd_umount_overrides
     _t0=$(date +%s)
     sd_build_overrides

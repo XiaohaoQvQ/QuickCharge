@@ -2881,13 +2881,16 @@ p58() {  # $1=SD_DATA 目录  $2=phase.pfs 内容
 }
 _ts58=$(date +%s)
 
-# done：什么也不该发生
+# done 但产物为 0：3.2.3 在这里信了 phase=done，覆盖层空着也当没事，
+# 于是每次开机 0 挂载、只能手点「重挂」。phase=done 只说明脚本跑到最后，
+# 不代表真生成了东西 —— 产物为 0 就必须补建。
 rm -rf /opt/qc/files
 p58 "$_v58/a" "at=$_ts58 pid=1 step=done moddir=/opt/qc cwd=/ argv0=post-fs-data.sh"
 SD_DATA="$_v58/a" SD_MODDIR=/opt/qc sh /opt/qc/service.sh >/dev/null 2>&1
 _a58=$(cat "$_v58/a/log.txt" 2>/dev/null)
 hasnt "$_a58" "post-fs-data 未完成" "phase=done：不报未完成"
-hasnt "$_a58" "走重建" "phase=done：不触发兜底重建"
+has "$_a58" "覆盖层产物为 0" "phase=done 但产物 0：仍然重建"
+[ -n "$(ls -A /opt/qc/files 2>/dev/null)" ] && ok "phase=done 但产物 0：覆盖层已补建" || ng "phase=done 但产物 0：覆盖层仍为空"
 
 # build：告警要写明停在哪一步，并且真的把覆盖层重建出来
 rm -rf /opt/qc/files
