@@ -147,6 +147,17 @@ hasq "$A/lib" "sd_pwr_cause" "cool_down 要给出归因"
 hasq "$A/lib" "spoof_failed" "归因含 spoof_failed 分支"
 hasq "$A/lib" "sd_shell_fmt_detect" "shell-temp 格式自适应"
 
+# 3.2.3：三个「点一下又好了」都不是配置问题，是判定被当成永久结论缓存下来。
+# 守卫盯四件事：开机判据认 boot_id、旧格式不能按 600 秒收紧（同一函数也判
+# log.up，收紧了每次开机都清日志）、写不进去的节点要能轮换、产物为 0 只在
+# 清单还有记录时才重建（否则「本次无覆盖文件」也被当成故障重建）。
+hasq "$A/lib" "qc_phase_boot" "phase 判据认 boot_id"
+has  "$A/post-fs-data.sh" "boot=%s" "post-fs-data 落痕带 boot_id"
+nhasq "$A/lib" 'up" -le 600' "旧格式不再按 600 秒收紧"
+hasq "$A/lib" "sd_scr_node_bad" "写入失败的节点进 bad 并轮换"
+has  "$A/service.sh" "_mnt_n" "产物为 0 且清单有记录才重建"
+hasq "$A/lib" 'del "/$rel"' "NoMount 逐条 nm del 后再 add"
+
 # 3.2.2：PMS110 上 10 个 AOSP 候选一个都不存在，fcc 直接判 none，亮屏快充
 # 整条路径放弃；而 ColorOS 15/16 的节点叫 bcc_current / normal_current_now。
 # 这三条守住「名字要在候选表里」「charge 模式要压电池温区」「高温要撤手」。

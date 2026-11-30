@@ -1106,9 +1106,24 @@ echo "===== T18 NoMount 注入 / 零挂载 ====="
 
 NMD=/data/adb/modules/meta-nomount
 mkdir -p "$NMD/bin/arm64-v8a"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >>/tmp/nm.calls\nexit 0\n' >"$NMD/bin/arm64-v8a/nomount"
+# 桩要按真 CLI 的样子回话：ver 打协议版本、ls 列活跃规则。ls 恒返回空会让
+# sd_nm_needs_inject 每轮都判「规则丢了」，于是「内容没变不该注入」的用例
+# 反而被测出注入 —— 那是桩不真实，不是代码有问题。NM_LS_EMPTY=1 用来
+# 专门模拟「重启后规则没了的」现场。
+cat >"$NMD/bin/arm64-v8a/nomount" <<'EOS'
+#!/bin/sh
+printf '%s\n' "$*" >>/tmp/nm.calls
+case "$1" in
+    ver) echo 1 ;;
+    ls)  [ -n "$NM_LS_EMPTY" ] || \
+         find /opt/qc/system -type f 2>/dev/null | sed 's|^/opt/qc/system||' ;;
+esac
+exit 0
+EOS
 chmod +x "$NMD/bin/arm64-v8a/nomount"
 rm -f /tmp/nm.calls
+# 只有 del/add 才算真注入；`ls` 只是校验规则还在不在，每轮都会调一次。
+_inj() { grep -q "^add " /tmp/nm.calls 2>/dev/null || grep -q "^del " /tmp/nm.calls 2>/dev/null; }
 
 # 干净重装：customize 阶段就应该把镜像写进模块目录，开机不用再 reload
 rm -rf "$SDD" /opt/qc
@@ -1131,25 +1146,39 @@ fake_daemon_stop
 # post-fs-data：走注入，一条 bind mount 都不产生
 SD_MODDIR=/opt/qc sh /opt/qc/post-fs-data.sh >/tmp/t18pfd.log 2>&1
 eq "$(wc -l <"$SDD/mounts.list" 2>/dev/null | tr -d ' ')" "0" "开机零挂载（mounts.list 为空）"
-[ -f /tmp/nm.calls ] && ng "文件集合没变却触发了 reload" || ok "集合未变不 reload"
+# 清单与镜像在 customize 阶段已就位，开机这轮集合没变：只做 ls 校验
+_inj && ng "集合未变却重复注入" || ok "集合未变不重复注入（只做 ls 校验）"
+# 再跑一遍：同样只校验，不重复注入
+rm -f /tmp/nm.calls
+SD_MODDIR=/opt/qc sh /opt/qc/post-fs-data.sh >/tmp/t18pfd2.log 2>&1
+_inj && ng "第二遍开机又注入了一次" || ok "开机第二遍幂等"
 
 # 内容变更：必须原地覆盖（inode 不变），否则内核 rule 失效且要重扫
+rm -f /tmp/nm.calls
 INO1=$(stat -c %i /opt/qc/system/vendor/etc/thermallevel_to_fps.xml 2>/dev/null)
 printf '<x/>' >>/opt/qc/files/vendor/etc/thermallevel_to_fps.xml
 SD_MODDIR=/opt/qc SD_NO_DAEMON=1 sh /opt/qc/action.sh mount >/tmp/t18m1.log 2>&1
 INO2=$(stat -c %i /opt/qc/system/vendor/etc/thermallevel_to_fps.xml 2>/dev/null)
 eq "$INO2" "$INO1" "内容更新保持 inode"
 grep -q '<x/>' /opt/qc/system/vendor/etc/thermallevel_to_fps.xml && ok "新内容已同步" || ng "新内容未同步"
-[ -f /tmp/nm.calls ] && ng "仅内容变化就 reload 了" || ok "仅内容变化不 reload"
+_inj && ng "仅内容变化就重新注入了" || ok "仅内容变化不重新注入"
 
-# 删掉一个覆盖文件：镜像要跟着删，并且必须 reload 一次
+# 重启后 NoMount 的规则活在 RAM 里、清单还在：ls 空就该自动补注，
+# 而不是等用户去面板点「热加载」。这是 3.2.3 修的第三个现象。
+rm -f /tmp/nm.calls
+NM_LS_EMPTY=1 SD_MODDIR=/opt/qc SD_NO_DAEMON=1 sh /opt/qc/action.sh mount >/tmp/t18m3.log 2>&1
+grep -q "^add " /tmp/nm.calls 2>/dev/null && ok "规则缺失时自动补注" || ng "规则缺失未补注"
+rm -f /tmp/nm.calls
+
+# 删掉一个覆盖文件：镜像要跟着删，并且必须重新注入一次
 # （horae*.conf 3.0.8 起不再改写，这里用一个临时文件走同一条同步路径）
 printf 'probe\n' >/opt/qc/files/vendor/etc/qc-sync-probe.conf
 SD_MODDIR=/opt/qc SD_NO_DAEMON=1 sh /opt/qc/action.sh mount >/dev/null 2>&1
 rm -f /opt/qc/files/vendor/etc/qc-sync-probe.conf
 SD_MODDIR=/opt/qc SD_NO_DAEMON=1 sh /opt/qc/action.sh mount >/tmp/t18m2.log 2>&1
 [ -f /opt/qc/system/vendor/etc/qc-sync-probe.conf ] && ng "多余注入文件没删" || ok "多余注入文件已删"
-grep -q "reload" /tmp/nm.calls 2>/dev/null && ok "集合变化触发 reload" || ng "集合变化未 reload"
+grep -q "^del " /tmp/nm.calls 2>/dev/null && grep -q "^add " /tmp/nm.calls 2>/dev/null \
+    && ok "集合变化走 nm del + add 热注入" || ng "集合变化未重新注入"
 eq "$(wc -l <"$SDD/nm.list" 2>/dev/null | tr -d ' ')" "8" "清单同步为 8 行"
 
 # json 暴露生效方式，面板靠它区分"没挂"和"用注入代替挂载"
@@ -1157,7 +1186,7 @@ J=$(SD_MODDIR=/opt/qc sh /opt/qc/action.sh json)
 printf '%s' "$J" | grep -q '"mount_mode":"nomount"' && ok "json 标注 nomount" || ng "json 未标注 nomount"
 printf '%s' "$J" | grep -q '"nm_files":8' && ok "json 注入文件数正确" || ng "json 注入文件数错误"
 
-# 彻底撤下：system 镜像清空，再 reload
+# 彻底撤下：system 镜像清空，再撤规则
 SD_MODDIR=/opt/qc SD_NO_DAEMON=1 sh /opt/qc/action.sh umount >/tmp/t18um.log 2>&1
 eq "$(find /opt/qc/system -type f 2>/dev/null | wc -l | tr -d ' ')" "0" "purge 清空镜像"
 eq "$(wc -l <"$SDD/nm.list" 2>/dev/null | tr -d ' ')" "0" "purge 清空清单"

@@ -74,10 +74,22 @@ run_sh 'sd_boot_mark'
 : >"$BASE/data/need_reboot"
 chk "need_reboot 存在" "$(state)" reboot
 
-# 6) 有 boot 标记但比本次开机早（上一轮重启留下的）→ reboot
+# 6) 有 boot 标记但来自上一次开机 → reboot
+#    3.2.3 起按 boot_id 判，不再拿 uptime 差值猜：同一个 up 值既可能是
+#    「本次开机 20 秒前」，也可能是「上一轮开机第 20 秒」，差值本身没有信息量。
+setup
+printf 'up=20 boot=00000000-dead-beef-0000-000000000000\n' >"$BASE/data/.boot_id"
+chk "标记来自上一次开机（boot_id 不同）" "$(state)" reboot
+
+# 6b) 旧格式（裸 uptime）：up 比当前 uptime 还大只可能是重启前留下的
+setup
+printf '%s\n' "$(( $(up) + 5000 ))" >"$BASE/data/.boot_id"
+chk "旧格式 up 倒退" "$(state)" reboot
+
+# 6c) 旧格式但刚写：算本次开机，不能因为「没有 boot=」就判重启
 setup
 printf '%s\n' "$(( $(up) - 20 ))" >"$BASE/data/.boot_id"
-chk "标记来自上一次开机" "$(state)" reboot
+chk "旧格式 + 刚写 = 本次" "$(state)" dead
 
 # 7) 更新包还在 modules_update → reboot
 setup

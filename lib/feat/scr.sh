@@ -74,6 +74,7 @@ SD_SCR_NODE=""
 SD_SCR_ORIG="$SD_RUN/scr.orig"
 SD_SCR_WAY="$SD_RUN/scr.way"
 SD_SCR_FAIL="$SD_RUN/scr.fail"
+SD_SCR_BAD="$SD_RUN/scr.bad"
 SD_FCC_NORM="$SD_RUN/fcc.norm"
 SD_FCC_NORM_NODE="$SD_RUN/fcc.node"
 _sd_scr_on=0
@@ -81,6 +82,16 @@ _sd_scr_way=""
 _sd_scr_log=""
 _sd_scr_cur=0
 _sd_scr_node=""
+
+# 写不进去过的节点。只影响亮屏快充的选点，不影响别的功能。
+sd_scr_node_bad() {
+    [ -n "${1:-}" ] && [ -f "$SD_SCR_BAD" ] && grep -qxF "$1" "$SD_SCR_BAD" 2>/dev/null
+}
+sd_scr_mark_bad() {
+    [ -n "${1:-}" ] || return 0
+    mkdir -p "$SD_RUN" 2>/dev/null
+    grep -qxF "$1" "$SD_SCR_BAD" 2>/dev/null || printf '%s\n' "$1" >>"$SD_SCR_BAD" 2>/dev/null
+}
 
 sd_scr_node() {
     if [ -n "$SD_SCR_NODE" ]; then
@@ -111,22 +122,21 @@ sd_scr_is_input() {
 
 sd_scr_fcc_node() {
     _sd_curr_prepare
-    local n pref
-    # 优先级：电池侧 FCC → 电池侧 current_max → 欧加 chg_current_max。
-    # 3.0.3 及更早把 usb/current_max 当兜底，那是 USB 端口能力上限（PD 协商用，
-    # 常见固定 2000mA），往里写会让充电器重新协商，实测 OPPO/一加从 60W 掉到
-    # 37W，用户看到的就是「功率锁 30W」。宁可判定不支持，也不碰输入侧节点。
-    # bcc_current / bcc_max / normal_current_now 是 ColorOS 15/16 的电池侧电流
-    # 设定值（oplus_chg 里就是这几个名字），AOSP 那套 constant_charge_current*
-    # 在一加 15 上根本不存在。顺序按「语义最接近 FCC」排，前一个写不进去
-    # （回读不到 80%）就判定不支持，不会退到输入侧。
+    local n pref skipped=0
+
+    # 优先级按「语义最接近 FCC」排。bcc_current 是 OPLUS 的电流上限设定值
+    # （OplusFlashFix 一类模块就是往它写 TARGET_BCC_MA），可以写；写不进去
+    # 的会进 bad 表，下一轮自动换 bcc_max / normal_current_now，不会再像
+    # 3.2.2 那样一次失败就永久判「本机不支持」。
     for pref in constant_charge_current_max bcc_current bcc_max normal_current_now \
                 battery/current_max chg_current_max; do
         for n in $_sd_curr_nodes; do
             case "$n" in
                 *"$pref"*)
                     sd_scr_is_input "$n" && continue
-                    [ -e "$n" ] && { _sd_sf=$n; return 0; }
+                    [ -e "$n" ] || continue
+                    if sd_scr_node_bad "$n"; then skipped=$((skipped + 1)); continue; fi
+                    _sd_sf=$n; return 0
                     ;;
             esac
         done
@@ -134,9 +144,16 @@ sd_scr_fcc_node() {
     for n in $_sd_curr_nodes; do
         sd_scr_is_input "$n" && continue
         case "$n" in
-            */current_max|*/constant_charge_current) [ -e "$n" ] && { _sd_sf=$n; return 0; } ;;
+            */current_max|*/constant_charge_current)
+                [ -e "$n" ] || continue
+                if sd_scr_node_bad "$n"; then skipped=$((skipped + 1)); continue; fi
+                _sd_sf=$n; return 0 ;;
         esac
     done
+    # 全被标过 bad：清掉重来一次。宁可再试一轮，也不能永远锁死在「不支持」。
+    if [ "$skipped" -gt 0 ] && [ -f "$SD_SCR_BAD" ]; then
+        rm -f "$SD_SCR_BAD" 2>/dev/null
+    fi
     return 1
 }
 
@@ -150,11 +167,11 @@ sd_scr_read_ma() {
 }
 
 sd_scr_learn() {
-    local v old=0 nprev=""
+    local v old=0 nprev="" min="${1:-500}"
     sd_scr_fcc_node || return 1
     sd_scr_read_ma "$_sd_sf" || return 1
     v=$_sd_rv
-    [ "$v" -ge 500 ] || return 1
+    [ "$v" -ge "$min" ] || return 1
     [ "$v" -gt 12000 ] && v=12000
     # 基线必须绑在节点上：换了节点（例如从 usb/current_max 换到电池侧 FCC）
     # 就把旧基线作废重学，否则会拿旧节点的历史最大值去压新节点。
@@ -181,8 +198,11 @@ sd_scr_target() {
     case "$n" in ''|*[!0-9]*) return 1 ;; esac
     [ "$n" -gt 12000 ] && n=12000
     # 不看电池温度：亮屏就按息屏学到的峰值顶回去。
+    # 低于 2500mA 的基线不当目标：那多半是驱动亮屏压流后的读数，写回去
+    # 等于原地踏步，还会显示「已接管」骗人。宁可继续等一次合格的基准。
+    [ "$n" -ge 2500 ] || return 1
     _sd_rv=$n
-    [ "$_sd_rv" -ge 500 ]
+    return 0
 }
 
 # 返回值：0 成功；2 还没学到正常值；1 本机不支持
@@ -237,12 +257,17 @@ sd_scr_apply() {
     fi
     _sd_curr_unit "$_sd_sf" "$cur"
     if [ "$_sd_unit" = ua ]; then
-        printf '%s\n' "$((tgt * 1000))" >"$_sd_sf" 2>/dev/null
+        printf '%s\n' "$((tgt * 1000))" >"$_sd_sf" 2>/dev/null || { sd_scr_mark_bad "$_sd_sf"; return 1; }
     else
-        printf '%s\n' "$tgt" >"$_sd_sf" 2>/dev/null
+        printf '%s\n' "$tgt" >"$_sd_sf" 2>/dev/null || { sd_scr_mark_bad "$_sd_sf"; return 1; }
     fi
-    sd_scr_read_ma "$_sd_sf" || return 1
-    [ "$_sd_rv" -ge $((tgt * 8 / 10)) ] || return 1
+    # 写成功不等于生效：只读节点常常直接返回 EINVAL，也可能静默吞掉。
+    # 回读到目标的 80% 才算数，否则把这个节点记进 bad 表，下一轮换候选
+    # —— 不能因为一次选错就永久判「本机不支持」。
+    if ! sd_scr_read_ma "$_sd_sf" || [ "$_sd_rv" -lt $((tgt * 8 / 10)) ]; then
+        sd_scr_mark_bad "$_sd_sf"
+        return 1
+    fi
     _sd_scr_on=1; _sd_scr_way=fcc
     printf 'fcc\n' >"$SD_SCR_WAY" 2>/dev/null
     rm -f "$SD_SCR_FAIL" 2>/dev/null
@@ -286,7 +311,16 @@ sd_scr_release() {
 
 sd_scr_state() {
     [ "$(sd_state_get temp_mode off)" = off ] && { printf 'disabled'; return 0; }
-    [ -f "$SD_SCR_FAIL" ] && { printf 'none'; return 0; }
+    if [ -f "$SD_SCR_FAIL" ]; then
+        # 「不支持」是某次写照失败后的快照，不是机器的永久属性：节点换了、
+        # 权限变了、系统升级补上了可写节点，都应该重试。以前只看文件在不在，
+        # 一次失败就永久显示「没有节点」，只能靠重启赌一次。
+        if sd_scr_node || sd_scr_fcc_node 2>/dev/null; then
+            rm -f "$SD_SCR_FAIL" "$SD_SCR_BAD" 2>/dev/null
+        else
+            printf 'none'; return 0
+        fi
+    fi
     if [ -f "$SD_SCR_WAY" ]; then
         local w=""
         read -r w 2>/dev/null <"$SD_SCR_WAY"
@@ -337,6 +371,11 @@ sd_scr_tick() {
 
     # 不设温度闸：亮屏就接管，直到没在充电为止。
 
+    # 亮屏也学基准，但门槛高：驱动没压流时（≥2500mA）才记。否则会把被压到
+    # 1500mA 的读数当「正常值」，之后写回 1500 还显示「已接管」——看着成功，
+    # 实际一点没提。低于门槛就保持「未学」，提示用户息屏充一次。
+    sd_scr_learn 2500
+
     sd_scr_apply
     rc=$?
     key=$_sd_scr_way
@@ -366,7 +405,7 @@ sd_scr_tick() {
                 now=$(date +%s)
                 if [ "$_sd_scr_log" != "fail" ] || \
                    [ $((now - ${_sd_scr_fail_at:-0})) -ge 1800 ]; then
-                    sd_warn charge "亮屏快充：本机不支持（无屏幕状态参数，也没有电池侧电流节点）"
+                    sd_warn charge "亮屏快充：本机不支持（无屏幕状态参数，也没有写得进去的电池侧电流节点）"
                     _sd_scr_log=fail
                     _sd_scr_fail_at=$now
                 fi

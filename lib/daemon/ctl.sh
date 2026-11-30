@@ -117,13 +117,16 @@ sd_daemon_launch() {
             nohup sh "$m/service.sh" --daemon </dev/null >/dev/null 2>&1 &
         fi
         i=0
-        while [ "$i" -lt 30 ]; do
+        while [ "$i" -lt 60 ]; do
             sd_daemon_pid >/dev/null && return 0
-            sleep 0.1
+            sleep 0.15
             i=$((i + 1))
         done
         round=$((round + 1))
-        [ "$round" -lt 2 ] && sd_stale_clean >/dev/null 2>&1
+        # 第二轮不再 sd_stale_clean：第一轮起的进程可能只是还没被调度到，
+        # 清锁会把它变成孤儿（锁被抢、自己退出），日志里就出现「拉起失败」
+        # 和「已有守护在运行」两条互相矛盾的话。真崩了的话，新实例拿到锁时
+        # 会自己发现 holder 不是守护并接管。
     done
     if [ -d "$SD_RUN/daemon.lock" ]; then
         read -r h 2>/dev/null <"$SD_RUN/daemon.lock/pid"
@@ -202,7 +205,7 @@ sd_daemon_kick() {
 
 sd_boot_mark() {
     mkdir -p "$SD_DATA" 2>/dev/null
-    printf 'up=%s\n' "$(qc_up)" >"$SD_DATA/.boot_id" 2>/dev/null
+    printf 'up=%s boot=%s\n' "$(qc_up)" "$(qc_boot_id)" >"$SD_DATA/.boot_id" 2>/dev/null
     return 0
 }
 

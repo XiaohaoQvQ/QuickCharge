@@ -106,7 +106,7 @@ sd_log_reset() {
     rm -f "$SD_LOG" "$SD_OLD" 2>/dev/null
     # 记下「这份日志从本次开机第几秒开始」。service 靠它判断日志是不是上一轮
     # 留下的 —— 用文件 mtime 比墙钟会在 NTP 跳变时误删或误留。
-    printf 'up=%s\n' "$(qc_up)" >"$SD_LOG_UP" 2>/dev/null
+    printf 'up=%s boot=%s\n' "$(qc_up)" "$(qc_boot_id)" >"$SD_LOG_UP" 2>/dev/null
     # reset 的语义是「从这一刻重新记录」，攒着的早期行也一并丢掉
     _qc_buf0=""; _qc_buf1=""; _qc_buf2=""; _qc_buf3=""; _qc_buf_n=0
     return 0

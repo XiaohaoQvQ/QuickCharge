@@ -18,8 +18,14 @@ qc_phase() {
     read -r _qc_u _ 2>/dev/null </proc/uptime || _qc_u=""
     _qc_u=${_qc_u%% *}; _qc_u=${_qc_u%%.*}
     case "$_qc_u" in ''|*[!0-9]*) _qc_u=0 ;; esac
-    printf 'up=%s at=%s pid=%s step=%s moddir=%s cwd=%s argv0=%s\n' \
-        "$_qc_u" "$(date +%s 2>/dev/null)" "$$" "$1" "${MODDIR:-?}" \
+    # boot_id 是「本次开机」的唯一凭据：只有 up= 的话，上次开机第 8 秒写的
+    # 痕迹在本次 uptime 涨过 8 秒之后同样能通过检查（3.2.2 的 24 小时窗口），
+    # 于是 post-fs-data 明明没跑，service 也当成跑过了。
+    _qc_b=""
+    [ -r /proc/sys/kernel/random/boot_id ] && IFS= read -r _qc_b </proc/sys/kernel/random/boot_id 2>/dev/null
+    _qc_b=${_qc_b%$(printf '\r')}
+    printf 'up=%s boot=%s at=%s pid=%s step=%s moddir=%s cwd=%s argv0=%s\n' \
+        "$_qc_u" "$_qc_b" "$(date +%s 2>/dev/null)" "$$" "$1" "${MODDIR:-?}" \
         "$(pwd 2>/dev/null)" "$0" >"$_QC_DATA/phase.pfs" 2>/dev/null
     return 0
 }

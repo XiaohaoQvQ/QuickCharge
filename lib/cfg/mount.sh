@@ -47,16 +47,90 @@ sd_mm_name() {
 
 sd_nm_bin() {
     local b
+    # 新版 NoMount 的 CLI 叫 nm，老版本装的是同名 nomount；两种都得认，
+    # 否则用户升级/降级元模块后这边直接报「NoMount 未安装」。
     for b in \
+        /data/adb/modules/meta-nomount/bin/arm64-v8a/nm \
+        /data/adb/modules/meta-nomount/bin/arm64/nm \
+        /data/adb/modules/meta-nomount/bin/nm \
         /data/adb/modules/meta-nomount/bin/arm64-v8a/nomount \
         /data/adb/modules/meta-nomount/bin/arm64/nomount \
+        /data/adb/modules/meta-nomount/bin/nomount \
+        /data/adb/modules/nomount/bin/arm64-v8a/nm \
+        /data/adb/modules/nomount/bin/arm64/nm \
+        /data/adb/modules/nomount/bin/nm \
         /data/adb/modules/nomount/bin/arm64-v8a/nomount \
-        /data/adb/modules/nomount/bin/arm64/nomount
+        /data/adb/modules/nomount/bin/arm64/nomount \
+        /data/adb/modules/nomount/bin/nomount \
+        /data/adb/nomount/bin/nm \
+        /data/adb/nomount/bin/nomount \
+        /data/adb/ksu/bin/nm \
+        /data/adb/ap/bin/nm
     do
         [ -x "$b" ] && { _sd_rv=$b; return 0; }
     done
-    b=$(command -v nomount 2>/dev/null)
-    [ -n "$b" ] && [ -x "$b" ] && { _sd_rv=$b; return 0; }
+    # PATH 里的同名命令必须认一下：`nm` 很可能是 binutils（部分 ROM 自带），
+    # NoMount 的 `nm ver` 打印驱动协议版本并以 0 退出，binutils 的会把 ver
+    # 当成文件名报错。认不出来就不能拿它去注入，否则规则一条也下不去。
+    for b in "$(command -v nm 2>/dev/null)" "$(command -v nomount 2>/dev/null)"; do
+        [ -n "$b" ] && [ -x "$b" ] || continue
+        "$b" ver >/dev/null 2>&1 && { _sd_rv=$b; return 0; }
+    done
+    return 1
+}
+
+# 元模块自己的扫描脚本，等价于面板上的「热加载」按钮。
+sd_nm_meta_rescan() {
+    local d s
+    for d in /data/adb/modules/nomount /data/adb/modules/meta-nomount \
+             /data/adb/nomount /data/adb/modules/meta-mm; do
+        for s in "$d/metamount.sh" "$d/module/metamount.sh"; do
+            [ -f "$s" ] || continue
+            if command -v timeout >/dev/null 2>&1; then
+                timeout 90 sh "$s" >/dev/null 2>&1 && return 0
+            else
+                sh "$s" >/dev/null 2>&1 && return 0
+            fi
+        done
+    done
+    return 1
+}
+
+# NoMount 没有 `reload` 子命令 —— 3.2.2 一直在调 `nomount reload`，所以每次
+# 都落到「无 reload 接口，新文件下次开机生效」。它的规则是内核 netlink 注入，
+# 逐条 `nm add <目标绝对路径> <源文件>` 才是热生效的正路；先 del 再 add，
+# 避免同目标规则越积越多。
+# 返回：0 全部注入成功；1 失败（原因在 _sd_nm_why / _sd_nm_ok / _sd_nm_bad）
+sd_nm_reload() {
+    local b rel ok=0 bad=0 firstbad="" tmo=""
+    _sd_nm_ok=0; _sd_nm_bad=0; _sd_nm_why=""
+    sd_nm_bin || { _sd_nm_why="找不到 nm 命令（NoMount 未安装或路径不同）"; return 1; }
+    b=$_sd_rv
+    [ -s "$SD_NM_LIST" ] || { _sd_nm_why="nm.list 为空"; return 1; }
+    command -v timeout >/dev/null 2>&1 && tmo="timeout 20"
+    while IFS= read -r rel; do
+        case "$rel" in ''|*..*) continue ;; esac
+        [ -f "$SD_NM_ROOT/$rel" ] || { bad=$((bad + 1)); [ -n "$firstbad" ] || firstbad="/$rel"; continue; }
+        $tmo "$b" del "/$rel" >/dev/null 2>&1
+        if $tmo "$b" add "/$rel" "$SD_NM_ROOT/$rel" >/dev/null 2>&1; then
+            ok=$((ok + 1))
+        else
+            bad=$((bad + 1))
+            [ -n "$firstbad" ] || firstbad="/$rel"
+        fi
+    done <"$SD_NM_LIST"
+    _sd_nm_ok=$ok; _sd_nm_bad=$bad
+    [ "$ok" -gt 0 ] && [ "$bad" -eq 0 ] && return 0
+    # 逐条失败时退回元模块自己的扫描脚本（它会把所有模块重新注入一遍，幂等）
+    if [ "$bad" -gt 0 ] && sd_nm_meta_rescan; then
+        _sd_nm_ok=$((ok + bad)); _sd_nm_bad=0
+        return 0
+    fi
+    if [ "$bad" -gt 0 ]; then
+        _sd_nm_why="nm add 成功 $ok 失败 $bad（首个失败 ${firstbad:-?}）"
+    else
+        _sd_nm_why="nm.list 里没有可注入的文件"
+    fi
     return 1
 }
 
@@ -117,29 +191,41 @@ sd_nm_mirror() {
     return 0
 }
 
-sd_nm_reload() {
-    local b
-    sd_nm_bin || return 1
+# 注入规则还在不在。NoMount 的 `nm ls` 列出当前活跃规则；拿 nm.list 的
+# 第一条对一下就知道。查不到（列不出、二进制缺失、输出为空）一律按「需要
+# 重注」处理 —— 先 del 再 add 是幂等的，重复注入没有副作用。
+sd_nm_needs_inject() {
+    local b rel out
+    sd_nm_bin || return 0
     b=$_sd_rv
+    [ -s "$SD_NM_LIST" ] || return 0
+    read -r rel 2>/dev/null <"$SD_NM_LIST"
+    case "$rel" in ''|*..*) return 0 ;; esac
     if command -v timeout >/dev/null 2>&1; then
-        timeout 30 "$b" reload >/dev/null 2>&1 && return 0
+        out=$(timeout 10 "$b" ls 2>/dev/null)
     else
-        "$b" reload >/dev/null 2>&1 && return 0
+        out=$("$b" ls 2>/dev/null)
     fi
-    return 1
+    [ -n "$out" ] || return 0
+    printf '%s\n' "$out" | grep -qF "/$rel" && return 1
+    return 0
 }
 
 sd_nm_purge() {
-    local rel
+    local rel b=""
+    sd_nm_bin && b=$_sd_rv
     if [ -s "$SD_NM_LIST" ]; then
         while IFS= read -r rel; do
             case "$rel" in ''|*..*) continue ;; esac
+            # 规则活在内核里，删源文件不会让它消失；必须逐条 nm del。
+            [ -n "$b" ] && "$b" del "/$rel" >/dev/null 2>&1
             rm -f "$SD_NM_ROOT/$rel" 2>/dev/null
         done <"$SD_NM_LIST"
     fi
     : >"$SD_NM_LIST" 2>/dev/null
     find "$SD_NM_ROOT" -type d -empty -delete 2>/dev/null
-    sd_nm_active && sd_nm_reload && sd_info mount "已从 NoMount 撤下覆盖层"
+    sd_nm_active && sd_nm_meta_rescan >/dev/null 2>&1
+    sd_info mount "已从 NoMount 撤下覆盖层"
     return 0
 }
 
@@ -168,20 +254,45 @@ sd_mount_overrides() {
     # rc=2 既可能是镜像真写失败，也可能只是没有覆盖文件可镜像。后者在源配置
     # 缺失的机器上每轮都会遇到，不该报"写入失败"。先数一遍产物用来区分。
     total=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')
+    case "$total" in ''|*[!0-9]*) total=0 ;; esac
+
+    # 产物为空时以前会一路落到 bind 分支，打一条「累计 0/0 条」—— 读起来像
+    # 「挂载成功但只有 0 个」，实际是一个文件都没有。模块更新会把
+    # $MODDIR/files 整个换掉，built.id 却还留在 /data，所以这种空必须点名。
+    if [ "$total" -eq 0 ]; then
+        : >"$SD_MOUNTS" 2>/dev/null
+        if [ -f "$SD_BUILT" ]; then
+            sd_warn mount "覆盖层产物为 0（$SD_OVERRIDES 被清空？），本次无可挂载；执行 rebuild 重建"
+        else
+            sd_info mount "覆盖层为空（尚未生成），本次无可挂载"
+        fi
+        return 0
+    fi
 
     if sd_nm_active; then
         sd_nm_mirror
         case $? in
             1)
                 : >"$SD_MOUNTS" 2>/dev/null
-                sd_info mount "已交给 NoMount（内容原地更新，无挂载）"
+                # 内容没变 ≠ 规则还在。NoMount 的规则活在 RAM 里，重启后要等
+                # 它自己的 metamount.sh 重新注入；没注入时面板显示「未加载」，
+                # 点一次热加载才回来。这里补一次校验，缺了就自动重注。
+                if sd_nm_needs_inject; then
+                    if sd_nm_reload; then
+                        sd_info mount "NoMount 规则缺失，已补注入 ${_sd_nm_ok:-0} 个文件，无挂载"
+                    else
+                        sd_warn mount "NoMount 规则缺失且注入失败（${_sd_nm_why:-未知}）：请在 NoMount 面板点一次「热加载」"
+                    fi
+                else
+                    sd_info mount "已交给 NoMount（内容原地更新，无挂载）"
+                fi
                 return 0 ;;
             0)
                 : >"$SD_MOUNTS" 2>/dev/null
                 if sd_nm_reload; then
-                    sd_info mount "已交给 NoMount 注入，$(wc -l <"$SD_NM_LIST" 2>/dev/null | tr -d ' ') 个文件，无挂载"
+                    sd_info mount "已交给 NoMount 注入，${_sd_nm_ok:-0} 个文件，无挂载"
                 else
-                    sd_warn mount "NoMount 无 reload 接口，新文件下次开机生效（当前无挂载）"
+                    sd_warn mount "NoMount 注入失败（${_sd_nm_why:-未知}）：请在 NoMount 面板点一次「热加载」"
                 fi
                 return 0 ;;
             *)
@@ -258,7 +369,7 @@ sd_mounts_alive() {
 # 用户看到「已生效」，实际还有 5 个没改。判定偏松本身就是一种误导。
 # 明细放在 _qc_mnt_hit / _qc_mnt_all / _qc_mnt_why，调用方直接打日志。
 qc_overrides_state() {
-    _qc_mnt_hit=0; _qc_mnt_all=0; _qc_mnt_why=""
+    _qc_mnt_hit=0; _qc_mnt_all=0; _qc_mnt_why=""; _qc_ov_state="no"
     if [ "$(sd_state_get overrides_off 0)" = 1 ]; then
         _qc_mnt_why="配置改写已关闭"
         printf 'no'; return 1
@@ -271,6 +382,7 @@ qc_overrides_state() {
             case "$_qc_mnt_all" in ''|*[!0-9]*) _qc_mnt_all=0 ;; esac
             _qc_mnt_hit=$_qc_mnt_all
             _qc_mnt_why="元模块接管"
+            _qc_ov_state="yes"
             printf 'yes'; return 0
         fi
         _qc_mnt_why="元模块已激活，但 nm.list 为空或 $SD_NM_ROOT 不存在"
@@ -286,15 +398,18 @@ qc_overrides_state() {
     case "$_qc_mnt_hit" in ''|*[!0-9]*) _qc_mnt_hit=0 ;; esac
     if [ "$_qc_mnt_all" -gt 0 ] && [ "$_qc_mnt_hit" -ge "$_qc_mnt_all" ]; then
         _qc_mnt_why="全部挂上"
+        _qc_ov_state="yes"
         printf 'yes'; return 0
     fi
     if [ "$_qc_mnt_hit" -gt 0 ]; then
         _qc_mnt_why="部分挂载"
+        _qc_ov_state="partial"
         printf 'partial'; return 0
     fi
     if sd_mounts_root_ok; then
         _qc_mnt_why="mounts.list 对不上，但 mountinfo 里有本模块的挂载源"
         _qc_mnt_hit=1
+        _qc_ov_state="partial"
         printf 'partial'; return 0
     fi
     _qc_mnt_why="没有本模块的挂载"
