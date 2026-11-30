@@ -113,19 +113,25 @@ sd_do_status() {
                 else
                     printf '亮屏快充  已接管（回写 FCC）\n'
                 fi ;;
-        none)   printf '亮屏快充  本机不支持（无屏幕状态参数，也没有电池侧电流节点）\n' ;;
+        none)   printf '亮屏快充  本机不支持（无屏幕状态参数，也没有可写的电池侧电流节点）\n' ;;
         disabled) printf '亮屏快充  当前「关闭」模式，不接管\n' ;;
         *)      if [ "$_sd_screen_on" = 0 ]; then
                     printf '亮屏快充  已记基准，等待接管\n'
+                elif [ -f "$SD_FCC_NORM" ]; then
+                    printf '亮屏快充  等待充电（已有基准 %smA）\n' "$(cat "$SD_FCC_NORM" 2>/dev/null)"
                 else
-                    printf '亮屏快充  等待充电\n'
-                fi ;;
+                    printf '亮屏快充  等待充电（还没学到基准，息屏充一次即可）\n'
+                fi ;; 
     esac
     dpid=$(sd_daemon_pid 2>/dev/null)
     case "$(sd_mount_mode)" in
         nomount)      nmn=$(wc -l <"$SD_NM_LIST" 2>/dev/null | tr -d ' ')
-                      printf '配置      %s（NoMount 注入，无挂载）\n' "注入 ${nmn:-0} 个文件" ;;
-        nomount-idle) printf '配置      NoMount 在位，但没有注入文件\n' ;;
+                      if sd_nm_bin >/dev/null 2>&1 && sd_nm_needs_inject; then
+                          printf '配置      %s 个文件已生成，NoMount 规则未注入（执行 sh action.sh mount 补注）\n' "${nmn:-0}"
+                      else
+                          printf '配置      %s（NoMount 注入，无挂载）\n' "注入 ${nmn:-0} 个文件"
+                      fi ;;
+        nomount-idle) printf '配置      NoMount 在位，但没有注入文件（产物未生成或 nm.list 为空，执行 rebuild）\n' ;;
         meta)         nmn=$(wc -l <"$SD_NM_LIST" 2>/dev/null | tr -d ' ')
                       printf '配置      %s（%s 托管，开机挂载）\n' "${nmn:-0} 个文件" "$(sd_mm_name)" ;;
         meta-idle)    printf '配置      %s 在位，但没有交付文件\n' "$(sd_mm_name)" ;;

@@ -28,9 +28,12 @@ alive() {
 }
 
 echo "[1] 目标文件内容与改写版一致（跨 namespace 看不到挂载）"
+# 3.2.0 起不再拿「内容相同」当挂载证据：上一轮挂载残留、用户手改、模块
+# 更新后文件被换成本地副本，三种情况内容都一致，但没有一条是真挂载。
+# 判据只剩 mountinfo 的挂载源，看不到就如实说不确定。
 setup
 printf 'rewritten\n' >"$ROOT/vendor/etc/a.xml"
-chk "判定为已生效" "$(alive | tail -1)" "rc=0"
+chk "内容相同不再当已生效" "$(alive | tail -1)" "rc=1"
 
 echo "[2] 目标文件仍是原始内容"
 setup

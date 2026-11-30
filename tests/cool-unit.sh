@@ -96,7 +96,7 @@ run_seq() {   # $1 = 两轮之间要不要改档位
            [ -n "$1" ] && printf "%s\n" "$1" >"$SD_OPLUS_CHG/cool_down"
            sd_cool_tick' _ "$1" 2>/dev/null
 }
-logc() { grep -ac 'cool_down=' "$BASE/data/log.txt" 2>/dev/null || echo 0; }
+logc() { grep -ac 'cool=' "$BASE/data/log.txt" 2>/dev/null || echo 0; }
 
 setup; setcool 7; run_seq ""
 chk "两轮同档位只记 1 条" "$(logc)" "1"
@@ -108,7 +108,7 @@ setup; setcool 3; run_seq 0
 chk "档位 3→0 也记" "$(logc)" "2"
 
 chk "日志里有档位原文" \
-    "$(grep -a 'cool_down=3（亮屏降流标记，只记录不写入）' "$BASE/data/log.txt" | wc -l | tr -d ' ')" "1"
+    "$(grep -a '只记录不写入' "$BASE/data/log.txt" | grep -ac 'cool=3' | tr -d ' ')" "1"
 
 echo "[2] 不该动的场景"
 setup; run_cool 0
@@ -150,7 +150,7 @@ chk "已是 0 时保持" "$(cool)" "0"
 
 echo "[5] 亮屏快充 FCC 死区"
 # 驱动自己也在动态算 FCC；贴目标值反复覆盖会让电流在两档间跳成锯齿。
-# 目标是 2000mA 时：1400 才写，1500（差 25% 以内）不动。
+# 目标是 3000mA 时：2000 才写，2400（差 25% 以内）不动。
 FCC=$ROOT/oplus_chg/battery/chg_current_max
 run_scr() {
     SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
@@ -159,14 +159,14 @@ run_scr() {
 }
 
 setup; mkdir -p "$BASE/data/run" "$ROOT/oplus_chg/battery"
-printf '2000\n' >"$BASE/data/run/fcc.norm"
-printf '1500\n' >"$FCC"
-chk "1500 在死区内 → 不写" "$(run_scr | tr -d ' \r\n')" "1500"
+printf '3000\n' >"$BASE/data/run/fcc.norm"
+printf '2400\n' >"$FCC"
+chk "2400 在死区内 → 不写" "$(run_scr | tr -d ' \r\n')" "2400"
 
 setup; mkdir -p "$BASE/data/run" "$ROOT/oplus_chg/battery"
-printf '2000\n' >"$BASE/data/run/fcc.norm"
-printf '1400\n' >"$FCC"
-chk "1400 低于 3/4 → 写回 2000" "$(run_scr | tr -d ' \r\n')" "2000"
+printf '3000\n' >"$BASE/data/run/fcc.norm"
+printf '2000\n' >"$FCC"
+chk "2000 低于 3/4 → 写回 3000" "$(run_scr | tr -d ' \r\n')" "3000"
 
 setup; mkdir -p "$BASE/data/run" "$ROOT/oplus_chg/battery"
 printf '2000\n' >"$BASE/data/run/fcc.norm"

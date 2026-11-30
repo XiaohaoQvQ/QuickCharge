@@ -96,8 +96,24 @@ sd_dump_env() {
     if sd_nm_active; then _ovnm=nomount; else _ovnm=bind; fi
     # 三态：yes / partial / no。partial 以前被并进 yes，看起来「已生效」，
     # 实际只挂上一部分 —— 这一行就是给那类情况留的对照数字。
-    _ovalive=$(qc_overrides_state)
-    _sd_emit I env "overrides=$_ovn mounts=$_ovm nm=$_ovnm alive=$_ovalive(${_qc_mnt_hit}/${_qc_mnt_all})"
+    # 明细必须从全局取：$(qc_overrides_state) 是子 shell，_qc_mnt_* 出了
+    # 子 shell 就没了，3.2.2 的日志因此一直是 alive=no(/) 这种空括号。
+    qc_overrides_state >/dev/null
+    _ovalive=$_qc_ov_state
+    _sd_emit I env "overrides=$_ovn mounts=$_ovm nm=$_ovnm alive=$_ovalive(${_qc_mnt_hit}/${_qc_mnt_all}${_qc_mnt_why:+，$_qc_mnt_why})"
+
+    # post-fs-data 是不是本次开机跑的：up/boot 一起给，一行就能判断覆盖层
+    # 该不该重建。3.2.2 只看「24 小时内有没有跑过」，于是上一轮开机的痕迹
+    # 会被当成这次，覆盖层空着也没人管。
+    local _pfs _pstep _pb _cb
+    if qc_phase_fresh "$SD_DATA/phase.pfs"; then _pfs=ok; else _pfs=stale; fi
+    _pstep=$(sed -n 's/.*step=\([A-Za-z-]*\).*/\1/p' "$SD_DATA/phase.pfs" 2>/dev/null | head -1)
+    _pb=$(qc_phase_boot "$SD_DATA/phase.pfs")
+    _cb=$(qc_boot_id)
+    if [ -z "$_pb" ]; then _pb=无
+    elif [ "$_pb" = "$_cb" ]; then _pb=match
+    else _pb=diff; fi
+    _sd_emit I env "phase=$_pfs（step=${_pstep:-?} boot=$_pb）"
 
     # 下面三行是「一次定位」的关键：协议、屏幕、FCC 三处判定的原始输入。
     # 没有它们，日志里只能看到结论（公有快充 / scr=0 / 写不进去），看不出为什么。
@@ -546,8 +562,14 @@ sd_desc_text() {
     case "$n" in ''|*[!0-9]*) n=0 ;; esac
     if [ "$n" -gt 0 ]; then
         t="$t · 配置 $n 项"
+    elif [ "$(sd_state_get overrides_off 0)" = 1 ]; then
+        t="$t · 配置改写已关闭"
+    elif [ -f "$SD_BUILT" ]; then
+        # 描述是用户第一眼看到的东西：「配置未挂载」不说明是漏生成还是丢文件，
+        # 面板上只能看到「0 项」。分开写，用户知道该点 rebuild 还是重启。
+        t="$t · 配置 0 项·需重建"
     else
-        t="$t · 配置未挂载"
+        t="$t · 配置待生成"
     fi
 
     # 状态段放在最前面：管理器模块页第一眼看到的就是跑没跑。

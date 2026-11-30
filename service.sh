@@ -316,11 +316,24 @@ sd_wait_boot 60 || { sd_warn boot "boot_completed 未在 60s 内就绪，退出"
 
 printf '0\n' 2>/dev/null >"$SD_DATA/boot.count"
 
-if [ "$_pfs_state" = stuck ] && [ "$(sd_state_get overrides_off 0)" != 1 ]; then
-    # post-fs-data 没跑完，覆盖层要么是空的、要么是上一版留下的。重建比补挂可靠，
+_ovn=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')
+case "$_ovn" in ''|*[!0-9]*) _ovn=0 ;; esac
+# mounts.list 是「上一次成功挂过的目标」。产物被清空而清单还在，说明镜像
+# 被换掉了（模块更新会整目录替换 $MODDIR/files，built.id 却留在 /data）。
+_mnt_n=$(grep -c . "$SD_MOUNTS" 2>/dev/null)
+case "$_mnt_n" in ''|*[!0-9]*) _mnt_n=0 ;; esac
+
+if [ "$_pfs_state" = stuck ] || \
+   { [ "$_ovn" -eq 0 ] && [ "$_mnt_n" -gt 0 ] && \
+     [ "$(sd_state_get overrides_off 0)" != 1 ] && [ "$_pfs_state" != safe ]; }; then
+    # post-fs-data 没跑完，或者产物被人清空了（模块更新会把 $MODDIR/files
+    # 整个换掉，而 built.id 还留在 /data）。两种情况都重建比补挂可靠，
     # 也不依赖 sd_mounts_alive 的判断（它现在不再拿「内容相同」当证据）。
     # 注意 sd_build_overrides 指纹相同会短路，日志里跟着一条「配置已是最新」是正常现象。
-    sd_info boot "post-fs-data 未完成，走重建 + 补挂兜底"
+    [ "$_pfs_state" = stuck ] && sd_info boot "post-fs-data 未完成，走重建 + 补挂兜底"
+    if [ "$_ovn" -eq 0 ] && [ "$_mnt_n" -gt 0 ]; then
+        sd_warn boot "覆盖层产物为 0（mounts.list 仍有 ${_mnt_n} 条），走重建 + 补挂兜底"
+    fi
     sd_umount_overrides
     _t0=$(date +%s)
     sd_build_overrides
@@ -332,11 +345,14 @@ elif [ "$_pfs_state" = safe ]; then
 else
     # 用三态而不是 alive/no：部分挂载（8 个只挂上 3 个）以前算「已生效」，
     # 补挂就永远不会发生。sd_mount_overrides 是幂等的，重跑只会补缺。
-    case "$(qc_overrides_state)" in
+    # 明细必须从全局取：$(qc_overrides_state) 是子 shell，_qc_mnt_* 出门就没了
+    # —— 3.2.2 的日志因此出现「覆盖层未生效（）」这种空括号。
+    qc_overrides_state >/dev/null
+    case "$_qc_ov_state" in
         yes) ;;
-        partial) sd_warn boot "覆盖层只挂上一部分（${_qc_mnt_hit}/${_qc_mnt_all}，$_qc_mnt_why），补挂"
+        partial) sd_warn boot "覆盖层只挂上一部分（${_qc_mnt_hit}/${_qc_mnt_all}，${_qc_mnt_why:-?}），补挂"
                  sd_mount_overrides ;;
-        *)       sd_info boot "覆盖层未生效（$_qc_mnt_why），补充挂载"
+        *)       sd_info boot "覆盖层未生效（${_qc_mnt_why:-?}），补充挂载"
                  sd_mount_overrides ;;
     esac
 fi
@@ -357,6 +373,14 @@ else
     if sd_daemon_launch; then
         sd_info boot "守护已拉起 pid=$(sd_daemon_pid 2>/dev/null)"
     else
-        sd_warn boot "守护拉起失败，请查看日志"
+        # 开机头几十秒系统极忙，daemon 有时要 20 秒才被调度到。3 秒窗口直接
+        # 判死会留下「报失败、其实后来起来了」的日志（RMX5200 实测：08:35:08
+        # 报失败，08:35:26 守护在跑）。这里再等一轮确认，别急着写故障。
+        sleep 8
+        if sd_daemon_pid >/dev/null; then
+            sd_info boot "守护延迟拉起 pid=$(sd_daemon_pid 2>/dev/null)"
+        else
+            sd_warn boot "守护拉起失败，请查看日志"
+        fi
     fi
 fi

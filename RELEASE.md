@@ -1,90 +1,89 @@
-# Quick Charge v3.2.2
+# Quick Charge v3.2.3
 
-修 PMS110（一加 15 / canoe）「亮屏没有快充」。这一版没有再猜，而是拿一份完整的
-5 小时日志把三个问题分开定死：**降流档位、节点名、遥测口径**。
+修三个「开机后看起来坏了、点一下又好了」的问题。三个都是**判定逻辑**写错，配置本身
+没错：一次判断失误之后，那个结论被当成永久事实缓存下来，直到用户手动点一下才刷新。
 
-## 日志里看到的现场
+## 现场（用户反馈）
 
-同一段 5 小时日志，同一根线：
+| 看到的现象 | 日志里的证据 | 实际发生的 |
+|---|---|---|
+| 挂载 0 项，点「重挂」恢复正常 | `overrides=0 mounts=0 alive=no(/)`、`累计 0/0 条` | 本次开机 post-fs-data 没执行，`phase.pfs` 却被判成「已跑过」，兜底重建整段跳过 |
+| NoMount「未加载」，点「热加载」才正常 | `NoMount 无 reload 接口` | 代码调的是 `nomount reload`，NoMount 没有这个子命令 |
+| 亮屏快充「没有节点」 | `fcc 节点=/sys/class/oplus_chg/battery/bcc_current` | 节点在。`scr.fail` 把「历史上失败过一次」当成永久「本机不支持」 |
 
-| 时间 | 屏幕 | cool_down | 电池功率 |
-|---|---|---|---|
-| 20:19:02 | 亮 | 0 | 48 → 68.5W |
-| 20:19:33 | 灭 | 0 | 57.9 → 46W |
-| 20:23:20 | 亮 | 2 | 0.0W |
-| 20:24:44 | 亮 | 7 | 13.0W |
-| 20:26:59 | 亮 | 5 | 8.8W |
+### 1. 挂载 0 项
 
-三件事同时成立：
+日志第 2 行还留着 8-27 的旧段，而 post-fs-data 每次跑都会先清日志 —— 说明这次它
+压根没跑。`service.sh` 当时的判据是「now_uptime − up ≤ 86400 秒」，等价于
+**24 小时内跑过就算这次跑过**，于是一路静默。
 
-1. **亮屏本身不限流**：20:19 亮屏 + `cool=0` 时是 68.5W。限流的是 `cool_down` 档位。
-2. **壳温不是它的触发源**：`shell=30/30`（三路壳温压到 30℃、回读一致），档位照样在
-   84 秒内 0 → 7。同期电池温度 35 → 36℃。`charger_cool_down.conf` 的 `BATT` 与
-   `SHELL` 是两套传感器，3.2.1 只压了 `SHELL`。
-3. **亮屏快充根本没跑**：`fcc 节点=none` + 没有 `ignore_screen_state` →
-   `W 亮屏快充：本机不支持`。而本机真实节点叫 `bcc_current`。
+覆盖层当时是空的（模块更新会把 `files/` 整个换掉，`/data` 里的 `built.id` 却还在），
+`sd_mount_overrides` 数到 0 就据实打了条 `0/0` 继续跑。点「重挂」走的是 `rebuild`，
+那才是日志里 08:36:37 `开始生成` 的来历。
+
+### 2. NoMount 未加载
+
+调不存在的命令必然失败，失败后又统一报「无 reload 接口」——看起来像 NoMount 版本太旧，
+其实是调用方记错了 CLI。用户点的「热加载」实际是 NoMount 自己的 `metamount.sh` 重扫，
+所以「手点才正常」。
+
+### 3. 亮屏快充没有节点
+
+`sd_scr_state` 只看 `scr.fail` 文件在不在，完全不看当前节点，一次失败就永久输出
+「本机不支持」。另外基线低于 2500mA（被驱动压过的读数）时写回去等于原地踏步，
+却会显示「已接管」。
 
 ## 改了什么
 
-**1. 候选表补上 ColorOS 的节点名（`lib/plat/probe.sh`）**
+**1. 「本次开机」按 boot_id 判，不再按 24 小时（`lib/core/util.sh`、`post-fs-data.sh`）**
 
-`vooc_ctrl.rc` 里 ColorOS 自己 chown 的就是这几个：
+`phase.pfs` 增加 `boot=<boot_id>`，`qc_phase_boot` 与当前 `boot_id` 比对。没有字段的
+旧文件仍然回退 mtime，升级当次不会白跑。
 
-```
-/sys/class/oplus_chg/battery/bcc_current
-/sys/class/oplus_chg/battery/normal_cool_down
-/sys/class/oplus_chg/battery/normal_current_now
-```
+**2. 产物计数兜底（`service.sh`）**
 
-AOSP 的 `constant_charge_current*` 在一加 15 上一个都不存在 —— 10 个候选只命中
-`usb/current_max`，又被输入侧规则排除，于是整条路径判成「不支持」。现在候选表加了
-`bcc_current` / `bcc_max` / `normal_current_now`，并**显式按 mA 处理**（名字里没有
-`oplus_chg` 时会被当 µA，写进去放大 1000 倍）。选点顺序仍按语义接近 FCC 排，
-写后回读不到 80% 就判定不支持，不会退到输入侧。
+除 boot_id 之外再加一层：覆盖层 0 个文件就无条件重建，不依赖任何时间判据。模块更新
+换掉 `files/`、快速重启、手动清目录，三种情况都能兜住。产物为空时日志直接点名，
+不再打容易误读的「累计 0/0 条」。
 
-**2. `charge` 模式补上电池温区（`lib/feat/charge.sh`）**
+**3. NoMount 改为逐条热注入（`lib/cfg/mount.sh`）**
 
-壳温压住、档位照涨，说明另一路传感器在起作用。现在充电时把电池类温区也压到
-`min(shell_temp, 34)`，并用**未被伪装的真实温度**（`power_supply/battery/temp`，
-来自电量计，不受 `emul_temp` 影响）做熔断：真到 **42℃ 立刻撤手**，交还原厂。
-低于目标温度时不写入（不把温度写高）。
+- `nm del <file>` + `nm add <file>` 完成热注入，不再找不存在的 `reload`。
+- 失败原因分级：找不到命令 / 清单为空 / 成功 N 失败 M，不再一律报「无 reload 接口」。
+- 内容没变时也用 `nm ls` 校验规则在不在，缺了自动补注。
+- 关闭配置改写时逐条 `nm del`，规则真正从内核撤掉，而不是只清本地清单。
 
-**3. 遥测改口径（`lib/ui/report.sh`）**
+**4. 亮屏快充的失败结论可自愈（`lib/feat/scr.sh`）**
 
-`power_supply/usb` 在 ColorOS 16 上是空壳，于是日志出现「68W 充电 + `vooc=0` +
-`type=USB_DCP` + `iusb=?A`」这种自相矛盾的现场。现在输入侧优先读
-`oplus_chg/usb/{voltage_now,current_now,current_max,type,real_type}`，回落
-`power_supply/usb`；`vooc` 读三个候选；并且当电池电流 ≥8A 仍读到 `vooc=0` 时，
-直接标 `vooc=?`（读不到），不再输出矛盾的结论。
+- `scr.fail` 不再是终局：每次判定先复查当前节点，有可用目标就清缓存重试。
+- 写不进去的节点记进 `scr.bad`，下一轮自动换 `bcc_max` / `normal_current_now`；
+  全部被标过就清表重来一次，宁可再试一轮，也不锁死在「不支持」。
+- 基线低于 2500mA 不再当目标，避免「假接管」。
 
-**4. `fcc 节点=none` 不再是死结论**
+**5. 日志不再自相矛盾（`lib/ui/report.sh`、`action.sh`、`lib/daemon/ctl.sh`）**
 
-新的一行直接给出探测结果，`w` = 可写、`r` = 只读：
-
-```
-I [env] fcc 节点=none 候选= power_supply/battery/bcc_currentw oplus_chg/battery/bcc_currentw …
-```
-
-下一份日志就能判断是「名字没对上」还是「这台机器确实没有电池侧节点」。
-
-## 一句话说清能不能修
-
-| 情况 | 结果 |
-|---|---|
-| 有可写的 `bcc_current` / `normal_current_now` | 回写电流，亮屏快充能接管（本版接着） |
-| 都没有，只有 `cool_down` | 用户态没有杠杆。ColorOS 16 的屏幕状态是内核用 MMS 消息总线发给 HAL 的（`oplus_mms_publish_msg_sync`），没有 `ignore_screen_state` 这种 sysfs 开关；要么上内核辅助，要么等适配 |
-| `cool_down=1` | ColorOS 的「仅 10W」开关被打开，与温度无关，日志会写 `cause=low_power` |
+- `alive=no(/)`、`覆盖层未生效（）` 的空括号修复：三态明细是在子 shell 里算的，
+  变量没带出来。
+- 新增 `phase=ok（step=done boot=match）` 一行，可直接判断该不该重建。
+- 守护「拉起失败」改为「等待 9 秒 + 失败后复查 8 秒」，开机早期不再误报
+  （上一份日志 08:35:08 报失败、08:35:26 其实已经在跑）。
 
 ## 测试
 
-- 仿真：`tests/sim/run.sh` 671 → **677**，新增 T61 六条（`bcc_current` 选中、
-  bcc 单位 mA、电池温区 36→34、43℃ 撤手、低温不写入、候选清单标注可写位）。
-- 单元测试五项合计 89 项、C 冒烟 105 项，均未受影响。
-- `tests/preflight.sh --full --self` 全绿；新增 5 条守卫盯住节点名、电池温区伪装、
-  42℃ 熔断、候选清单。
+- 新增 `tests/regress-3.2.3.sh`：**32 条断言全绿**，覆盖 boot_id 判据、三态明细、
+  `nm` 注入、`scr.bad` 轮换与清表、2500mA 基线门槛。
+- 仿真 `tests/sim/run.sh` 679 条、C 冒烟 105 项均保持全绿。
+- 单元测试 97 项全绿（chg 45 / cool 30 / state 14 / mount 4 / zone 4）。
+- 全部脚本 `dash -n` 通过；`3.2.2 → 3.2.3` patch 从官方包正向应用后逐字节一致、可逆。
+
+## 一件与模块无关的事
+
+这份日志里 `vusb` 在 13V → 4V → 3V → 5V → 0V 之间跳，`status=Discharging`，
+电量 12% → 6%：取样时设备根本没在充电，线材 / 接口 / 充电头在反复重协商。这种状态
+下「亮屏快充」显示「等待充电」是对的。先换根线和头再测，否则测不出降流。
 
 ## 仍未做
 
-- **C 通道未跟进**，仍是 3.1.18-c，装 C 版在 PMS110 上仍会亮屏掉功率。
-- `cool_down` 依然只读不写（三个机型实测写它会重走协商，最低掉到 2.2W）。
-- 电池温区伪装是「抹平 36-42℃ 这段窗口」，不做无限放行；42℃ 以上交还原厂。
+- **C 通道未跟进**，仍是 3.1.18-c，没有壳温与 bcc 链路，装 C 版仍会掉功率。
+- `cool_down` 仍只读不写（三个机型实测写它会重走协商，最低掉到 2.2W）。
+- 内核 MMS 路线（hook `oplus_mms_publish_msg_sync`）不在本模块范围内。
