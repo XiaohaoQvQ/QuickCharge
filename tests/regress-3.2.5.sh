@@ -137,23 +137,23 @@ printf 'x\n' >"$SD_BUILT"
 
 # n=3 → 直接停手，不碰 nm
 : >"$NMLOG"
-printf '%s 3\n' "$(qc_up)" >"$SD_RUN/mw.state"
-SD_NM_BOOT_GRACE=0 sd_mount_watch
+printf '10000 3\n' >"$SD_RUN/mw.state"
+SD_MW_UP=10000 SD_NM_BOOT_GRACE=0 sd_mount_watch
 ck "退避：第 3 次之后不再尝试" 3 "$(awk '{print $2}' "$SD_RUN/mw.state" 2>/dev/null)"
 ck "退避：上限后不发 add" 0 "$(grep -c '^add ' "$NMLOG" 2>/dev/null)"
 
 # n=1 且距上次只有 60 秒 → 还没到 180 秒，不动
 : >"$NMLOG"
-printf '%s 1\n' "$(qc_up)" >"$SD_RUN/mw.state"
-SD_NM_BOOT_GRACE=0 sd_mount_watch
+printf '10000 1\n' >"$SD_RUN/mw.state"
+SD_MW_UP=10000 SD_NM_BOOT_GRACE=0 sd_mount_watch
 ck "退避：第 2 次要等 180 秒" 1 "$(awk '{print $2}' "$SD_RUN/mw.state" 2>/dev/null)"
 
 # NoMount 不应答、已过开机保护期 → 挂起本次开机
 rm -f "$SD_RUN/mw.hold"
 : >"$T/data/log.txt"
-printf '%s 0\n' "$(( $(qc_up) - 200 ))" >"$SD_RUN/mw.state"
+printf '9800 0\n' >"$SD_RUN/mw.state"
 NM_VER_RC=1
-SD_NM_BOOT_GRACE=0 sd_mount_watch
+SD_MW_UP=10000 SD_NM_BOOT_GRACE=0 sd_mount_watch
 ck "无响应：写 hold" 1 "$( [ -f "$SD_RUN/mw.hold" ] && echo 1 || echo 0 )"
 ckhas "无响应：日志说明暂停" "已暂停自动补挂" "$(cat "$T/data/log.txt" 2>/dev/null)"
 rm -f "$SD_RUN/mw.hold"

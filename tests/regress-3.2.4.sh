@@ -157,16 +157,16 @@ ckhas "三态：镜像有文件、清单空 → 清单丢了" "清单丢了" "$_
 # ------------------------------------------- 5. 守护兜底：节流 + 次数上限
 rm -rf "$MOD/system" "$SD_MOUNTS"; : >"$SD_NM_LIST"
 rm -f "$SD_RUN/ovr.try"
-printf '%s 1\n' "$(qc_up)" >"$SD_RUN/mw.state"
+printf '10000 1\n' >"$SD_RUN/mw.state"
 : >"$SD_DATA/log.txt"
-sd_mount_watch
+SD_MW_UP=10000 sd_mount_watch
 ck "守护兜底：60 秒内不重复尝试" 1 "$(awk '{print $2}' "$SD_RUN/mw.state" 2>/dev/null)"
 ckhasnt "守护兜底：节流期没有挂载动作" "覆盖层已重建" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"
 
 # 上限 5 次：到了就彻底安静（本机确实没配置时不能每 tick 刷）
-printf '0 5\n' >"$SD_RUN/mw.state"
+printf '9800 5\n' >"$SD_RUN/mw.state"
 : >"$SD_DATA/log.txt"
-sd_mount_watch
+SD_MW_UP=10000 sd_mount_watch
 ck "守护兜底：第 5 次之后不再尝试" 5 "$(awk '{print $2}' "$SD_RUN/mw.state" 2>/dev/null)"
 ckhasnt "守护兜底：上限后不打日志" "第 5 次尝试" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"
 
@@ -174,9 +174,9 @@ ckhasnt "守护兜底：上限后不打日志" "第 5 次尝试" "$(cat "$SD_DAT
 mkdir -p "$T/cfg-empty"
 SD_CFG_DIRS="$T/cfg-empty"
 rm -f "$SD_RUN/ovr.try"
-printf '0 0\n' >"$SD_RUN/mw.state"
+printf '9800 0\n' >"$SD_RUN/mw.state"
 : >"$SD_DATA/log.txt"
-sd_mount_watch
+SD_MW_UP=10000 sd_mount_watch
 ck "守护兜底：未到上限会尝试" 1 "$(awk '{print $2}' "$SD_RUN/mw.state" 2>/dev/null)"
 ckhas "守护兜底：失败留一句原因" "仍未生效" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"
 SD_CFG_DIRS="$CFGDIR"
@@ -184,9 +184,9 @@ SD_CFG_DIRS="$CFGDIR"
 # 安全模式（post-fs-data 主动跳过）不能被守护兜底推翻
 printf 'up=%s step=safe-mode\n' "$(qc_up)" >"$SD_DATA/phase.pfs"
 rm -f "$SD_RUN/ovr.try"
-printf '0 0\n' >"$SD_RUN/mw.state"
+printf '9800 0\n' >"$SD_RUN/mw.state"
 : >"$SD_DATA/log.txt"
-sd_mount_watch
+SD_MW_UP=10000 sd_mount_watch
 ck "安全模式：守护兜底不尝试" 0 "$(awk '{print $2}' "$SD_RUN/mw.state" 2>/dev/null)"
 ckhasnt "安全模式：没有挂载动作" "覆盖层已自动补挂" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"
 
