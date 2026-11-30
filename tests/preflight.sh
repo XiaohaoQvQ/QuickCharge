@@ -146,6 +146,15 @@ hasq "$A/lib" "no_effect" "壳温没压住要报 no_effect"
 hasq "$A/lib" "sd_pwr_cause" "cool_down 要给出归因"
 hasq "$A/lib" "spoof_failed" "归因含 spoof_failed 分支"
 hasq "$A/lib" "sd_shell_fmt_detect" "shell-temp 格式自适应"
+
+# 3.2.2：PMS110 上 10 个 AOSP 候选一个都不存在，fcc 直接判 none，亮屏快充
+# 整条路径放弃；而 ColorOS 15/16 的节点叫 bcc_current / normal_current_now。
+# 这三条守住「名字要在候选表里」「charge 模式要压电池温区」「高温要撤手」。
+hasq "$A/lib" "bcc_current" "候选表含 ColorOS 的 bcc_current"
+hasq "$A/lib" "normal_current_now" "候选表含 normal_current_now"
+hasq "$A/lib" "sd_charge_batt_spoof" "charge 模式压电池温区"
+hasq "$A/lib" "SD_BATT_SPOOF_STOP" "电池温区伪装有真值熔断"
+hasq "$A/lib" "sd_curr_report" "fcc 判 none 时给出候选清单"
 nhasq "$A/lib" "亮屏降流标记" "旧的「只读标记」文案已替换"
 # shell-temp 直接写死的猜测格式（t 从 0 数到 9 那种）不能回到 spoof.sh：
 # 它绕过了格式探测，再出现就是回退。

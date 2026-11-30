@@ -116,7 +116,12 @@ sd_scr_fcc_node() {
     # 3.0.3 及更早把 usb/current_max 当兜底，那是 USB 端口能力上限（PD 协商用，
     # 常见固定 2000mA），往里写会让充电器重新协商，实测 OPPO/一加从 60W 掉到
     # 37W，用户看到的就是「功率锁 30W」。宁可判定不支持，也不碰输入侧节点。
-    for pref in constant_charge_current_max battery/current_max chg_current_max; do
+    # bcc_current / bcc_max / normal_current_now 是 ColorOS 15/16 的电池侧电流
+    # 设定值（oplus_chg 里就是这几个名字），AOSP 那套 constant_charge_current*
+    # 在一加 15 上根本不存在。顺序按「语义最接近 FCC」排，前一个写不进去
+    # （回读不到 80%）就判定不支持，不会退到输入侧。
+    for pref in constant_charge_current_max bcc_current bcc_max normal_current_now \
+                battery/current_max chg_current_max; do
         for n in $_sd_curr_nodes; do
             case "$n" in
                 *"$pref"*)

@@ -532,8 +532,11 @@ _sd_curr_unit() {
         ''|*[!0-9]*) ;;
         *) [ "$cur" -gt 100000 ] && { _sd_unit=ua; return 0; } ;;
     esac
+    # bcc 系（bcc_current / bcc_max / normal_current_now）在欧加内核里是 mA，
+    # 名字里没有 oplus_chg（power_supply/battery 下也有一份），必须显式列，
+    # 否则会按 µA 处理，写进去的值被放大 1000 倍。
     case "$p" in
-        */oplus_chg/*|*/input_current_limit|*/charger/current_max) _sd_unit=ma ;;
+        */oplus_chg/*|*/input_current_limit|*/charger/current_max|*/bcc_current|*/bcc_max|*/normal_current_now) _sd_unit=ma ;;
         *) _sd_unit=ua ;;
     esac
 }
@@ -556,14 +559,26 @@ _sd_curr_prepare() {
         # 先定平台再建表：sd_plat_resolve 会在平台从 other 认对时把旧表清掉，
         # 建完再调它等于刚填好就被清空（_sd_curr_plat 那时还是空）。
         sd_plat_resolve
+        # ColorOS 15/16 的电池侧电流节点和 AOSP 命名对不上：oplus_chg 里是
+        # bcc_current / bcc_max / normal_current_now，power_supply 里可能只有
+        # charge_control_limit。PMS110（一加 15，canoe）就是这样——只认
+        # constant_charge_current* 的话 10 个候选一个都不存在，于是被判成
+        # 「本机不支持」，亮屏快充整条路径直接放弃。
         _sd_curr_nodes="$SD_PS/battery/constant_charge_current_max \
 $SD_PS/battery/constant_charge_current \
+$SD_PS/battery/bcc_current \
+$SD_PS/battery/bcc_max \
+$SD_PS/battery/charge_control_limit \
 $SD_PS/battery/current_max \
 $SD_PS/main/constant_charge_current_max \
 $SD_PS/bms/current_max \
 $SD_PS/usb/current_max \
+$SD_OPLUS_CHG/bcc_current \
+$SD_OPLUS_CHG/bcc_max \
+$SD_OPLUS_CHG/normal_current_now \
 $SD_OPLUS_CHG/chg_current_max \
 $SD_OPLUS_CHG/current_max \
+/sys/devices/virtual/oplus_chg/battery/bcc_current \
 /sys/devices/virtual/oplus_chg/battery/chg_current_max \
 /sys/devices/virtual/oplus_chg/battery/current_max"
         if [ "$_sd_plat" = mtk ]; then
@@ -577,6 +592,22 @@ $_sd_curr_nodes"
         _sd_curr_plat=$_sd_plat
     fi
     return 0
+}
+
+# 本机到底有哪些「能改电流」的节点、能不能写。3.2.1 的 [env] 只写一句
+# 「fcc 节点=none」，看不到它找了哪些、缺哪些，只能靠猜。这里把命中的
+# 节点连同可写位一起打出来，下一份日志就能直接定位该补哪个名字。
+sd_curr_report() {
+    _sd_curr_prepare
+    local n out="" k=0 w
+    for n in $_sd_curr_nodes; do
+        [ -e "$n" ] || continue
+        [ -w "$n" ] && w=w || w=r
+        out="$out ${n#/sys/class/}${w}"
+        k=$((k + 1))
+        [ "$k" -ge 8 ] && { out="$out …"; break; }
+    done
+    printf '%s' "${out:- none}"
 }
 
 sd_cool_node() {
