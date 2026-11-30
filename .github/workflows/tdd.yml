@@ -1,0 +1,17 @@
+name: tdd
+
+# 每个 commit 至少过快层（~3 秒）：语法 + 单测 + 三个回归。
+# 全量（sim 680 + c-test）留在本地发版前跑，不占 CI 时间。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # 测试要往 /data/adb 与 /vendor 写 fixture，runner 上用 root 跑。
+      - name: quick gate
+        run: sudo sh tests/tdd.sh quick

@@ -321,6 +321,20 @@ if [ "$FULL" = 1 ]; then
     fi
 fi
 
+echo "[6] TDD 门禁"
+for f in tests/tdd.sh tests/lib/case.sh docs/TDD.md; do
+    if [ -f "$A/$f" ]; then ok "存在 $f"; else bad "缺少 $f"; fi
+done
+if sh -n "$A/tests/tdd.sh" 2>/dev/null; then ok "tdd.sh 语法"; else bad "tdd.sh 语法"; fi
+for u in chg-unit cool-unit state-unit mount-unit zone-rank regress-3.2.3 regress-3.2.4 regress-3.2.5; do
+    if [ -f "$A/tests/$u.sh" ]; then ok "快层套件 $u"; else bad "快层缺 $u"; fi
+done
+# 快层是给改代码时用的，文档里必须写出来；否则下一个人还是只会跑 full。
+has "$A/README.md" "tests/tdd.sh quick" "README 写了快层命令"
+has "$A/docs/TDD.md" "sh tests/tdd.sh red" "TDD 文档写了红-绿流程"
+n=$(grep -rl "^t_red " "$A/tests/cases" 2>/dev/null | wc -l | tr -d ' ')
+if [ "$n" = 0 ]; then ok "用例里没有残留 t_red 占位"; else bad "$n 个用例仍是 t_red 占位"; fi
+
 echo
 [ "$fail" -eq 0 ] && echo "preflight: 全绿" || echo "preflight: $fail 项不合格，别发版"
 [ "$fail" -eq 0 ]

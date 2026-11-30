@@ -11,7 +11,7 @@ ColorOS / RealmeUI 的温控与充电策略改写模块。纯 shell 实现，安
 - 数据目录：`/data/adb/quickcharge`
 - 适用：Magisk / KernelSU / APatch
 - 支持平台：高通、联发科（天玑）、欧加真（OPPO / 一加 / realme）
-- 发行版：[全部版本](https://github.com/XiaohaoQvQ/QuickCharge/releases)，命名规则见 [第 14 节](#14-版本与发行版)
+- 发行版：[全部版本](https://github.com/XiaohaoQvQ/QuickCharge/releases)，命名规则见 [第 15 节](#15-版本与发行版)
 
 ---
 
@@ -354,7 +354,7 @@ quickcharge/
 ├── src/qcmon.c           C 版源码（2869 行，仅仓库内、不打包，已拆到 QuickCharge-C）
 ├── docs/TECH.md          设计细节与踩过的坑（不打包）
 ├── docs/COLOROS-CHARGING.md  ColorOS 充电降流链路与证据来源（不打包）
-├── tests/                冒烟测试：c-test / chg-unit / cool-unit / state-unit / sim
+├── tests/                三层门禁：tdd.sh（快/准/全）+ 单测 + 回归 + sim 仿真
 └── META-INF/...
 ```
 
@@ -364,7 +364,23 @@ quickcharge/
 
 ---
 
-## 12. 卸载
+## 12. 开发与测试
+
+改代码时跑快层，提交前跑准层，发版前跑全量：
+
+```sh
+sh tests/tdd.sh quick      # 3 秒：语法 + 单测 + 三个回归
+sh tests/tdd.sh affected   # 只跑 git diff 命中的套件
+sh tests/tdd.sh full       # ~4 分钟：quick + 仿真 680 + preflight --full
+```
+
+新功能按 TDD 走：`tdd.sh new <名字>` 生成用例 → `red` 确认它失败 → 实现 →
+`green` + `quick`。为什么这样拆、断言 API、改动映射表，见
+[docs/TDD.md](docs/TDD.md)。
+
+---
+
+## 13. 卸载
 
 在管理器里卸载模块即可，或者：
 
@@ -377,7 +393,7 @@ su 0 sh -c 'sh /data/adb/modules/quickcharge/uninstall.sh'
 
 ---
 
-## 13. 许可
+## 14. 许可
 
 源码完全公开，**禁止商用与非法用途**。
 
@@ -386,7 +402,7 @@ su 0 sh -c 'sh /data/adb/modules/quickcharge/uninstall.sh'
 
 ---
 
-## 14. 版本与发行版
+## 15. 版本与发行版
 
 两个仓库各自独立发版，同一个功能改动同步提交：
 
