@@ -74,26 +74,36 @@ sd_nm_bin() {
     # 当成文件名报错。认不出来就不能拿它去注入，否则规则一条也下不去。
     for b in "$(command -v nm 2>/dev/null)" "$(command -v nomount 2>/dev/null)"; do
         [ -n "$b" ] && [ -x "$b" ] || continue
-        "$b" ver >/dev/null 2>&1 && { _sd_rv=$b; return 0; }
+        # 必须带超时：NoMount 的 daemon 半死时 `nm ver` 会一直等 socket，
+        # 没有超时就会把调用它的守护一起挂住。
+        if command -v timeout >/dev/null 2>&1; then
+            timeout 5 "$b" ver >/dev/null 2>&1 && { _sd_rv=$b; return 0; }
+        else
+            "$b" ver >/dev/null 2>&1 && { _sd_rv=$b; return 0; }
+        fi
     done
     return 1
 }
 
-# 元模块自己的扫描脚本，等价于面板上的「热加载」按钮。
-sd_nm_meta_rescan() {
-    local d s
-    for d in /data/adb/modules/nomount /data/adb/modules/meta-nomount \
-             /data/adb/nomount /data/adb/modules/meta-mm; do
-        for s in "$d/metamount.sh" "$d/module/metamount.sh"; do
-            [ -f "$s" ] || continue
-            if command -v timeout >/dev/null 2>&1; then
-                timeout 90 sh "$s" >/dev/null 2>&1 && return 0
-            else
-                sh "$s" >/dev/null 2>&1 && return 0
-            fi
-        done
-    done
-    return 1
+# NoMount 还在不在应答。
+#
+# 这里刻意不再提供「调元模块 metamount.sh 热加载」的入口。3.2.4 在 nm add
+# 失败后会自动跑一次 NoMount 的 metamount.sh（timeout 90），而守护侧每 60
+# 秒又会重试，等于每隔一两分钟就把元模块的注入器全量重启一遍；一旦某次被
+# timeout 打断，NoMount 的 daemon 就停在半初始化状态，面板随之变成
+# 「版本未知 / Calculating…」（RMX5200 + NoMount 2.3.1 实测）。
+# metamount.sh 是元模块的私有启动脚本，不是给外部模块调的 API。外部只该用
+# nm 的 add/del/ls/ver 四个子命令；不应答就停手，交给用户重启或重装。
+sd_nm_health() {
+    local b
+    sd_nm_bin || { _sd_nm_why="找不到 nm 命令（NoMount 未安装或路径不同）"; return 1; }
+    b=$_sd_rv
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 5 "$b" ver >/dev/null 2>&1 || { _sd_nm_why="NoMount 无响应（nm ver 超时）"; return 1; }
+    else
+        "$b" ver >/dev/null 2>&1 || { _sd_nm_why="NoMount 无响应（nm ver 失败）"; return 1; }
+    fi
+    return 0
 }
 
 # NoMount 没有 `reload` 子命令 —— 3.2.2 一直在调 `nomount reload`，所以每次
@@ -102,12 +112,39 @@ sd_nm_meta_rescan() {
 # 避免同目标规则越积越多。
 # 返回：0 全部注入成功；1 失败（原因在 _sd_nm_why / _sd_nm_ok / _sd_nm_bad）
 sd_nm_reload() {
-    local b rel ok=0 bad=0 firstbad="" tmo=""
+    local lock="$SD_RUN/nm.lock" lt=0 rc
     _sd_nm_ok=0; _sd_nm_bad=0; _sd_nm_why=""
-    sd_nm_bin || { _sd_nm_why="找不到 nm 命令（NoMount 未安装或路径不同）"; return 1; }
-    b=$_sd_rv
+
+    # 先问一句再动手。NoMount 不应答时连 del 都不发 —— 规则活在内核里，
+    # 删掉却加不回来，比不注入更糟。
+    sd_nm_health || return 1
     [ -s "$SD_NM_LIST" ] || { _sd_nm_why="nm.list 为空"; return 1; }
-    command -v timeout >/dev/null 2>&1 && tmo="timeout 20"
+
+    # 同一时刻只允许一处注入。守护和面板会并发进来，del/add 交错会让
+    # NoMount 的规则表与它自己的内存状态对不上。拿不到锁就跳过本轮，
+    # 不做等待（守护不能被 socket 操作拖住）。超过 60 秒的锁视为残留。
+    mkdir -p "$SD_RUN" 2>/dev/null
+    if ! mkdir "$lock" 2>/dev/null; then
+        [ -f "$lock/at" ] && read -r lt 2>/dev/null <"$lock/at"
+        case "$lt" in ''|*[!0-9]*) lt=0 ;; esac
+        if [ $(( $(qc_up) - lt )) -lt 60 ]; then
+            _sd_nm_why="另一处正在注入，本轮跳过"; return 1
+        fi
+        rm -rf "$lock" 2>/dev/null
+        mkdir "$lock" 2>/dev/null || { _sd_nm_why="另一处正在注入，本轮跳过"; return 1; }
+    fi
+    printf '%s\n' "$(qc_up)" >"$lock/at" 2>/dev/null
+
+    _sd_nm_reload_locked
+    rc=$?
+    rm -rf "$lock" 2>/dev/null
+    return $rc
+}
+
+_sd_nm_reload_locked() {
+    local b rel ok=0 bad=0 firstbad="" tmo=""
+    b=$_sd_rv
+    command -v timeout >/dev/null 2>&1 && tmo="timeout 10"
     while IFS= read -r rel; do
         case "$rel" in ''|*..*) continue ;; esac
         [ -f "$SD_NM_ROOT/$rel" ] || { bad=$((bad + 1)); [ -n "$firstbad" ] || firstbad="/$rel"; continue; }
@@ -121,11 +158,8 @@ sd_nm_reload() {
     done <"$SD_NM_LIST"
     _sd_nm_ok=$ok; _sd_nm_bad=$bad
     [ "$ok" -gt 0 ] && [ "$bad" -eq 0 ] && return 0
-    # 逐条失败时退回元模块自己的扫描脚本（它会把所有模块重新注入一遍，幂等）
-    if [ "$bad" -gt 0 ] && sd_nm_meta_rescan; then
-        _sd_nm_ok=$((ok + bad)); _sd_nm_bad=0
-        return 0
-    fi
+    # 失败只记录，不再回退去跑元模块的 metamount.sh。全量重扫会把 NoMount
+    # 自己的注入器重启一遍，失败重试时等于反复打断它。
     if [ "$bad" -gt 0 ]; then
         _sd_nm_why="nm add 成功 $ok 失败 $bad（首个失败 ${firstbad:-?}）"
     else
@@ -212,19 +246,21 @@ sd_nm_needs_inject() {
 }
 
 sd_nm_purge() {
-    local rel b=""
-    sd_nm_bin && b=$_sd_rv
+    local rel b="" tmo=""
+    # 撤下也要先确认 NoMount 在应答；应答不了就只清本地清单，不发 del
+    # （发出去也删不掉，反而可能在它的 socket 上排队）。
+    sd_nm_health && b=$_sd_rv
+    command -v timeout >/dev/null 2>&1 && tmo="timeout 10"
     if [ -s "$SD_NM_LIST" ]; then
         while IFS= read -r rel; do
             case "$rel" in ''|*..*) continue ;; esac
             # 规则活在内核里，删源文件不会让它消失；必须逐条 nm del。
-            [ -n "$b" ] && "$b" del "/$rel" >/dev/null 2>&1
+            [ -n "$b" ] && $tmo "$b" del "/$rel" >/dev/null 2>&1
             rm -f "$SD_NM_ROOT/$rel" 2>/dev/null
         done <"$SD_NM_LIST"
     fi
     : >"$SD_NM_LIST" 2>/dev/null
     find "$SD_NM_ROOT" -type d -empty -delete 2>/dev/null
-    sd_nm_active && sd_nm_meta_rescan >/dev/null 2>&1
     sd_info mount "已从 NoMount 撤下覆盖层"
     return 0
 }
@@ -328,13 +364,13 @@ sd_mount_overrides() {
             1)
                 : >"$SD_MOUNTS" 2>/dev/null
                 # 内容没变 ≠ 规则还在。NoMount 的规则活在 RAM 里，重启后要等
-                # 它自己的 metamount.sh 重新注入；没注入时面板显示「未加载」，
-                # 点一次热加载才回来。这里补一次校验，缺了就自动重注。
+                # 它自己重新注入；没注入时面板显示「未加载」，点一次热加载
+                # 才回来。这里补一次校验，缺了就自动重注。
                 if sd_nm_needs_inject; then
                     if sd_nm_reload; then
                         sd_info mount "NoMount 规则缺失，已补注入 ${_sd_nm_ok:-0} 个文件，无挂载"
                     else
-                        sd_warn mount "NoMount 规则缺失且注入失败（${_sd_nm_why:-未知}）：请在 NoMount 面板点一次「热加载」"
+                        sd_warn mount "NoMount 规则缺失且注入失败（${_sd_nm_why:-未知}）：面板能开就点一次「热加载」，面板卡住就重启手机"
                     fi
                 else
                     sd_info mount "已交给 NoMount（内容原地更新，无挂载）"
@@ -345,7 +381,7 @@ sd_mount_overrides() {
                 if sd_nm_reload; then
                     sd_info mount "已交给 NoMount 注入，${_sd_nm_ok:-0} 个文件，无挂载"
                 else
-                    sd_warn mount "NoMount 注入失败（${_sd_nm_why:-未知}）：请在 NoMount 面板点一次「热加载」"
+                    sd_warn mount "NoMount 注入失败（${_sd_nm_why:-未知}）：面板能开就点一次「热加载」，面板卡住就重启手机"
                 fi
                 return 0 ;;
             *)
@@ -484,31 +520,54 @@ qc_overrides_state() {
 # 目录），这里自动补一次，不必让用户去面板点「重挂」。只在有历史产物时重试
 # —— 一台本来就没有可改写配置的机器，重试毫无意义。
 sd_mount_watch() {
-    local st n=0 last=0 step
+    local st n=0 last=0 step gap
     [ "$(sd_state_get overrides_off 0)" = 1 ] && return 0
     # 安全模式是 post-fs-data 的结论（连续开机没跑完，主动跳过挂载）。
     # 守护侧的兜底不能把它推翻，否则「安全模式」这一版等于不存在。
     step=$(sed -n 's/^.*step=\([A-Za-z-]*\).*$/\1/p' "$SD_DATA/phase.pfs" 2>/dev/null | head -1)
     [ "$step" = safe-mode ] && return 0
+    [ -f "$SD_RUN/mw.hold" ] && return 0
     st=$(qc_overrides_state)
-    [ "$st" = yes ] && { rm -f "$SD_RUN/mw.state" 2>/dev/null; return 0; }
+    [ "$st" = yes ] && { rm -f "$SD_RUN/mw.state" "$SD_RUN/mw.hold" 2>/dev/null; return 0; }
     [ -f "$SD_BUILT" ] || [ -s "$SD_NM_LIST" ] || [ -d "$SD_NM_ROOT" ] || \
         [ -s "$SD_MOUNTS" ] || return 0
     [ -f "$SD_RUN/mw.state" ] && read -r last n 2>/dev/null <"$SD_RUN/mw.state"
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
     case "$n" in ''|*[!0-9]*) n=0 ;; esac
-    # 间隔 60 秒、每轮开机最多 5 次：既能在开机后一两分钟内补上，也不会把
-    # 「本机确实没有配置」写成每 tick 一行的日志洪水。
-    [ $(( $(qc_up) - last )) -ge 60 ] || return 0
-    [ "$n" -lt 5 ] || return 0
+
+    # 3.2.4 是「每 60 秒 × 5 次」。NoMount 半死时这套节奏会持续敲它：每轮
+    # 都 del/add，失败再跑 metamount.sh，等于反复打断它的注入器。现在改成
+    # 60 秒 → 3 分钟 → 10 分钟，并且 NoMount 不应答就整轮挂起，本次开机
+    # 不再试。用户的重启/重装永远比自动重试有效。
+    case "$n" in
+        0) gap=60 ;;
+        1) gap=180 ;;
+        2) gap=600 ;;
+        *) return 0 ;;
+    esac
+    [ $(( $(qc_up) - last )) -ge "$gap" ] || return 0
+
+    if sd_nm_active && ! sd_nm_health; then
+        # 开机早期 NoMount 的 daemon 可能还没起来，一次不应答不能判死；
+        # 3 分钟内只记一条、下一拍再来。超过 3 分钟仍不应答才是真挂了。
+        if [ "$(qc_up)" -lt "${SD_NM_BOOT_GRACE:-180}" ]; then
+            sd_info mount "NoMount 尚未就绪（${_sd_nm_why:-nm ver 超时}），稍后重试"
+            return 0
+        fi
+        : >"$SD_RUN/mw.hold" 2>/dev/null
+        sd_warn mount "NoMount 无响应（${_sd_nm_why:-nm ver 超时}），已暂停自动补挂（本次开机不再重试）"
+        return 0
+    fi
+
     n=$((n + 1))
     printf '%s %s\n' "$(qc_up)" "$n" >"$SD_RUN/mw.state" 2>/dev/null
     sd_mount_overrides
     st=$(qc_overrides_state)
     if [ "$st" = yes ]; then
+        rm -f "$SD_RUN/mw.state" "$SD_RUN/mw.hold" 2>/dev/null
         sd_info mount "覆盖层已自动补挂（第 $n 次尝试）"
         sd_sync_desc
-    elif [ "$n" -le 3 ]; then
+    else
         sd_warn mount "覆盖层仍未生效（${_qc_mnt_why:-未知}），第 $n 次尝试"
     fi
     return 0
