@@ -51,6 +51,9 @@ SD_SHELL_TEMP="${SD_SHELL_TEMP:-/proc/shell-temp}"
 SD_BL="${SD_BL:-/sys/class/backlight}"
 SD_FB="${SD_FB:-/sys/class/graphics/fb0/blank}"
 SD_OPLUS_CHG="${SD_OPLUS_CHG:-/sys/class/oplus_chg/battery}"
+# ColorOS 16 把充电器侧信息（协议、输入电压电流）挂在 oplus_chg/usb 下，
+# power_supply/usb 那套在 PMS110 上是空壳：type 恒 Unknown、current_now 缺失。
+SD_OPLUS_USB="${SD_OPLUS_USB:-${SD_OPLUS_CHG%/*}/usb}"
 SD_MTK_CMD="${SD_MTK_CMD:-/proc/mtk_battery_cmd}"
 SD_VOTABLE="${SD_VOTABLE:-/proc/oplus-votable}"
 

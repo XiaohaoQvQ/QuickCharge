@@ -92,3 +92,56 @@ W [chg] 壳温没压住，降流是它触发的：target=30℃ 实测=38℃ reas
 
 `why=no_effect` 且 `emul=0` = 内核没开 `CONFIG_THERMAL_EMULATION`，只能靠
 `/proc/shell-temp`；两者都没有时，除了解锁温控（改 dtbo / 换内核）没有软件办法。
+
+## 3.2.2 补充：一加 15（PMS110 / canoe）实测得到的五条
+
+3.2.1 的链路图只讲对了一半。PMS110 的一份 5 小时日志（含 68W→15W 的完整过程）暴露了
+下面五件事，都写进了代码。
+
+### 1. `cool_down` 的触发源不是壳温
+
+同一段日志里：`shell=30/30`（三路壳温压到 30℃，回读一致）仍在 84 秒内把 `cool_down`
+从 0 推到 7；电池温度 meanwhile 35 → 36℃。壳温被压死、档位照涨，说明
+`charger_cool_down.conf` 里至少还有一路 `BATT` 传感器在起作用，而我们只压了 `SHELL`。
+
+> 结论：`charge` 模式必须同时压电池类温区，否则「壳温压住了」只是半场。
+
+### 2. 亮屏本身不限流，`cool_down=0` 时亮屏也能 68W
+
+20:19:02 屏幕亮着、`cool=0`，电池 17.4A / 68.5W；20:23:20 屏幕再亮，`cool=2→7`，
+掉到 0 → 7.5 → 15W。所以这不是「亮屏限流开关」，而是**降流档位**。
+把 `cool_down` 的输入（温度）压下去才是正解，写 `cool_down` 本身仍然不做（见上一节）。
+
+### 3. ColorOS 15/16 的电池侧电流节点换了名字
+
+`vooc_ctrl.rc`（ColorOS 的 init 脚本）里明确 chown 这四个：
+
+```
+/sys/class/oplus_chg/battery/bcc_current
+/sys/class/oplus_chg/battery/cool_down
+/sys/class/oplus_chg/battery/normal_cool_down
+/sys/class/oplus_chg/battery/normal_current_now
+```
+
+AOSP 那套 `constant_charge_current*` 在一加 15 上一个都不存在，于是 10 个候选只有
+`usb/current_max` 命中 → 被输入侧规则排除 → `fcc 节点=none` → 「亮屏快充：本机不支持」。
+**不是机器不支持，是名字没对上。** 3.2.2 把 `bcc_current` / `bcc_max` /
+`normal_current_now` 加进候选，并显式按 mA 处理（否则按 µA 写会被放大 1000 倍）。
+
+### 4. `power_supply/usb` 在 ColorOS 16 上是空壳
+
+日志同时出现「8.8V / 电池 17.4A / 68W」和「`vooc=0 type=USB_DCP iusb=?A imax=2.00A`」。
+后者是 `power_supply/usb` 报的，前者是电池侧实测——两者不可能同时为真。真实信息在
+`oplus_chg/usb/` 下。3.2.2 起输入侧读数优先走 `oplus_chg/usb`，并且当电池电流 ≥8A
+仍读到 `vooc=0` 时，直接标成 `vooc=?`（读不到），不再输出自相矛盾的组合。
+
+### 5. 亮屏快充的「正解」在内核，不在 sysfs
+
+同一个生态里做得最完整的 OPLUS-ChargeGuard，它的「亮屏快充」是**内核辅助模块**：
+hook `oplus_comm_update_led_on`，通过 `oplus_mms_publish_msg_sync` 把「屏幕已灭」
+这条消息替掉，让原厂充电服务按息屏判断。也就是说 ColorOS 16 的屏幕状态是内核用
+MMS 消息总线发给 HAL 的，**用户态没有 `ignore_screen_state` 这种开关**（本机也确实
+没有）。所以：
+
+- 有 `bcc_current` 这类可写节点 → 回写电流是用户态唯一可行的手段（3.2.2 已接）。
+- 连可写节点都没有 → 只能上内核辅助，或者等适配；日志会写 `fcc 节点=none 候选=…`。

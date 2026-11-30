@@ -102,25 +102,29 @@ sd_dump_env() {
     # 下面三行是「一次定位」的关键：协议、屏幕、FCC 三处判定的原始输入。
     # 没有它们，日志里只能看到结论（公有快充 / scr=0 / 写不进去），看不出为什么。
     local et ert ev ec
-    sd_read1 "$SD_PS/usb/type" && et=$_sd_rv
-    sd_read1 "$SD_PS/usb/real_type" && ert=$_sd_rv
-    sd_read1 "$SD_OPLUS_CHG/voocchg_ing" && ev=$_sd_rv
+    for _p in "$SD_OPLUS_USB/type" "$SD_PS/usb/type"; do sd_read1 "$_p" && { et=$_sd_rv; break; }; done
+    for _p in "$SD_OPLUS_USB/real_type" "$SD_PS/usb/real_type"; do sd_read1 "$_p" && { ert=$_sd_rv; break; }; done
+    for _p in "$SD_OPLUS_CHG/voocchg_ing" "$SD_OPLUS_USB/voocchg_ing" "$SD_PS/battery/voocchg_ing"; do
+        sd_read1 "$_p" && { ev=$_sd_rv; break; }
+    done
     sd_read1 "$SD_OPLUS_CHG/charge_technology" && ec=$_sd_rv
-    _sd_emit I env "usb type=${et:-?} real_type=${ert:-?} voocchg_ing=${ev:-?} tech=${ec:-?}"
+    _sd_emit I env "usb type=${et:-?} real_type=${ert:-?} voocchg_ing=${ev:-?} tech=${ec:-?}（oplus_usb=$SD_OPLUS_USB）"
 
     sd_screen_nodes
     _sd_emit I env "screen bl=${SD_BL} 节点=$(printf '%s' "$_sd_bl_nodes" | wc -w | tr -d ' ') fb=${SD_FB}"
     if sd_scr_fcc_node; then
         _sd_emit I env "fcc 节点=${_sd_sf} 目标=$(cat "$SD_FCC_NORM" 2>/dev/null || printf '未学')"
     else
-        _sd_emit I env "fcc 节点=none（只有输入侧节点 usb/current_max 之类，写它会打断 PD/VOOC 协商，不接管）"
+        # 只说 "none" 追不下去：把候选表的命中情况一起打出来（w=可写 r=只读），
+        # 下一次日志就能看出是「名字没对上」还是「机器确实没有电池侧节点」。
+        _sd_emit I env "fcc 节点=none 候选=$(sd_curr_report)（w=可写 r=只读；只认电池侧，不碰输入侧）"
     fi
     return 0
 }
 
 sd_chg_input_v() {
     local p v abs best=0 babs=0
-    for p in "$SD_PS/usb/current_now" "$SD_PS/usb/input_current_now" \
+    for p in "$SD_OPLUS_USB/current_now" "$SD_PS/usb/current_now" "$SD_PS/usb/input_current_now" \
              "$SD_PS/usb/current_avg" "$SD_PS/usb_input/current_now" \
              "$SD_OPLUS_CHG/charger/current_now" "$SD_OPLUS_CHG/current_now" \
              "$SD_PS/charger/current_now" "$SD_PS/battery/input_current_now"; do
@@ -196,18 +200,38 @@ _sd_chg_fmt() {
 
 sd_chg_line_fill() {
     local cap vbat ibat vusb iusb imax type rtype cool vooc tech bt st f capk btk pwk pwc ibm usbk
+    local _p _ibs vooc_unread
     local pin pb cells ibs
     st=""; sd_batt_status_v && st=$_sd_rv
     cap=""; sd_ps_attr_v capacity && cap=$_sd_rv
     vbat=""; sd_ps_attr_v voltage_now && vbat=$_sd_rv
     ibat=""; sd_chg_current_v && ibat=$_sd_rv
-    vusb=""; sd_read1 "$SD_PS/usb/voltage_now" && vusb=$_sd_rv
+    # ColorOS 16 的一加 15 上，power_supply/usb 是空壳：type 恒 Unknown、
+    # current_now 不存在、current_max 恒 2000，于是日志里出现「68W 充电、
+    # vooc=0、type=USB_DCP」这种自相矛盾的现场。真实信息在 oplus_chg/usb 下，
+    # 先读那边，读不到再回落 power_supply。
+    vusb=""
+    for _p in "$SD_OPLUS_USB/voltage_now" "$SD_PS/usb/voltage_now"; do
+        sd_read1 "$_p" && { vusb=$_sd_rv; break; }
+    done
     iusb=""; sd_chg_input_v && iusb=$_sd_rv
-    imax=""; sd_read1 "$SD_PS/usb/current_max" && imax=$_sd_rv
-    type=""; sd_read1 "$SD_PS/usb/type" && type=$_sd_rv
-    rtype=""; sd_read1 "$SD_PS/usb/real_type" && rtype=$_sd_rv
+    imax=""
+    for _p in "$SD_OPLUS_USB/current_max" "$SD_PS/usb/current_max"; do
+        sd_read1 "$_p" && { imax=$_sd_rv; break; }
+    done
+    type=""
+    for _p in "$SD_OPLUS_USB/type" "$SD_PS/usb/type"; do
+        sd_read1 "$_p" && { type=$_sd_rv; break; }
+    done
+    rtype=""
+    for _p in "$SD_OPLUS_USB/real_type" "$SD_PS/usb/real_type"; do
+        sd_read1 "$_p" && { rtype=$_sd_rv; break; }
+    done
     cool=""; sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
-    vooc=""; sd_read1 "$SD_OPLUS_CHG/voocchg_ing" && vooc=$_sd_rv
+    vooc=""
+    for _p in "$SD_OPLUS_CHG/voocchg_ing" "$SD_OPLUS_USB/voocchg_ing" "$SD_PS/battery/voocchg_ing"; do
+        sd_read1 "$_p" && { vooc=$_sd_rv; break; }
+    done
     tech=""; sd_read1 "$SD_OPLUS_CHG/charge_technology" && tech=$_sd_rv
     bt=""; sd_batt_temp_v && bt=$_sd_rv
     # 归一单位，否则报 mV 的机型日志里 vbat=0.004V、判重功率恒 0
@@ -240,6 +264,13 @@ sd_chg_line_fill() {
         ibs="?"
     fi
     case "$ibs" in ''|*[!0-9.]*) ibs="?" ;; esac
+    # 自相矛盾的组合要当场标出来：电池侧已经 8A 以上（30W+）不可能还是普通
+    # DCP，这种时候 vooc=0 只说明「这个节点读不到」，不能当成「没在快充」。
+    vooc_unread=0
+    if [ -n "$ibat" ] && [ "$vooc" = 0 ]; then
+        _ibs=$ibat; [ "$_ibs" -lt 0 ] && _ibs=$((-_ibs))
+        [ "$_ibs" -ge 8000000 ] && { vooc="?"; vooc_unread=1; }
+    fi
     _sd_chg_line_v=$(printf 'vusb=%sV iusb=%sA imax=%sA vbat=%sV ibat=%smA pin=%sW pb=%sW %s%% %s℃ cool=%s vooc=%s tech=%s type=%s rtype=%s scr=%s cells=%s status=%s' \
         "$1" "$ibs" "$2" "$3" "$4" "$pin" "$pb" "${cap:-?}" "${bt:-?}" "${cool:-?}" "${vooc:-?}" \
         "${tech:-?}" "${type:-?}" "${rtype:-?}" "${_sd_screen_on:-?}" "$cells" "${st:-?}")

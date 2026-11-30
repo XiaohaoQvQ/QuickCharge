@@ -219,6 +219,9 @@ sd_spoof_batt_off() {
 
 sd_batt_sp_guard() {
     local want
+    # charge 模式由 sd_charge_tick 自己管电池温区（带 42℃ 真值熔断）。
+    # 这里让位，否则每次 sd_apply_state 都会把刚压下去的值又撤回来。
+    [ "${_st_temp_mode:-}" = charge ] && return 0
     want=$(sd_state_get batt_spoof off)
     case "$want" in
         ''|off|0)

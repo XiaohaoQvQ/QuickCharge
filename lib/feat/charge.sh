@@ -2,12 +2,63 @@
 # Quick Charge (QC) — feat/charge.sh
 # 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
 
+# ---------------------------------------------------------------- 电池温区伪装
+# 3.2.1 只压壳温，结果 PMS110 上壳温 30/30 压得死死的，cool_down 还是从 0
+# 一路升到 7：说明触发源不在壳温。同一份日志里，电池温度 35→36℃ 与档位
+# 0→7 是同步的，而 charge 模式从头到尾没碰过电池类温区。
+#
+# OPPO 的 charger_cool_down.conf 是「多传感器各自一套 thresholds」：SHELL 与
+# BATT 分开。只压其中一路，另一路照样把档位抬上去。这里补上电池类温区，
+# 目标取 min(shell_temp, 34)，并且用**未被伪装的真值**（power_supply 的
+# battery/temp，来自电量计，不受 emul_temp 影响）做熔断：真到 42℃ 立刻撤手。
+# 原厂对 36℃ 就开始降流，我们只把这段窗口抹平，不越过安全线。
+SD_BATT_SPOOF_MAX="${SD_BATT_SPOOF_MAX:-34}"
+SD_BATT_SPOOF_STOP="${SD_BATT_SPOOF_STOP:-42}"
+
+sd_charge_batt_spoof() {
+    local real tgt base
+    sd_batt_temp_v || { [ "${_sd_batt_sp_on:-0}" = 1 ] && sd_spoof_batt_off; return 1; }
+    real=$_sd_rv
+    case "$real" in ''|*[!0-9]*) return 1 ;; esac
+
+    if [ "$real" -ge "$SD_BATT_SPOOF_STOP" ]; then
+        if [ "${_sd_batt_sp_on:-0}" = 1 ]; then
+            sd_spoof_batt_off
+            sd_warn charge "电池真实温度 ${real}℃ ≥ ${SD_BATT_SPOOF_STOP}℃，撤销电池温区伪装（交还原厂）"
+        fi
+        _sd_batt_sp_real=$real
+        return 1
+    fi
+
+    base=$(sd_state_get shell_temp 30)
+    case "$base" in ''|*[!0-9]*) base=30 ;; esac
+    tgt=$SD_BATT_SPOOF_MAX
+    [ "$base" -lt "$tgt" ] && tgt=$base
+    _sd_batt_sp_real=$real
+
+    # 本来就比目标凉：不需要压，也别把值往上写（那会变成「加热」）。
+    if [ "$real" -le "$tgt" ]; then
+        [ "${_sd_batt_sp_on:-0}" = 1 ] && sd_spoof_batt_off
+        return 0
+    fi
+    [ "$tgt" = "$_sd_batt_sp_last" ] && [ "${_sd_batt_sp_on:-0}" = 1 ] && return 0
+    if sd_spoof_apply batt "$tgt" >/dev/null 2>&1; then
+        if [ "$_sd_batt_sp_on" != 1 ] || [ "$tgt" != "$_sd_batt_sp_last" ]; then
+            sd_info charge "电池温区伪装 ${real}℃ → ${tgt}℃（cool_down 的触发源）"
+        fi
+        _sd_batt_sp_last=$tgt
+        _sd_batt_sp_on=1
+    fi
+    return 0
+}
+
 sd_charge_tick() {
     sd_batt_status_v
     case "$_sd_rv" in
         Charging|Full) ;;
         *)
             sd_shell_emul 0
+            [ "${_sd_batt_sp_on:-0}" = 1 ] && sd_spoof_batt_off
             _sd_last_cur=""
             _sd_last_out=0
             _sd_last_lim=""
@@ -18,6 +69,7 @@ sd_charge_tick() {
     # 不设电量阈值：插着电就一直伪装，充到 100% 也不再交还。
     sd_shell_target >/dev/null
     sd_shell_emul "$_sd_last_out"
+    sd_charge_batt_spoof
 }
 
 # -------------------------------------------------------------- cool_down 只读
@@ -75,10 +127,14 @@ sd_pwr_cause() {
 
 # 归因一行：[chg] cool=6 cause=spoof_failed shell=30/38
 sd_pwr_brief() {
-    local cool="${1:-?}"
-    printf 'cool=%s cause=%s shell=%s/%s' \
+    local cool="${1:-?}" real=""
+    sd_batt_temp_v && real=$_sd_rv
+    # 壳温一个数、电池温度一个数，两个都放在同一行：cool_down 到底跟谁走，
+    # 看一眼就知道。fake 是电池温区被写成的值，off = 没压。
+    printf 'cool=%s cause=%s shell=%s/%s batt=%s/%s' \
         "$cool" "${_sd_pwr_cause:-?}" \
-        "$(sd_state_get shell_temp 30)" "${_sd_sh_st_max:-${_sd_sh_max:-?}}"
+        "$(sd_state_get shell_temp 30)" "${_sd_sh_st_max:-${_sd_sh_max:-?}}" \
+        "${real:-?}" "${_sd_batt_sp_last:-off}"
 }
 
 sd_cool_tick() {
@@ -117,6 +173,9 @@ sd_cool_tick() {
         sd_info charge "$(sd_pwr_brief "$cur")（亮屏降流档位，只记录不写入）"
     fi
     case "$_sd_pwr_cause" in
+        thermal)
+            # 壳温压住了还在降流：把另一个可能的触发源摆到明面上。
+            sd_info charge "壳温已压住，降流来源不在壳温：电池温度 ${_sd_batt_sp_real:-?}℃（电池温区伪装=${_sd_batt_sp_last:-off}）" ;;
         spoof_failed)
             sd_warn charge "壳温没压住，降流是它触发的：target=$(sd_state_get shell_temp 30)℃ 实测=${_sd_sh_st_max:-?}℃ reason=${_sd_sh_st_why:-?}" ;;
         low_power)

@@ -2828,8 +2828,8 @@ getprop() { case "$1" in ro.soc.manufacturer) echo MediaTek ;; ro.board.platform
 _sd_curr_prepare
 b=$(printf "%s" "$_sd_curr_nodes" | wc -w | tr -d " ")
 printf "%s %s" "$a" "$b"' 2>/dev/null)
-eq "${_pl56% *}" "10" "首轮 plat=other 时先按 10 个建表"
-eq "${_pl56#* }" "15" "平台从 other 认成 MTK 后候选表重算（10 → 15）"
+eq "${_pl56% *}" "17" "首轮 plat=other 时先按 17 个建表（含 bcc 系）"
+eq "${_pl56#* }" "22" "平台从 other 认成 MTK 后候选表重算（17 → 22）"
 
 # ---------------------------------------------------------------- T57 env 覆盖层状态
 # 一加 15 那次「完全不生效」，只能靠「有没有那句未生效」反推 —— 因为 env 里没有
@@ -3020,6 +3020,78 @@ printf '38000\n' >"$_v60/z2/x/temp"
 eq "$(SD_MODDIR=/opt/qc SD_DATA="$_v60/d2" SD_ZONE_GLOB="$_v60/z2/*" sh -c '. /opt/qc/lib/qc.sh; sd_zone_scan; sd_shell_scan; printf %s "$_sd_sh_n"')" \
    "1" "壳温：shell-back 连字符也认得出"
 rm -rf "$_v60"
+
+# ---------------------------------------------------------------- T61 ColorOS 节点与电池温区
+# PMS110（一加 15）实测：10 个候选一个都不在，fcc 判成 none，亮屏快充整条放弃；
+# 同时 charge 模式只压壳温，cool_down 仍随电池温度从 0 升到 7。
+# 这一组把「节点名要对上」「单位不能猜错」「电池温区也要压」「真高温要撤手」钉死。
+echo
+echo "===== T61 ColorOS 节点名 + 电池温区 ====="
+_v61=$(mktemp -d)
+mkdir -p "$_v61/z/batt" "$_v61/oc" "$_v61/ps/battery"
+printf 'batt\n' >"$_v61/z/batt/type"
+printf '40000\n' >"$_v61/z/batt/temp"
+: >"$_v61/z/batt/emul_temp"
+printf '3000\n' >"$_v61/oc/bcc_current"
+printf '360\n' >"$_v61/ps/battery/temp"
+
+# (1) 只有 bcc_current 时也要认出来（AOSP 的 constant_charge_current* 不存在）
+eq "$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d" SD_OPLUS_CHG="$_v61/oc" SD_PS="$_v61/ps" \
+      sh -c '. /opt/qc/lib/qc.sh; sd_scr_fcc_node && printf %s "$_sd_sf"' 2>/dev/null)" \
+   "$_v61/oc/bcc_current" "bcc_current 被选作 FCC 节点"
+
+# (2) bcc 系是 mA，不能按 µA 放大 1000 倍
+eq "$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d" \
+      sh -c '. /opt/qc/lib/qc.sh; _sd_curr_unit /sys/class/power_supply/battery/bcc_current 3000; printf %s "$_sd_unit"' 2>/dev/null)" \
+   "ma" "bcc_current 单位判为 mA"
+
+# (3) 36℃ 压到 34℃：写进电池温区，并标记已压
+O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/ps" \
+    SD_SPOOF_DIR="$_v61/sp" sh -c '
+. /opt/qc/lib/qc.sh
+sd_state_set shell_temp 35 >/dev/null 2>&1; sd_state_load
+sd_charge_batt_spoof
+printf "on=%s last=%s v=%s" "${_sd_batt_sp_on:-0}" "${_sd_batt_sp_last:-?}" "$(cat "$1/sp/batt.temp" 2>/dev/null)"' _ "$_v61" 2>/dev/null)
+case "$O" in
+    "on=1 last=34 v=34000") ok "电池温区：36℃ → 34℃（上限不超 shell_temp）" ;;
+    *) ng "电池温区伪装没生效：$O" ;;
+esac
+
+# (4) 真值 43℃ ≥ 熔断线：必须撤手，不能继续压
+printf '430\n' >"$_v61/ps/battery/temp"
+O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/ps" \
+    SD_SPOOF_DIR="$_v61/sp" sh -c '
+. /opt/qc/lib/qc.sh
+sd_state_set shell_temp 30 >/dev/null 2>&1; sd_state_load
+sd_charge_batt_spoof >/dev/null 2>&1
+sd_charge_batt_spoof
+printf "on=%s emul=%s" "${_sd_batt_sp_on:-0}" "$(cat "$1/z/batt/emul_temp" 2>/dev/null)"' _ "$_v61" 2>/dev/null)
+case "$O" in
+    "on=0 emul="*) ok "电池真值 43℃ 时撤销伪装" ;;
+    *) ng "高温没撤手：$O" ;;
+esac
+
+# (5) 本来就比目标凉：不许往上写（那等于加热）
+printf '300\n' >"$_v61/ps/battery/temp"
+O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d2" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/ps" \
+    SD_SPOOF_DIR="$_v61/sp" sh -c '
+. /opt/qc/lib/qc.sh
+sd_charge_batt_spoof
+printf "on=%s emul=%s" "${_sd_batt_sp_on:-0}" "$(cat "$1/z/batt/emul_temp" 2>/dev/null)"' _ "$_v61" 2>/dev/null)
+case "$O" in
+    "on=0 emul="*) ok "电池温度低于目标时不写入" ;;
+    *) ng "低温时误写：$O" ;;
+esac
+
+# (6) fcc 判 none 时，[env] 要能看出「找过哪些、谁可写」
+printf '40000\n' >"$_v61/z/batt/temp"
+R=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d3" SD_OPLUS_CHG="$_v61/oc" SD_PS="$_v61/ps" \
+    sh -c '. /opt/qc/lib/qc.sh; sd_curr_report' 2>/dev/null)
+case "$R" in
+    *bcc_currentw*) ok "候选清单标出可写节点（bcc_current w）" ;;
+    *) ng "候选清单没标出 bcc_current：$R" ;;
+esac
+rm -rf "$_v61"
 
 
 if [ "$FAIL" -gt 0 ]; then

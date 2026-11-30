@@ -1,70 +1,90 @@
-# Quick Charge v3.2.1
+# Quick Charge v3.2.2
 
-按 ColorOS 真实链路重建壳温控制。这一版不再猜「功率为什么上不去」，而是把
-ColorOS 的降流链路整条接过来，并且每一步都回读确认。
+修 PMS110（一加 15 / canoe）「亮屏没有快充」。这一版没有再猜，而是拿一份完整的
+5 小时日志把三个问题分开定死：**降流档位、节点名、遥测口径**。
 
-## 5-10W 的根因
+## 日志里看到的现场
 
-ColorOS 的亮屏降流**不看电池温度，看壳温**：内核 `oplus,shell-temp` 把
-`shell_front` / `shell_frame` / `shell_back` 三路 PMIC 热敏电阻加权成 `shell_temp`，
-`com.oplus.thermalcontrol` 每 3 秒按壳温查 `/vendor/etc/charger_cool_down.conf`，
-经 charger HAL 下发档位，最后落到 `/sys/class/oplus_chg/battery/cool_down`。
-**壳温到 36℃ 就进第 6 档，功率掉到 10W 量级。**
+同一段 5 小时日志，同一根线：
 
-之前的实现只伪装电池温度（`batt`）和核心温度（`core`），壳温一路没碰。所以
-「电池 33℃、壳温 40℃」的机器照样降流，而日志里只留下一句
-`cool_down=6（亮屏降流标记，只记录不写入）`——把根因判成了无关变量。
+| 时间 | 屏幕 | cool_down | 电池功率 |
+|---|---|---|---|
+| 20:19:02 | 亮 | 0 | 48 → 68.5W |
+| 20:19:33 | 灭 | 0 | 57.9 → 46W |
+| 20:23:20 | 亮 | 2 | 0.0W |
+| 20:24:44 | 亮 | 7 | 13.0W |
+| 20:26:59 | 亮 | 5 | 8.8W |
+
+三件事同时成立：
+
+1. **亮屏本身不限流**：20:19 亮屏 + `cool=0` 时是 68.5W。限流的是 `cool_down` 档位。
+2. **壳温不是它的触发源**：`shell=30/30`（三路壳温压到 30℃、回读一致），档位照样在
+   84 秒内 0 → 7。同期电池温度 35 → 36℃。`charger_cool_down.conf` 的 `BATT` 与
+   `SHELL` 是两套传感器，3.2.1 只压了 `SHELL`。
+3. **亮屏快充根本没跑**：`fcc 节点=none` + 没有 `ignore_screen_state` →
+   `W 亮屏快充：本机不支持`。而本机真实节点叫 `bcc_current`。
 
 ## 改了什么
 
-**1. 新增 `lib/plat/shell.sh`（328 行）**
+**1. 候选表补上 ColorOS 的节点名（`lib/plat/probe.sh`）**
 
-- 壳温三件套识别：`shell_front` / `shell_frame` / `shell_back`，同时兼容
-  `shell-back` 这类连字符命名。
-- 两条主写入路径：`thermal_zone/N/emul_temp`（内核级，HAL 读的也是它）→
-  `/proc/shell-temp`（oplus 私有 proc）。第三路径 bind mount 只遮用户态路径，
-  对 HAL 无效，默认关闭（`SD_SHELL_BIND=1` 才启用），不再拿它冒充生效。
-- `/proc/shell-temp` 的格式不硬编码：第一次从文件原文反推 `idx` / `name` / `plain`，
-  缓存到 `run/shell.fmt`。
-- **每次写完回读三路 `temp`**，最高值与目标差 ≤2℃ 才算压住。
+`vooc_ctrl.rc` 里 ColorOS 自己 chown 的就是这几个：
 
-**2. `cool_down` 从「只读标记」改为归因**
+```
+/sys/class/oplus_chg/battery/bcc_current
+/sys/class/oplus_chg/battery/normal_cool_down
+/sys/class/oplus_chg/battery/normal_current_now
+```
 
-| cause | 含义 |
+AOSP 的 `constant_charge_current*` 在一加 15 上一个都不存在 —— 10 个候选只命中
+`usb/current_max`，又被输入侧规则排除，于是整条路径判成「不支持」。现在候选表加了
+`bcc_current` / `bcc_max` / `normal_current_now`，并**显式按 mA 处理**（名字里没有
+`oplus_chg` 时会被当 µA，写进去放大 1000 倍）。选点顺序仍按语义接近 FCC 排，
+写后回读不到 80% 就判定不支持，不会退到输入侧。
+
+**2. `charge` 模式补上电池温区（`lib/feat/charge.sh`）**
+
+壳温压住、档位照涨，说明另一路传感器在起作用。现在充电时把电池类温区也压到
+`min(shell_temp, 34)`，并用**未被伪装的真实温度**（`power_supply/battery/temp`，
+来自电量计，不受 `emul_temp` 影响）做熔断：真到 **42℃ 立刻撤手**，交还原厂。
+低于目标温度时不写入（不把温度写高）。
+
+**3. 遥测改口径（`lib/ui/report.sh`）**
+
+`power_supply/usb` 在 ColorOS 16 上是空壳，于是日志出现「68W 充电 + `vooc=0` +
+`type=USB_DCP` + `iusb=?A`」这种自相矛盾的现场。现在输入侧优先读
+`oplus_chg/usb/{voltage_now,current_now,current_max,type,real_type}`，回落
+`power_supply/usb`；`vooc` 读三个候选；并且当电池电流 ≥8A 仍读到 `vooc=0` 时，
+直接标 `vooc=?`（读不到），不再输出矛盾的结论。
+
+**4. `fcc 节点=none` 不再是死结论**
+
+新的一行直接给出探测结果，`w` = 可写、`r` = 只读：
+
+```
+I [env] fcc 节点=none 候选= power_supply/battery/bcc_currentw oplus_chg/battery/bcc_currentw …
+```
+
+下一份日志就能判断是「名字没对上」还是「这台机器确实没有电池侧节点」。
+
+## 一句话说清能不能修
+
+| 情况 | 结果 |
 |---|---|
-| `spoof_off` | 温度伪装没开，本来就不干预 |
-| `ok` | `cool_down=0`，没被降流 |
-| `low_power` | `cool_down=1`，ColorOS 的「仅 10W 充电」开关被打开了 |
-| `spoof_failed` | 壳温没压住且正在降流——这是模块的责任 |
-| `thermal` | 壳温压住了仍降流，来源不是壳温 |
+| 有可写的 `bcc_current` / `normal_current_now` | 回写电流，亮屏快充能接管（本版接着） |
+| 都没有，只有 `cool_down` | 用户态没有杠杆。ColorOS 16 的屏幕状态是内核用 MMS 消息总线发给 HAL 的（`oplus_mms_publish_msg_sync`），没有 `ignore_screen_state` 这种 sysfs 开关；要么上内核辅助，要么等适配 |
+| `cool_down=1` | ColorOS 的「仅 10W」开关被打开，与温度无关，日志会写 `cause=low_power` |
 
-仍然**不写** `cool_down`：三台机器实测写它会让驱动重选档、重走协议协商
-（PJD110 写 3→0 后 33.6W 掉到 2.2W，45 分钟没回来）。正确做法是让壳温低到
-系统自己解除档位。
+## 测试
 
-**3. 日志直接回答「为什么」**
-
-```
-I [env] shell-zone=3 ... cool_down=6（...） cause=spoof_failed shell=30/38 why=no_effect
-W [chg] 壳温没压住，降流是它触发的：target=30℃ 实测=38℃ reason=no_effect
-```
-
-## 前提与限制
-
-- 需要内核开了 `CONFIG_THERMAL_EMULATION`（有 `emul_temp`），或 `/proc/shell-temp`
-  可写。两者都没有时软件无法压壳温，日志会报 `why=no_node` / `why=write_fail`。
-- 壳温压低只影响按壳温的降流策略；电池温度过高时驱动仍会自己限流，这属于正常保护。
-- **C 通道（QuickCharge-C）这版没跟进**，仍是 3.1.18-c。C 版的控制在 `bin/qcmon`
-  里，壳温链路要单独移植，装 C 版仍可能出现 5-10W。
-
-## 验证
-
-- 仿真 `tests/sim/run.sh`：661 → **671**，新增 T60 十条（格式自适应、回读不符报
-  `no_effect`、回读一致报生效、归因五态、连字符命名）。
-- `tests/preflight.sh --self`：全绿，新增 6 条守卫（回读校验、`no_effect`、归因、
-  格式探测，以及「旧文案/硬编码通道循环不得回退」）。
+- 仿真：`tests/sim/run.sh` 671 → **677**，新增 T61 六条（`bcc_current` 选中、
+  bcc 单位 mA、电池温区 36→34、43℃ 撤手、低温不写入、候选清单标注可写位）。
 - 单元测试五项合计 89 项、C 冒烟 105 项，均未受影响。
+- `tests/preflight.sh --full --self` 全绿；新增 5 条守卫盯住节点名、电池温区伪装、
+  42℃ 熔断、候选清单。
 
-## 升级说明
+## 仍未做
 
-配置不迁移（沿用 3.2.0 的选择）。升级后温度校准、曲线偏移、模式选择回默认。
+- **C 通道未跟进**，仍是 3.1.18-c，装 C 版在 PMS110 上仍会亮屏掉功率。
+- `cool_down` 依然只读不写（三个机型实测写它会重走协商，最低掉到 2.2W）。
+- 电池温区伪装是「抹平 36-42℃ 这段窗口」，不做无限放行；42℃ 以上交还原厂。
