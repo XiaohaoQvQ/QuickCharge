@@ -1,6 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — feat/hz.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 刷新率
 
 sd_hz_supported() {
     local out=""

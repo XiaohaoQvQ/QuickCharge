@@ -1,6 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — cfg/mount.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 覆盖层挂载
 
 sd_nm_active() {
     local d
@@ -47,8 +46,7 @@ sd_mm_name() {
 
 sd_nm_bin() {
     local b
-    # 新版 NoMount 的 CLI 叫 nm，老版本装的是同名 nomount；两种都得认，
-    # 否则用户升级/降级元模块后这边直接报「NoMount 未安装」。
+    # 新版 NoMount 的 CLI 叫 nm，老版本装的是同名 nomount；两种都得认，否则用户升级/降级元模块后这边直接报「NoMount 未安装」。
     for b in \
         /data/adb/modules/meta-nomount/bin/arm64-v8a/nm \
         /data/adb/modules/meta-nomount/bin/arm64/nm \
@@ -69,13 +67,10 @@ sd_nm_bin() {
     do
         [ -x "$b" ] && { _sd_rv=$b; return 0; }
     done
-    # PATH 里的同名命令必须认一下：`nm` 很可能是 binutils（部分 ROM 自带），
-    # NoMount 的 `nm ver` 打印驱动协议版本并以 0 退出，binutils 的会把 ver
-    # 当成文件名报错。认不出来就不能拿它去注入，否则规则一条也下不去。
+    # PATH 里的同名命令必须认一下：`nm` 很可能是 binutils（部分 ROM 自带）， NoMount 的 `nm ver` 打印驱动协议版本并以 0 退出。
     for b in "$(command -v nm 2>/dev/null)" "$(command -v nomount 2>/dev/null)"; do
         [ -n "$b" ] && [ -x "$b" ] || continue
-        # 必须带超时：NoMount 的 daemon 半死时 `nm ver` 会一直等 socket，
-        # 没有超时就会把调用它的守护一起挂住。
+        # 必须带超时：NoMount 的 daemon 半死时 `nm ver` 会一直等 socket，没有超时就会把调用它的守护一起挂住。
         if command -v timeout >/dev/null 2>&1; then
             timeout 5 "$b" ver >/dev/null 2>&1 && { _sd_rv=$b; return 0; }
         else
@@ -86,14 +81,6 @@ sd_nm_bin() {
 }
 
 # NoMount 还在不在应答。
-#
-# 这里刻意不再提供「调元模块 metamount.sh 热加载」的入口。3.2.4 在 nm add
-# 失败后会自动跑一次 NoMount 的 metamount.sh（timeout 90），而守护侧每 60
-# 秒又会重试，等于每隔一两分钟就把元模块的注入器全量重启一遍；一旦某次被
-# timeout 打断，NoMount 的 daemon 就停在半初始化状态，面板随之变成
-# 「版本未知 / Calculating…」（RMX5200 + NoMount 2.3.1 实测）。
-# metamount.sh 是元模块的私有启动脚本，不是给外部模块调的 API。外部只该用
-# nm 的 add/del/ls/ver 四个子命令；不应答就停手，交给用户重启或重装。
 sd_nm_health() {
     local b
     sd_nm_bin || { _sd_nm_why="找不到 nm 命令（NoMount 未安装或路径不同）"; return 1; }
@@ -106,23 +93,16 @@ sd_nm_health() {
     return 0
 }
 
-# NoMount 没有 `reload` 子命令 —— 3.2.2 一直在调 `nomount reload`，所以每次
-# 都落到「无 reload 接口，新文件下次开机生效」。它的规则是内核 netlink 注入，
-# 逐条 `nm add <目标绝对路径> <源文件>` 才是热生效的正路；先 del 再 add，
-# 避免同目标规则越积越多。
-# 返回：0 全部注入成功；1 失败（原因在 _sd_nm_why / _sd_nm_ok / _sd_nm_bad）
+# NoMount 没有 `reload` 子命令 —— 3.2.2 一直在调 `nomount reload`，所以每次都落到「无 reload 接口，新文件下次开机生效」。
 sd_nm_reload() {
     local lock="$SD_RUN/nm.lock" lt=0 rc
     _sd_nm_ok=0; _sd_nm_bad=0; _sd_nm_why=""
 
-    # 先问一句再动手。NoMount 不应答时连 del 都不发 —— 规则活在内核里，
-    # 删掉却加不回来，比不注入更糟。
+    # 先问一句再动手。
     sd_nm_health || return 1
     [ -s "$SD_NM_LIST" ] || { _sd_nm_why="nm.list 为空"; return 1; }
 
-    # 同一时刻只允许一处注入。守护和面板会并发进来，del/add 交错会让
-    # NoMount 的规则表与它自己的内存状态对不上。拿不到锁就跳过本轮，
-    # 不做等待（守护不能被 socket 操作拖住）。超过 60 秒的锁视为残留。
+    # 同一时刻只允许一处注入。
     mkdir -p "$SD_RUN" 2>/dev/null
     if ! mkdir "$lock" 2>/dev/null; then
         [ -f "$lock/at" ] && read -r lt 2>/dev/null <"$lock/at"
@@ -158,8 +138,7 @@ _sd_nm_reload_locked() {
     done <"$SD_NM_LIST"
     _sd_nm_ok=$ok; _sd_nm_bad=$bad
     [ "$ok" -gt 0 ] && [ "$bad" -eq 0 ] && return 0
-    # 失败只记录，不再回退去跑元模块的 metamount.sh。全量重扫会把 NoMount
-    # 自己的注入器重启一遍，失败重试时等于反复打断它。
+    # 失败只记录，不再回退去跑元模块的 metamount.sh。
     if [ "$bad" -gt 0 ]; then
         _sd_nm_why="nm add 成功 $ok 失败 $bad（首个失败 ${firstbad:-?}）"
     else
@@ -196,8 +175,6 @@ sd_nm_mirror() {
 
     if [ ! -s "$cur" ]; then
         # 一个覆盖文件都没产出：把上一轮的镜像目录和 nm.list 一起清掉。
-        # 留着的话 NoMount 下次开机会照旧清单去挂已经不存在的源，留下
-        # "目录项还在、stat 拿不到 inode"的断链挂载点，比不挂更糟。
         if [ -n "$(ls -A "$SD_NM_ROOT" 2>/dev/null)" ] || [ -s "$SD_NM_LIST" ]; then
             rm -rf "$SD_NM_ROOT" 2>/dev/null
             rm -f "$SD_NM_LIST" 2>/dev/null
@@ -225,9 +202,7 @@ sd_nm_mirror() {
     return 0
 }
 
-# 注入规则还在不在。NoMount 的 `nm ls` 列出当前活跃规则；拿 nm.list 的
-# 第一条对一下就知道。查不到（列不出、二进制缺失、输出为空）一律按「需要
-# 重注」处理 —— 先 del 再 add 是幂等的，重复注入没有副作用。
+# 注入规则还在不在。
 sd_nm_needs_inject() {
     local b rel out
     sd_nm_bin || return 0
@@ -247,8 +222,7 @@ sd_nm_needs_inject() {
 
 sd_nm_purge() {
     local rel b="" tmo=""
-    # 撤下也要先确认 NoMount 在应答；应答不了就只清本地清单，不发 del
-    # （发出去也删不掉，反而可能在它的 socket 上排队）。
+    # 撤下也要先确认 NoMount 在应答；应答不了就只清本地清单，不发 del （发出去也删不掉，反而可能在它的 socket 上排队）。
     sd_nm_health && b=$_sd_rv
     command -v timeout >/dev/null 2>&1 && tmo="timeout 10"
     if [ -s "$SD_NM_LIST" ]; then
@@ -265,8 +239,7 @@ sd_nm_purge() {
     return 0
 }
 
-# nm.list 丢了但镜像目录还在（清单被清、/data 被清过一类的残局）：
-# 按镜像目录里的文件把清单复原，至少让这套覆盖继续生效。返回 0 = 复原了。
+# nm.list 丢了但镜像目录还在（清单被清、/data 被清过一类的残局）：按镜像目录里的文件把清单复原，至少让这套覆盖继续生效。
 sd_nm_adopt() {
     local f rel n=0
     [ -d "$SD_NM_ROOT" ] || return 1
@@ -287,8 +260,7 @@ sd_nm_adopt() {
     return 0
 }
 
-# 重建节流。同一个「空覆盖层」在开机阶段会被 post-fs-data、service、守护
-# 各问一次，每次都真去生成一遍既慢又刷日志。20 秒内只重建一次。
+# 重建节流。
 sd_ovr_rebuild_guard() {
     local now last=0
     now=$(qc_up)
@@ -321,19 +293,11 @@ sd_mount_overrides() {
     fi
     [ -d "$SD_OVERRIDES" ] || return 1
 
-    # rc=2 既可能是镜像真写失败，也可能只是没有覆盖文件可镜像。后者在源配置
-    # 缺失的机器上每轮都会遇到，不该报"写入失败"。先数一遍产物用来区分。
+    # rc=2 既可能是镜像真写失败，也可能只是没有覆盖文件可镜像。
     total=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')
     case "$total" in ''|*[!0-9]*) total=0 ;; esac
 
-    # 产物为空时以前会一路落到 bind 分支，打一条「累计 0/0 条」—— 读起来像
-    # 「挂载成功但只有 0 个」，实际是一个文件都没有。模块更新会把
-    # $MODDIR/files 整个换掉，built.id 却还留在 /data，所以这种空必须点名。
-    #
-    # 3.2.3 在这里只打了一句「执行 rebuild 重建」，其实什么都没做：真正的
-    # 重建只发生在 post-fs-data 与 action.sh rebuild 里，而 post-fs-data 的
-    # 指纹判据又被空目录骗过去了。于是每次开机都是 0 挂载，用户只能手点
-    # 「重挂」。现在改成：空就当场重建（有节流），重建不出来才认「本机没配置」。
+    # 产物为空时以前会一路落到 bind 分支，打一条「累计 0/0 条」—— 读起来像「挂载成功但只有 0 个」，实际是一个文件都没有。
     if [ "$total" -eq 0 ]; then
         : >"$SD_MOUNTS" 2>/dev/null
         if [ -f "$SD_BUILT" ] || [ -s "$SD_NM_LIST" ] || [ -d "$SD_NM_ROOT" ]; then
@@ -363,9 +327,7 @@ sd_mount_overrides() {
         case $? in
             1)
                 : >"$SD_MOUNTS" 2>/dev/null
-                # 内容没变 ≠ 规则还在。NoMount 的规则活在 RAM 里，重启后要等
-                # 它自己重新注入；没注入时面板显示「未加载」，点一次热加载
-                # 才回来。这里补一次校验，缺了就自动重注。
+                # 内容没变 ≠ 规则还在。
                 if sd_nm_needs_inject; then
                     if sd_nm_reload; then
                         sd_info mount "NoMount 规则缺失，已补注入 ${_sd_nm_ok:-0} 个文件，无挂载"
@@ -429,9 +391,6 @@ sd_mount_overrides() {
 }
 
 # 挂载源（mountinfo 的 root 字段）落在覆盖层目录下，才算「覆盖层真的挂上了」。
-# 以前这里比的是「覆盖层文件 vs 系统同名文件内容是否相同」—— 但改写本身没产生
-# 差异时两边本来就相同，于是「没改写成功」被判成「挂载还在」，一路静默到用户
-# 侧；一加 15 那次「完全不生效」就是这么被藏住的。
 
 sd_mounts_root_ok() {
     [ -d "$SD_OVERRIDES" ] || return 1
@@ -454,17 +413,13 @@ sd_mounts_alive() {
 }
 
 # 覆盖层到底生效了多少：yes（全部挂上）/ partial（只挂上一部分）/ no。
-# 3.1.18 只判「至少挂上一个」—— 8 个文件挂上 3 个也报 alive=yes，
-# 用户看到「已生效」，实际还有 5 个没改。判定偏松本身就是一种误导。
-# 明细放在 _qc_mnt_hit / _qc_mnt_all / _qc_mnt_why，调用方直接打日志。
 qc_overrides_state() {
     _qc_mnt_hit=0; _qc_mnt_all=0; _qc_mnt_why=""; _qc_ov_state="no"
     if [ "$(sd_state_get overrides_off 0)" = 1 ]; then
         _qc_mnt_why="配置改写已关闭"
         printf 'no'; return 1
     fi
-    # 元模块（NoMount / Magic Mount / Mountify）接管时没有 bind mount，
-    # 判据是 nm.list 非空且 $MODDIR/system 存在，与 C 侧同一套规则。
+    # 元模块（NoMount / Magic Mount / Mountify）接管时没有 bind mount，判据是 nm.list 非空且 $MODDIR/system 存在。
     if sd_nm_active; then
         if [ -s "$SD_NM_LIST" ] && [ -d "$SD_NM_ROOT" ]; then
             _qc_mnt_all=$(grep -c . "$SD_NM_LIST" 2>/dev/null)
@@ -474,9 +429,7 @@ qc_overrides_state() {
             _qc_ov_state="yes"
             printf 'yes'; return 0
         fi
-        # 「清单空」和「目录不在」是两种完全不同的残局：前者是规则丢了
-        # （镜像还在，能自愈），后者是根本没生成过（要重建）。混成一句话
-        # 会让下一次排查又得从头猜。
+        # 「清单空」和「目录不在」是两种完全不同的残局：前者是规则丢了（镜像还在，能自愈），后者是根本没生成过（要重建）。
         _qc_mnt_all=$(find "$SD_NM_ROOT" -type f 2>/dev/null | wc -l | tr -d ' ')
         case "$_qc_mnt_all" in ''|*[!0-9]*) _qc_mnt_all=0 ;; esac
         if [ ! -d "$SD_NM_ROOT" ]; then
@@ -516,14 +469,11 @@ qc_overrides_state() {
     printf 'no'; return 1
 }
 
-# 守护侧的兜底：开机阶段没挂上（生成失败、NoMount 规则晚到、用户中途清过
-# 目录），这里自动补一次，不必让用户去面板点「重挂」。只在有历史产物时重试
-# —— 一台本来就没有可改写配置的机器，重试毫无意义。
+# 守护侧的兜底：开机阶段没挂上（生成失败、NoMount 规则晚到、用户中途清过目录），这里自动补一次，不必让用户去面板点「重挂」。
 sd_mount_watch() {
     local st n=0 last=0 step gap now
     [ "$(sd_state_get overrides_off 0)" = 1 ] && return 0
     # 安全模式是 post-fs-data 的结论（连续开机没跑完，主动跳过挂载）。
-    # 守护侧的兜底不能把它推翻，否则「安全模式」这一版等于不存在。
     step=$(sed -n 's/^.*step=\([A-Za-z-]*\).*$/\1/p' "$SD_DATA/phase.pfs" 2>/dev/null | head -1)
     [ "$step" = safe-mode ] && return 0
     [ -f "$SD_RUN/mw.hold" ] && return 0
@@ -535,12 +485,7 @@ sd_mount_watch() {
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
     case "$n" in ''|*[!0-9]*) n=0 ;; esac
 
-    # 3.2.4 是「每 60 秒 × 5 次」。NoMount 半死时这套节奏会持续敲它：每轮
-    # 都 del/add，失败再跑 metamount.sh，等于反复打断它的注入器。现在改成
-    # 60 秒 → 3 分钟 → 10 分钟，并且 NoMount 不应答就整轮挂起，本次开机
-    # 不再试。用户的重启/重装永远比自动重试有效。
-    # 时钟基准可注入：单元测试不能依赖宿主跑了多久（CI runner 开机才几秒，
-    # 60 秒节流会恒真，用例在开发机绿、在 CI 红）。
+    # 3.2.4 是「每 60 秒 × 5 次」。
     now=${SD_MW_UP:-$(qc_up)}
     case "$n" in
         0) gap=60 ;;
@@ -551,8 +496,7 @@ sd_mount_watch() {
     [ $(( now - last )) -ge "$gap" ] || return 0
 
     if sd_nm_active && ! sd_nm_health; then
-        # 开机早期 NoMount 的 daemon 可能还没起来，一次不应答不能判死；
-        # 3 分钟内只记一条、下一拍再来。超过 3 分钟仍不应答才是真挂了。
+        # 开机早期 NoMount 的 daemon 可能还没起来，一次不应答不能判死； 3 分钟内只记一条、下一拍再来。
         if [ "$now" -lt "${SD_NM_BOOT_GRACE:-180}" ]; then
             sd_info mount "NoMount 尚未就绪（${_sd_nm_why:-nm ver 超时}），稍后重试"
             return 0
@@ -577,9 +521,6 @@ sd_mount_watch() {
 }
 
 # 扫 /proc/self/mountinfo，把挂载源（root 字段）落在本模块目录下的挂载点全卸掉。
-# 只靠 mounts.list 与 files/ 会漏：files/ 被清空之后两边都对不上，上一版留下的
-# bind mount 就一直挂着；源被删后它变成 stat 不到的断链挂载点，umount 按路径
-# 也认不出来，只能按 root 字段匹配。
 
 sd_umount_module_mounts() {
     [ -r /proc/self/mountinfo ] || return 0
@@ -643,6 +584,4 @@ sd_umount_overrides() {
 }
 
 # 启动瞬间 sysfs 常常还没就绪，这时探测结果是 0，几秒后就变成 8。
-# 只在启动时打一次的话，日志里只剩那个 0，看日志的人会当成「永久没节点」
-# —— 3.1.12 的根因报告据此写了一条并不存在的 P2。数量变了就补一条。
 _sd_curr_ex=-1

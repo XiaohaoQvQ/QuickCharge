@@ -11,8 +11,7 @@
 #   sh tests/tdd.sh list            列出套件与用例
 #   sh tests/tdd.sh full            发版门禁：quick + sim + preflight --full
 #
-# 设计约束：测试运行在 Android 的 mksh 与开发机的 dash 上，只用 POSIX sh；
-# 不引入 pytest/bats，避免模块仓库多一层运行时依赖。
+# 只用 POSIX sh，测试要能同时跑在 mksh 与 dash 上。
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,14 +19,14 @@ cd "$ROOT" || exit 1
 CMD=${1:-help}
 [ $# -gt 0 ] && shift
 
-# 快层套件。顺序按「越便宜越先跑」，第一条红了就停，别让后面的噪声盖住它。
+# 快层套件，越便宜越先跑。
 UNITS="chg-unit cool-unit state-unit mount-unit zone-rank ufcs-unit"
 REGRESS="regress-3.2.3 regress-3.2.4 regress-3.2.5"
 
 say() { printf '%s\n' "$*"; }
 hr()  { printf '%s\n' "------------------------------------------------------------"; }
 
-# 跑一个套件，输出只在失败时展开。返回 0/1，条数写进 _n。
+# 跑一个套件，输出只在失败时展开。
 _n=0
 run_suite() {
     local s=$1 out rc
@@ -85,7 +84,7 @@ cmd_quick() {
     return "$fail"
 }
 
-# 改动 → 套件。宁可多跑，不可漏跑；拿不准就回落到 quick。
+# 改动 → 套件。
 cmd_affected() {
     local base=${1:-HEAD} files s hit="" rc=0 sim=0 ctest=0
     files=$( { git diff --name-only "$base" 2>/dev/null

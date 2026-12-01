@@ -1,6 +1,5 @@
 #!/bin/sh
-# sd_chg_line / sd_chg_snapshot 单元测试：假 sysroot + 直接调用函数，不依赖真机
-# 用法：sh tests/chg-unit.sh
+# sd_chg_line / sd_chg_snapshot 单元测试：假 sysroot + 直接调用函数，不依赖真机用法：sh tests/chg-unit.sh
 set -u
 BASE=/tmp/qcg
 ROOT=$BASE/root
@@ -52,8 +51,7 @@ line=$(run_sh 'sd_chg_line')
 echo "$line" | grep -q 'vusb=8.85V'   && ok "vusb µV→V"    || bad "vusb: $line"
 echo "$line" | grep -q 'imax=2.00A'   && ok "imax µA→A"    || bad "imax: $line"
 echo "$line" | grep -q 'vbat=4.219V'  && ok "vbat 三位小数" || bad "vbat: $line"
-# current_now=-3000 按 mA 口径归一成 -3A：真机上充电中不可能是 -3mA，
-# 3000 这种量级一定是 mA 而不是 µA（sd_uv_norm 的判据）。
+# current_now=-3000 按 mA 口径归一成 -3A：真机上充电中不可能是 -3mA， 3000 这种量级一定是 mA 而不是 µA（sd_uv_norm 的判据）。
 echo "$line" | grep -q 'ibat=-3000mA' && ok "ibat 负号保留且按 mA 口径归一" || bad "ibat: $line"
 echo "$line" | grep -q '40%'          && ok "capacity"      || bad "cap: $line"
 echo "$line" | grep -q '34℃'          && ok "temp"          || bad "temp: $line"
@@ -72,8 +70,7 @@ chk "电压变化追加一条" "$(cnt)" "2"
 grep -q 'vusb=5.00V' "$BASE/data/log.txt" && ok "新值落进日志" || bad "日志没更新"
 
 echo "[3] 日志级别"
-# 1 级是「事件」：插电/停充/每 10 分钟的快照本来就属于事件。锁在 2 级的话，
-# 用户默认（log_level=1）的日志里完全没有功率 —— 3.1.13 的 PLG110 就是这样。
+# 1 级是「事件」：插电/停充/每 10 分钟的快照本来就属于事件。
 setup
 sed -i 's/log_level=3/log_level=1/' "$BASE/data/state.conf"
 run_sh 'sd_chg_snapshot 1'
@@ -135,8 +132,7 @@ chk "4.5→4.4→3.8A 的脉动不追加" "$(cnt)" "1"
 
 run_sh 'printf -- "-3000000\n" >"$SD_PS/battery/current_now"
         for i in 1 2 3; do _sd_chg_scan=0; sd_chg_snapshot 1; done'
-# 真降档会经过一档中间值（16W），最终落到 12W，所以最多 3 条；
-# 关键是它不再像以前那样每 3 秒一条。
+# 真降档会经过一档中间值（16W），最终落到 12W，所以最多 3 条；关键是它不再像以前那样每 3 秒一条。
 c=$(cnt)
 [ "$c" -le 3 ] && ok "降到 3.0A 后收敛（$c 条，不再刷屏）" || bad "降档后写了 $c 条"
 tail -n 1 "$BASE/data/log.txt" | grep -q 'ibat=-3000mA' \
@@ -169,8 +165,7 @@ line=$(run_sh 'sd_chg_line')
 echo "$line" | grep -q 'ibat=-2500mA' && ok "bcc 噪声 -3mA 时改用 current_now" || bad "ibat: $line"
 
 echo "[7] 功率取 5 点中值"
-# bcc 电流是瞬时值，充电时在两档之间脉动（±600mA ↔ vbat ±40mV）；
-# 直接画出来就是一条锯齿。最近 5 次取中值，既压住脉动又跟得上真实降档。
+# bcc 电流是瞬时值，充电时在两档之间脉动（±600mA ↔ vbat ±40mV）；直接画出来就是一条锯齿。
 setup
 med() { run_sh "sd_power_median $1 1; printf '%s' \"\$_sd_rv\""; }
 chk "第 1 个样本原样输出" "$(med 2445)" "2445"
@@ -187,8 +182,7 @@ setup
 med 2445 >/dev/null; med 3148 >/dev/null
 chk "状态码变化后重新起算" "$(run_sh 'sd_power_median 900 0; printf "%s" "$_sd_rv"')" "900"
 
-# 时钟往回跳（开机后 RTC 才校准）时，过旧和"未来"的样本都必须丢掉，
-# 否则它们会一直占着 5 个窗口，把中值拖到错误的档位
+# 时钟往回跳（开机后 RTC 才校准）时，过旧和"未来"的样本都必须丢掉，否则它们会一直占着 5 个窗口，把中值拖到错误的档位
 setup; mkdir -p "$BASE/data/run"
 now=$(date +%s)
 printf '%s 1 9999\n%s 1 8888\n%s 1 1111\n%s 1 2222\n%s 1 3333\n' \

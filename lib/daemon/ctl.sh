@@ -1,6 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — daemon/ctl.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 守护生命周期
 
 sd_pid_alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
 
@@ -39,7 +38,7 @@ sd_pid_is_daemon() {
     sd_hb_age && [ "$_sd_rv" -le 90 ] && [ "${_sd_hb_pid:-}" = "$pid" ]
 }
 
-# 守护是不是 C 版。用来避免 shell 与 qcmon 同时写同一现场。
+# 守护是不是 C 版。
 
 sd_daemon_is_c() {
     local pid
@@ -73,12 +72,6 @@ sd_stale_clean() {
 }
 
 # 守护跑的是不是磁盘上这份代码。
-# 3.1.14 的 PLG110 现场：装的 3.1.14、跑的是 3.1.11 —— 覆盖文件不会动已经起来的
-# 进程，boot 段看到「cmdline 里有 service.sh」就跳过，于是 3.1.13/3.1.14 的修复
-# 一条都没生效，用户对着旧行为报了半个月的「功率上不去」。
-# sd_pid_is_daemon 只认「是不是守护」，认不出「是不是这一份」，所以这里比指纹：
-# 守护启动时写 run/daemon.ver，不一致就 TERM 旧的、清锁，让调用方重新拉起。
-# 没有 daemon.ver 说明那份守护是 3.1.14 或更早起的，按旧代码处理。
 
 sd_daemon_ver_chk() {
     local pid old now i=0
@@ -102,8 +95,7 @@ sd_daemon_ver_chk() {
     return 0
 }
 
-# 刚拉起的子进程还活着吗。service.sh --daemon 一进 sd_daemon() 就把自己的
-# $$ 写进 launch.pid，所以在它拿到锁之前也能回答「它在启动中」。
+# 刚拉起的子进程还活着吗。
 sd_launch_alive() {
     local p
     read -r p 2>/dev/null <"$SD_RUN/launch.pid"
@@ -129,10 +121,7 @@ sd_daemon_launch() {
             nohup sh "$m/service.sh" --daemon </dev/null >/dev/null 2>&1 &
         fi
         i=0
-        # 开机早期 I/O 很挤，子进程从 exec 到拿到锁要十几秒（真机日志：
-        # 09:43:47 拉起、09:43:59 才写 pid）。窗口给到 30 秒，并且中途只
-        # 要子进程还活着就继续等 —— 以前 9 秒等不到就再起一个，第二个
-        # 抢锁后退出，日志里多一条没头没脑的「已有守护在运行」。
+        # 开机早期 I/O 很挤，子进程从 exec 到拿到锁要十几秒（真机日志： 09:43:47 拉起、09:43:59 才写 pid）。
         while [ "$i" -lt 120 ]; do
             sd_daemon_pid >/dev/null && return 0
             sleep 0.25
@@ -143,10 +132,7 @@ sd_daemon_launch() {
             return 0
         fi
         round=$((round + 1))
-        # 第二轮不再 sd_stale_clean：第一轮起的进程可能只是还没被调度到，
-        # 清锁会把它变成孤儿（锁被抢、自己退出），日志里就出现「拉起失败」
-        # 和「已有守护在运行」两条互相矛盾的话。真崩了的话，新实例拿到锁时
-        # 会自己发现 holder 不是守护并接管。
+        # 第二轮不再 sd_stale_clean：第一轮起的进程可能只是还没被调度到，清锁会把它变成孤儿（锁被抢、自己退出），日志里就出现「拉起失败」和「已有守护在运行」两条互相矛盾的话。
     done
     if [ -d "$SD_RUN/daemon.lock" ]; then
         read -r h 2>/dev/null <"$SD_RUN/daemon.lock/pid"
@@ -178,8 +164,6 @@ sd_telemetry_write() {
 }
 
 # 真实温度只用于面板显示（用户要看"现在到底多热"），不参与任何判断。
-# 极速模式下 sd_shell_target 完全不读真实值，缓存里的真实温度就空了，
-# 面板会一直显示"—"；这里单独补一次采样。
 
 sd_telemetry_sample() {
     _sd_last_cur=""
@@ -216,12 +200,7 @@ sd_daemon_kick() {
     return 0
 }
 
-# ---------------------------------------------------------------
-# 模块状态：WebUI 顶部那块牌子。三态
-#   ok      守护在跑，心跳新鲜
-#   reboot  模块刚装上 / 刚更新，这次开机还没加载过
-#   dead    该跑没跑起来（或守护卡死）—— 让用户把日志发过来
-# ---------------------------------------------------------------
+# 模块状态：WebUI 顶部那块牌子。
 
 sd_boot_mark() {
     mkdir -p "$SD_DATA" 2>/dev/null
@@ -229,9 +208,7 @@ sd_boot_mark() {
     return 0
 }
 
-# 本次开机的 post-fs-data 跑过没有。判据与 phase.pfs / log.up 同一套：
-# 单调时钟只增不减，重启归零。旧实现拿 now-uptime 比 15 秒窗口，
-# NTP 一旦把墙钟往前跳，同一次开机也会被判成「刚重启」。
+# 本次开机的 post-fs-data 跑过没有。
 sd_boot_seen() {
     qc_phase_fresh "$SD_DATA/.boot_id"
 }

@@ -1,10 +1,7 @@
 #!/system/bin/sh
-# Quick Charge (QC) — cfg/transform.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 配置改写
 
-# 覆盖层里真正能挂出去的文件数。目录项不算：sd_transform 会先 mkdir -p 再决定
-# 跳过/无差异，于是「上次生成失败」留下的是一串空目录 —— 用 [ -n "$(ls -A)" ]
-# 判空会把这种残骸当成「有内容」，指纹又对得上，于是永远不再重建。
+# 覆盖层里真正能挂出去的文件数。
 sd_ovr_file_count() {
     local n
     n=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')
@@ -24,8 +21,6 @@ sd_xml_balanced() {
 }
 
 # 不少 ROM 的温控 XML 带 UTF-8 BOM（EF BB BF），head -c 1 取到的是 0xEF。
-# 旧实现据此判定"非 XML"并整份丢弃，日志里表现为"校验失败(非 XML)"，
-# 结果 sys_thermal_control_config.xml 从未被覆盖。这里跳过 BOM 再看首字节。
 
 sd_xml_lead_ok() {
     local c
@@ -37,9 +32,7 @@ sd_xml_lead_ok() {
     [ "$(tail -c +4 "$1" 2>/dev/null | head -c 1)" = "<" ]
 }
 
-# 取参考文件的 SELinux 上下文。先取文件本身，再退到所在目录。
-# ls -Z 的列序在 GNU / toybox 下不一致，所以直接按 u:object_r:xxx:sN 提串。
-# SD_CTX_OVERRIDE 用于强制指定（老 ROM 的 ls 不带 -Z，或仿真测试）。
+# 取参考文件的 SELinux 上下文。
 
 sd_file_ctx() {
     local c
@@ -51,8 +44,7 @@ sd_file_ctx() {
     return 1
 }
 
-# toybox 的 chcon 不认 GNU 的 --reference，直接调用必然失败
-# （日志里"3/3 chcon 失败"就是这条）。改成先试 --reference，不行就显式设。
+# toybox 的 chcon 不认 GNU 的 --reference，直接调用必然失败（日志里"3/3 chcon 失败"就是这条）。
 
 sd_chcon_ref() {
     local ctx
@@ -119,10 +111,7 @@ sd_xf_chargejson() {
 }
 
 sd_xf_qega() {
-    # 取样点只在电池伪装打开时才指向 battery。battery 与 xo-therm 默认都不在
-    # 伪装范围（sd_zone_class 里 battery/board 两类被隔离），把取样点从前者
-    # 换成后者等于「伪装白做」——3.1.0~3.1.3 的自相矛盾。batt_spoof 关闭时
-    # 保持原厂链路，改写成自己等于不动。
+    # 取样点只在电池伪装打开时才指向 battery。
     local sn=xo-therm
     [ "$(sd_state_get batt_spoof off)" != off ] && sn=battery
     sed \
@@ -140,13 +129,7 @@ sd_xf_curve() {
     n=$(awk -F, '/^[0-9]+,[0-9]+,[0-9]+$/ {n++} END{print n+0}' "$2" 2>/dev/null)
     case "$n" in ''|*[!0-9]*) n=0 ;; esac
     [ "$n" -gt 0 ] || return 2
-    # 列语义探测：首列是 0.1℃ 量级的温度轴。判据放三关：
-    #   1) 所有值 ≤600（0.1℃ 的 60℃ 上限）；
-    #   2) 去掉 0 之后单调（升或降都行，有些机型从高温往低温排）；
-    #   3) 非零部分最大值 ≥100 —— 这是区分「0.1℃」和「℃ 整数」的关键：
-    #      25,30,35℃ 那种整数表最大值只有 35，+120 会变成 145，必须跳过。
-    # 0 允许出现在任意位置：低温保护段常写成 0,50,250，整份跳过会白丢一台机型。
-    # 拿不准就跳过：宁可保持原厂，也不要把温度轴整体错位。
+    # 列语义探测：首列是 0.1℃ 量级的温度轴。
     awk -F, 'BEGIN{ok=1;n=0;nz=0;mx=0;prev=-1;dir=0}
         /^[0-9]+,[0-9]+,[0-9]+$/ {
             v=$1+0; n++
@@ -170,15 +153,12 @@ sd_transform() {
     tmp="$dst.sdtmp"
 
     # 源读不到（分区缺项、inode 已失效）属于环境问题，不是模块故障：静默跳过。
-    # 以前这里会一路走到 sd_xf_* 返回非 0，然后记一条 E "改写失败"——那类机器
-    # 每次开机都刷一批假错误，看起来像模块坏了，实际只是 ROM 里没有这份配置。
     [ -r "$src" ] || return 0
 
     bk="$SD_BACKUP$src"
     if [ ! -f "$bk" ]; then
         mkdir -p "$(dirname "$bk")" 2>/dev/null
         # 备份是给用户手取的存档（$SD_DATA/backup$src），模块不会自动回滚它。
-        # 失败要留痕：以前 2>/dev/null 把错误吞了，目录建了文件没有，事后想取原件才发现是空的。
         cp -p "$src" "$bk" 2>/dev/null || sd_warn override "备份失败: $src"
     fi
     mkdir -p "$(dirname "$dst")" 2>/dev/null
@@ -209,13 +189,10 @@ sd_transform() {
         empty) [ -f "$tmp" ] || { rm -f "$tmp"; return 1; } ;;
     esac
 
-    # 产物和原件逐字节相同 = 这次什么也没改到（格式不匹配、目标串不存在、
-    # 或这份配置本来就是这个值）。以前照样写进覆盖层，再被挂载存活检查当成
-    # 「内容相同=还挂着」，两处一起把「改写无效」藏成了「一切正常」。
+    # 产物和原件逐字节相同 = 这次什么也没改到（格式不匹配、目标串不存在、或这份配置本来就是这个值）。
     if cmp -s "$tmp" "$src"; then
         rm -f "$tmp"
-        # 两种可能：这份配置本来就是这个值（正常），或者改写规则压根没命中
-        # （格式不匹配）。以前只说「格式或目标值不匹配」，把前一种也写成了故障。
+        # 两种可能：这份配置本来就是这个值（正常），或者改写规则压根没命中（格式不匹配）。
         sd_warn override "改写无差异: $src（目标值已是期望值，或格式不匹配）"
         return 3
     fi
@@ -226,8 +203,7 @@ sd_transform() {
 
 sd_fingerprint() {
     local vc off
-    # 规范键名是 versionCode（Magisk/KernelSU 都按这个读），旧版曾写成全小写，
-    # 这里两个都试一次，升级过程中不会因为读到空值把指纹打成 0。
+    # 规范键名是 versionCode（Magisk/KernelSU 都按这个读），旧版曾写成全小写，这里两个都试一次，升级过程中不会因为读到空值把指纹打成 0。
     vc=$(sd_prop_get versionCode)
     [ -n "$vc" ] || vc=$(sd_prop_get versioncode)
     off=$(sd_state_int curve_offset 120 0 300)
@@ -237,10 +213,7 @@ sd_fingerprint() {
         "${vc:-0}" "$off"
 }
 
-# 产物自检：改写只是文本替换，语义可能被改坏。只查两条能确定的：
-#   - 高温保护 XML 里不应再有 ="true"（否则等于没关）
-#   - charging_*.txt 行数应与原件一致（改写只动第一列）
-# 只记 W，不改行为：自检失败说明这份配置可能不适用，用户可从日志定位。
+# 产物自检：改写只是文本替换，语义可能被改坏。
 
 sd_override_selftest() {
     local f s n m
@@ -265,8 +238,6 @@ sd_build_overrides() {
     fp=$(sd_fingerprint)
 
     # 用户用 `action.sh overrides off` 关掉配置改写时，一个文件也不生成。
-    # 温度伪装走 emul_temp，与配置层无关，不受影响——这是把「配置的锅」
-    # 和「伪装的锅」分开的必要开关。
     if [ "$(sd_state_get overrides_off 0)" = 1 ]; then
         sd_info override "配置改写已关闭(overrides off)，跳过生成"
         return 0
@@ -276,10 +247,7 @@ sd_build_overrides() {
         ""|/|/files) sd_err override "覆盖层路径异常($SD_OVERRIDES)，中止"; return 1 ;;
     esac
 
-    # 指纹相同只是「同一份系统配置」，不代表覆盖层还在：模块更新会把
-    # $MODDIR/files 整个换掉，built.id 却留在 /data；上一次生成中途失败
-    # （分区没就绪、格式全不符）也会留下空目录。必须以「文件数 > 0」为判据，
-    # 否则一次坏生成会被当成「已是最新」，之后每次开机都是 0 挂载。
+    # 指纹相同只是「同一份系统配置」，不代表覆盖层还在：模块更新会把 $MODDIR/files 整个换掉，built.id 却留在 /data；上一次生成中途失败（分区没就绪。
     _fc=$(sd_ovr_file_count)
     if [ -f "$SD_BUILT" ] && [ "$(cat "$SD_BUILT" 2>/dev/null)" = "$fp" ]; then
         if [ "$_fc" -gt 0 ]; then
@@ -328,9 +296,7 @@ sd_build_overrides() {
     sd_info override "扫描: $(for _d in $SD_CFG_DIRS; do [ -d "$_d" ] && printf '%s ' "${_d#/}"; done)"
     _fc=$(sd_ovr_file_count)
     if [ "$_fc" -eq 0 ]; then
-        # 0 个产物不是「成功」：要么本机确实没有这些配置，要么这一轮
-        # /vendor、/odm 还没挂上读不到源。built.id 照样写，但下一次
-        # 判活会按文件数重来（见上面），不会把空层当成最新。
+        # 0 个产物不是「成功」：要么本机确实没有这些配置，要么这一轮 /vendor、/odm 还没挂上读不到源。
         sd_warn override "生成结果为空：本机没有可改写的配置，或本轮源文件不可读"
     else
         sd_info override "生成完成，文件数=$_fc"

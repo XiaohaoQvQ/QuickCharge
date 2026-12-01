@@ -1,13 +1,5 @@
 #!/bin/sh
-# Quick Charge 3.2.4 回归：钉住「开机 0 挂载、必须手点重挂」这条链
-#
-# 真机日志（RMX5200 / 3.2.3）里的形状：
-#   post-fs-data: 覆盖层产物为 0 ... 执行 rebuild 重建   ← 其实什么都没做
-#   service:      覆盖层未生效 ... 补充挂载              ← 又被 mounts.list 条件挡住
-#   env:          overrides=0 mounts=0 alive=no(...)     ← 用户看到「需重建」
-# 根因是三处「空」判据各自为政，且 NoMount 模式下 mounts.list 永远是空的。
-#
-# 跑法：sh tests/regress-3.2.4.sh
+# Quick Charge 3.2.4 回归：钉住「开机 0 挂载、必须手点重挂」这条链真机日志（RMX5200 / 3.2.3）里的形状。
 set -u
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
@@ -47,11 +39,6 @@ export SD_BOOT_ID_FILE=$T/boot_id
 printf 'log_level=2\ntick=15\ntemp_mode=static\n' >"$SD_DATA/state.conf"
 
 # 一份能被改写出差异的配置：sd_xf_fps 把 fps="数字" 统一改成 144。
-# 必须放在 /vendor/etc 下：产物的相对路径是「从 / 算起」的原系统路径，
-# 放在 /tmp 下会变成 files/tmp/... 这种没法对应到系统路径的东西。
-# 基目录用 /vendor/etc/qc324：rel 取的是「从 / 算起」的原路径，产物才会落到
-# files/vendor/etc/qc324/... 并映射回 /vendor/etc/qc324/...。直接扫 /vendor/etc
-# 会把容器里别的测试留下的配置一起算进来。
 rm -rf /vendor/etc/qc324
 mkdir -p /vendor/etc/qc324
 printf '<Thermal fps="90">\n</Thermal>\n' >/vendor/etc/qc324/thermallevel_to_fps.xml
@@ -75,10 +62,7 @@ ckhasnt() {
     else ok=$((ok + 1)); printf '  ok   %s\n' "$1"; fi
 }
 
-# ------------------------------------------- 1. 空目录残骸 + 指纹一致 → 必须重建
-# sd_transform 先 mkdir -p 再决定跳过/无差异，生成失败留下的是一串空目录。
-# 3.2.3 用 [ -n "$(ls -A)" ] 判空，把这些残骸当成「有内容」，指纹又对得上，
-# 于是永远不再重建 —— 这就是用户侧「模块显示需重建、0 挂载」的第一因。
+# 1. 空目录残骸 + 指纹一致 → 必须重建 sd_transform 先 mkdir -p 再决定跳过/无差异，生成失败留下的是一串空目录。
 mkdir -p "$MOD/files/vendor/etc" "$MOD/files/odm/etc/ThermalServiceConfig"
 printf '%s' "$(sd_fingerprint)" >"$SD_BUILT"
 : >"$SD_DATA/log.txt"
@@ -97,7 +81,7 @@ _ino2=$(stat -c %i "$MOD/files/vendor/etc/$_rel" 2>/dev/null)
 ck "指纹一致且产物非空：沿用不重写" "$_ino1" "$_ino2"
 ckhas "沿用有数字可对照" "沿用 1 个文件" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"
 
-# ------------------------------------------- 2. sd_mount_overrides 自己会重建
+# 2. sd_mount_overrides 自己会重建
 if [ -d "$NMROOT" ]; then NMBACK=$T/nomount.bak; mv "$NMROOT" "$NMBACK"; else NMMADE=1; fi
 mkdir -p "$NMROOT/bin"
 cat >"$NMROOT/bin/nm" <<'EOS'
@@ -135,7 +119,7 @@ rm -rf "$MOD/files"; mkdir -p "$MOD/files/vendor/etc"
 sd_mount_overrides >/dev/null 2>&1
 ckhasnt "重建节流：20 秒内不重复生成" "覆盖层产物为 0" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"
 
-# ------------------------------------------- 3. nm.list 丢失 → 按镜像复原
+# 3. nm.list 丢失 → 按镜像复原
 rm -rf "$MOD/system" "$SD_NM_LIST"
 mkdir -p "$MOD/system/odm/etc"
 printf 'x' >"$MOD/system/odm/etc/keep.xml"
@@ -143,7 +127,7 @@ sd_nm_adopt; ck "清单复原：返回值 0" 0 $?
 ck "清单复原：条数 1" 1 "$(wc -l <"$SD_NM_LIST" 2>/dev/null | tr -d ' ')"
 ckhas "清单复原：日志说明来源" "已按镜像目录复原" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"
 
-# ------------------------------------------- 4. 三态原因要分清「没生成」和「清单丢」
+# 4. 三态原因要分清「没生成」和「清单丢」
 rm -rf "$MOD/system"; : >"$SD_NM_LIST"
 qc_overrides_state >/dev/null
 ck "三态：目录不在 → no" no "$_qc_ov_state"
@@ -154,7 +138,7 @@ mkdir -p "$MOD/system/vendor/etc"; printf 'x' >"$MOD/system/vendor/etc/a.xml"; :
 qc_overrides_state >/dev/null
 ckhas "三态：镜像有文件、清单空 → 清单丢了" "清单丢了" "$_qc_mnt_why"
 
-# ------------------------------------------- 5. 守护兜底：节流 + 次数上限
+# 5. 守护兜底：节流 + 次数上限
 rm -rf "$MOD/system" "$SD_MOUNTS"; : >"$SD_NM_LIST"
 rm -f "$SD_RUN/ovr.try"
 printf '10000 1\n' >"$SD_RUN/mw.state"
@@ -190,13 +174,13 @@ SD_MW_UP=10000 sd_mount_watch
 ck "安全模式：守护兜底不尝试" 0 "$(awk '{print $2}' "$SD_RUN/mw.state" 2>/dev/null)"
 ckhasnt "安全模式：没有挂载动作" "覆盖层已自动补挂" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"
 
-# ------------------------------------------- 6. 入口接线（静态）
+# 6. 入口接线（静态）
 ck "service.sh 守护循环调了 sd_mount_watch" 1 "$(grep -c 'sd_mount_watch' "$SRC/service.sh" 2>/dev/null)"
 ck "service.sh 不再用 mounts.list 当兜底闸门" 0 "$(grep -c '_mnt_n' "$SRC/service.sh" 2>/dev/null)"
 ck "post-fs-data 按文件数判空" 1 "$(grep -c 'sd_ovr_file_count' "$SRC/post-fs-data.sh" 2>/dev/null)"
 ck "env 行带产物数（phase=ok 也可能是 0）" 1 "$(grep -c '产物=\$_ovn' "$SRC/lib/ui/report.sh" 2>/dev/null)"
 
-# ------------------------------------------- 7. env 行现场
+# 7. env 行现场
 : >"$SD_DATA/log.txt"
 sd_dump_env >/dev/null 2>&1
 ckhas "env：phase 行带产物数" "产物=" "$(cat "$SD_DATA/log.txt" 2>/dev/null)"

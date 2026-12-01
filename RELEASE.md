@@ -34,11 +34,6 @@
 **面板只读**：核心参数里显示「UFCS / PPS 自动提流」的状态（接管中 X mA / 待协议 /
 不适用），没有按钮。应急用 `sh action.sh ufcs off`。
 
-## 关于算法来源
-
-节点语义来自真机实测与公开接口，控制律为本项目自研（比例闭环 + 死区），**未使用**
-[oplus-votable](https://github.com/NymphQAQ/oplus-votable) 的代码，也未移植其分段表。
-
 ## 参数
 
 | 参数 | 默认 | 范围 |

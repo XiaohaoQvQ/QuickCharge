@@ -1,11 +1,5 @@
 #!/bin/sh
 # 机型适配矩阵：用不同机型的 sysfs 布局跑真实命令，看"哪些功能真的能用"。
-#
-# 与 run.sh 的分工：run.sh 钉行为细节（一次装好 OPPO Find X8 场景，跑 500 多项），
-# 这里钉兼容面（同一套代码换 4 种机型的节点布局，看会不会整段失效）。
-# 只做命令级验证，不起守护 —— 起守护要几十秒，机器矩阵会被拖成几分钟。
-#
-# 用法: sh tests/sim/machines.sh
 
 PASS=0; FAIL=0; FAILED=""
 ok() { PASS=$((PASS + 1)); printf 'PASS  %s\n' "$*"; }
@@ -17,13 +11,12 @@ hasnt() { case "$1" in *"$2"*) ng "$3（出现了「$2」）" ;; *) ok "$3" ;; e
 
 MOD=/opt/qc-m
 D=/data/adb/qc-m
-# 必须连目录一起删再拷：MOD 已存在时 cp -a src dst 会嵌套成 dst/src，
-# 于是整套用例跑的是上一轮的旧代码（这个坑踩过一次）。
+# 必须连目录一起删再拷：MOD 已存在时 cp -a src dst 会嵌套成 dst/src，于是整套用例跑的是上一轮的旧代码（这个坑踩过一次）。
 rm -rf "$D" "$MOD"
 cp -a "$(dirname "$0")/../.." "$MOD" 2>/dev/null || cp -a /mod "$MOD"
 chmod +x "$MOD"/*.sh
 
-# ---------------------------------------------------------------- 桩
+# 桩
 cat >/usr/local/bin/getprop <<'EOF'
 #!/bin/sh
 case "$1" in
@@ -84,7 +77,7 @@ chmod +x /usr/local/bin/getprop /usr/local/bin/ui_print /usr/local/bin/abort \
          /usr/local/bin/start /usr/local/bin/stop /usr/local/bin/chcon \
          /usr/local/bin/settings /usr/local/bin/cmd 2>/dev/null
 
-# ---------------------------------------------------------------- 假 sysfs
+# 假 sysfs
 SYSN=/sys
 fresh_sys() {
     umount "$SYSN" 2>/dev/null || umount -l "$SYSN" 2>/dev/null
@@ -127,14 +120,7 @@ q() { SD_DATA="$D" MODDIR="$MOD" SD_NO_DAEMON=1 sh "$MOD/action.sh" "$@"; }
 # 内部函数入口：只给库函数用（state 走文件，跨进程可见）
 qlib() { SD_DATA="$D" MODDIR="$MOD" SD_NO_DAEMON=1 sh -c ". $MOD/lib/qc.sh; $*"; }
 
-# ============================================================ M0 真机布局
-# 这一段是照着真机 check/probe 的原始输出录的，不是"理想命名"：
-#   * 99 个温区，temp 文件末尾没有换行
-#   * 没有 battery 温区，只有 vbat（电压）
-#   * 混着 cpu-hw-trip（跳闸阈值）、bcl-lvl / ibat-lvl（电流档位）
-#   * sys-therm-0 常态 42℃，比电池还热
-# 旧代码在这里同时踩两个坑：read 退出码让 99 个温区全判不可读，
-# 哨兵又可能落到 42℃ 的板温上，墙一设就永远不伪装。
+# M0 真机布局
 echo "===== M0 realme GT8 Pro 实测布局 · temp 无换行 ====="
 fresh_sys
 reset_mod
@@ -164,10 +150,7 @@ zone_nonl thermal_zone22 pmh0101-bcl-lvl0  0
 zone_nonl thermal_zone23 pmh0101-bcl-lvl1  0
 zone_nonl thermal_zone24 pmih010x-ibat-lvl0 0
 zone_nonl thermal_zone25 vbat              0
-# 真机上还有三个"读得到但不是正常温度"的节点，单个就够把归一化打偏：
-#   socd 直接以度为单位（69，不是 69000）
-#   sys-therm-12 报 -40960（未接热敏，驱动填了哨兵值）
-#   usb 报 0（未插入）
+# 真机上还有三个"读得到但不是正常温度"的节点，单个就够把归一化打偏： socd 直接以度为单位（69，不是 69000） sys-therm-12 报 -40960（未接热敏。
 zone_nonl thermal_zone26 socd              69
 zone_nonl thermal_zone27 sys-therm-12      -40960
 zone_nonl thermal_zone28 usb               0
@@ -224,7 +207,7 @@ q core 45 >/dev/null 2>&1
 eq "$(qlib 'sd_state_load; sd_sentinel_guard; printf %s $?')" "1" "M0 电池 55℃ 触发熔断"
 psnode "$SYSN/class/power_supply/battery/temp" 380
 
-# ============================================================ M1 GT8 Pro
+# M1 GT8 Pro
 echo "===== M1 realme GT8 Pro · SM8850 · realme UI 7 · 120W 双芯 144Hz ====="
 fresh_sys
 reset_mod
@@ -278,9 +261,7 @@ eq "$(cat "$SYSN/class/thermal/thermal_zone1/temp")" "38500" "M1 电池温区未
 eq "$(cat "$SYSN/class/thermal/thermal_zone7/temp")" "36500" "M1 充电 IC 温区未被伪装"
 qlib 'sd_spoof_clear_scope core' >/dev/null 2>&1
 
-# 限流：oplus_chg 节点是 mA，不能写 3000000
-# 关掉温度墙让目标固定 100%，否则这里测到的是"当前温度允许多少"，
-# 单位对不对反而看不出来
+# 限流：oplus_chg 节点是 mA，不能写 3000000 关掉温度墙让目标固定 100%，否则这里测到的是"当前温度允许多少"，单位对不对反而看不出来
 q wall off >/dev/null 2>&1
 has "$(q curr 3000 2>&1 | tail -1)" "已写入" "M1 限流命令回执包含已写入"
 eq "$(cat "$SYSN/class/oplus_chg/battery/chg_current_max")" "3000" "M1 限流写入 mA 单位（未放大量级）"
@@ -302,7 +283,7 @@ qlib 'sd_spoof_clear_scope core' >/dev/null 2>&1
 q cells 2 >/dev/null 2>&1
 has "$(qlib 'sd_cells_resolve; echo $_sd_rv' | tail -1)" "2" "M1 双芯参数被接受"
 
-# ============================================================ M2 一加 13
+# M2 一加 13
 echo "===== M2 一加 13 · SM8750 · ColorOS 15 · 100W 单芯 120Hz ====="
 fresh_sys
 reset_mod
@@ -334,7 +315,7 @@ eq "$(cat "$SYSN/class/thermal/thermal_zone0/temp")" "45000" "M2 core 伪装生�
 eq "$(cat "$SYSN/class/thermal/thermal_zone4/temp")" "34000" "M2 电池温区未被伪装"
 qlib 'sd_spoof_clear_scope core' >/dev/null 2>&1
 
-# ============================================================ M3 新平台变体
+# M3 新平台变体
 echo "===== M3 高通新命名变体 · cpuss / socd / bcl / pm8550 ====="
 fresh_sys
 reset_mod
@@ -363,7 +344,7 @@ eq "$(cat "$SYSN/class/thermal/thermal_zone7/temp")" "36000" "M3 PMIC 未被伪�
 hasnt "$(qlib 'sd_pick_sentinel_v; echo $_sd_rv' | tail -1)" "bcl" "M3 bcl（电流节点）不会被选为温度哨兵"
 qlib 'sd_spoof_clear_scope core' >/dev/null 2>&1
 
-# ============================================================ M4 天玑
+# M4 天玑
 echo "===== M4 天玑 9400 · MTK 命名 · mtkts* ====="
 fresh_sys
 reset_mod
@@ -393,7 +374,7 @@ eq "$(cat "$SYSN/class/thermal/thermal_zone2/temp")" "37000" "M4 mtktscharger �
 qlib 'sd_spoof_clear_scope core' >/dev/null 2>&1
 hasnt "$(qlib 'sd_pick_sentinel_v; echo $_sd_rv' | tail -1)" "mtktsPA" "M4 PA 不会被选为哨兵"
 
-# ============================================================ M5 陌生命名
+# M5 陌生命名
 echo "===== M5 陌生命名（无法归类的机型）====="
 fresh_sys
 reset_mod
@@ -409,8 +390,7 @@ has "$out" "温区" "M5 仍能列出温区"
 hasnt "$out" "0 个 · 一个都读不到" "M5 温区可读"
 export M_SOC=SM9999 M_SOCMFR=Qualcomm M_PLAT=unknown M_NAME="测试机 C" M_MODEL=TESTC
 out=$(q core 45 2>&1)
-# 分类表认不出 tz0/tz1，但它们是可写的温度节点：兜底接管，
-# 不能因为"名字没见过"就整个功能不可用
+# 分类表认不出 tz0/tz1，但它们是可写的温度节点：兜底接管，不能因为"名字没见过"就整个功能不可用
 has "$out" "按节点兜底" "M5 陌生命名时按节点兜底，不直接放弃"
 # 哨兵本身不参与伪装（tz0 被选为哨兵），落点在 tz1
 eq "$(cat "$SYSN/class/thermal/thermal_zone1/temp")" "45000" "M5 兜底确实写入了节点"
@@ -418,9 +398,7 @@ eq "$(cat "$SYSN/class/power_supply/battery/temp")" "350" "M5 兜底不碰电量
 # 温度读取还能用（other 类），限流也不依赖温区
 has "$(qlib 'sd_curr_nodes | head -1')" "current_max" "M5 陌生命区不影响限流节点选择"
 
-# ============================================================ M6 只有受保护温区
-# 兜底也不能越过红线：表里全是电池/主板类时，没有合法的伪装目标，
-# 必须明确拒绝，而不是把电池 NTC 钉死。
+# M6 只有受保护温区
 echo "===== M6 只有受保护温区 ====="
 fresh_sys
 reset_mod
@@ -434,7 +412,7 @@ has "$out" "没有 core 类型" "M6 只有受保护温区时明确拒绝"
 hasnt "$out" "按节点兜底" "M6 兜底不越过受保护类"
 eq "$(cat "$SYSN/class/thermal/thermal_zone0/temp")" "35000" "M6 电池 NTC 未被钉死"
 
-# ============================================================ 汇总
+# 汇总
 echo
 echo "===== 结果 ====="
 printf 'PASS=%s FAIL=%s\n' "$PASS" "$FAIL"

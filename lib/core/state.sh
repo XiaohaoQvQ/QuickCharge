@@ -1,17 +1,7 @@
 #!/system/bin/sh
-# Quick Charge (QC) — core/state.sh
 # 状态：state.conf 的唯一读写入口。
-#
-# 设计约束：
-#   1) 键名集中定义。旧实现用 eval 无条件接住任何键，拼错一个字母既不报错
-#      也读不出来，面板写进去的值等于扔进黑洞 —— 这类漂移只能靠人眼发现。
-#      现在不认识的键记 W 并保留（不丢数据），但至少日志里能看见。
-#   2) 读完立刻把日志级别交给 log 层（qc_log_level），否则加载之前的日志
-#      全被丢弃。这是 3.1.17「清理锁日志从不出现」的直接原因。
-#   3) 写入走 mkdir 锁 + 临时文件 + rename，避免 action.sh 与守护同时写
-#      把文件写坏（旧代码已经在做，保留）。
 
-# 已知键。新增键必须同时出现在这里与 sd_state_get，否则 load 时会告警。
+# 已知键。
 _qc_key_known() {
     case "$1" in
         schema|temp_mode|off_manual|shell_temp|shell_temp_manual|core_temp|noncore_temp|\

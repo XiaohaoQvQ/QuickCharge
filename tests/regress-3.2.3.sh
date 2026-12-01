@@ -1,11 +1,5 @@
 #!/bin/sh
-# Quick Charge 3.2.3 回归：这次只钉「用户看得见」的五处
-#   1. phase.pfs 的「本次开机」判据（boot_id，不再用 24 小时窗口）
-#   2. 覆盖层三态的明细能传到调用方（不出空括号）
-#   3. 覆盖层产物为 0 时点名，而不是打「累计 0/0 条」
-#   4. NoMount 用 nm add 热注入，不再调不存在的 reload
-#   5. 亮屏快充：候选顺序 + 失败节点记忆；失败缓存能自愈
-# 跑法：sh tests/regress-3.2.3.sh
+# Quick Charge 3.2.3 回归：这次只钉「用户看得见」的五处 1. phase.pfs 的「本次开机」判据（boot_id。
 set -u
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
@@ -58,7 +52,7 @@ ckhas() {
     else bad=$((bad + 1)); printf '  FAIL %s（找不到「%s」于：%s）\n' "$1" "$2" "$3"; fi
 }
 
-# ---------------------------------------------------------------- 1. boot_id
+# 1. boot_id
 printf 'up=8 boot=00000000-1111-2222-3333-444444444444 at=1 pid=1 step=done\n' \
     >"$SD_DATA/phase.pfs"
 qc_phase_fresh "$SD_DATA/phase.pfs"; ck "phase：别的 boot 判旧" 1 $?
@@ -70,7 +64,7 @@ qc_phase_fresh "$SD_DATA/phase.pfs"; ck "phase：本 boot 判新" 0 $?
 printf 'up=60000 at=1 pid=1 step=done\n' >"$SD_DATA/phase.pfs"
 qc_phase_fresh "$SD_DATA/phase.pfs"; ck "phase：旧格式 up 过大判旧" 1 $?
 
-# ------------------------------------------------------- 2. 三态明细出子 shell
+# 2. 三态明细出子 shell
 mkdir -p /data/adb/modules 2>/dev/null
 if [ -d "$NMROOT" ]; then NMBACK=$T/nomount.bak; mv "$NMROOT" "$NMBACK"; else NMMADE=1; fi
 printf '/odm/etc/a.xml\n/odm/etc/b.xml\n' >"$SD_MOUNTS"
@@ -83,10 +77,7 @@ out=$(sd_dump_env 2>/dev/null; tail -n 50 "$SD_DATA/log.txt" 2>/dev/null)
 ckhas "env 行不再出现空括号" "alive=no(0/2" "$out"
 ckhas "env 行带原因" "没有本模块的挂载" "$out"
 
-# --------------------------------------------- 3. 产物为 0 时点名并说明原因
-# 3.2.4 起这里会真的重建（3.2.3 只打了一句「执行 rebuild 重建」），所以先把
-# 扫描目录指向一个空目录：本机确实没有可改写配置时，重建结果仍是 0，此时
-# 不能写 mounts.list、也不能假装挂上了。
+# 3. 产物为 0 时点名并说明原因
 rm -rf "$MOD/files"; mkdir -p "$MOD/files/vendor/etc"
 printf 'old-fingerprint\n' >"$SD_BUILT"
 mkdir -p "$T/cfg-empty"
@@ -102,7 +93,7 @@ ckhas "空产物：重建后仍空要说明" "没有可覆盖的配置" "$lg"
 ck "空产物：不写 mounts.list" 0 "$(wc -c <"$SD_MOUNTS" 2>/dev/null | tr -d ' ')"
 SD_CFG_DIRS=$_cfg_bak
 
-# ------------------------------------------------- 4. NoMount 走 nm add 注入
+# 4. NoMount 走 nm add 注入
 mkdir -p "$NMROOT/bin"
 cat >"$NMROOT/bin/nm" <<'EOS'
 #!/bin/sh
@@ -141,9 +132,7 @@ sd_nm_needs_inject; ck "NoMount：规则在，不需要注入" 1 $?
 : >"$NMLS"
 sd_nm_needs_inject; ck "NoMount：规则缺，需要注入" 0 $?
 
-# --------------------------------------------- 5. 亮屏快充：选点与失败记忆
-# /proc/sys/kernel/random/entropy_avail 是可读数字、写入返回 EACCES，
-# 正好模拟一台「bcc_current 写不进去」的机器。
+# 5. 亮屏快充：选点与失败记忆
 mkdir -p "$T/cur"
 ln -s /proc/sys/kernel/random/entropy_avail "$T/cur/bcc_current"
 printf '3000\n' >"$T/cur/normal_current_now"

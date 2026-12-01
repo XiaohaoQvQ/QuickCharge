@@ -1,6 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — thermal/spoof.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 温度伪装
 
 sd_spoof_dir() {
     local d
@@ -187,9 +186,6 @@ _sd_emul_ok=-1
 _sd_guard_paused=0
 
 # 壳温总入口的薄封装：真正的实现在 plat/shell.sh（三路径写入 + 回读校验）。
-# 保留这个名字，是为了 action.sh / service.sh / feat/charge.sh 的调用点不用动。
-# _sd_emul_ok 维持老语义「写动作是否成功」：1 = 至少一条主路径写进去了，
-# 0 = 一条都没写进。是否真的压住了看 _sd_sh_ok / _sd_sh_why（回读结论）。
 sd_shell_emul() {
     local rc
     sd_shell_apply "$1"; rc=$?
@@ -220,7 +216,6 @@ sd_spoof_batt_off() {
 sd_batt_sp_guard() {
     local want
     # charge 模式由 sd_charge_tick 自己管电池温区（带 42℃ 真值熔断）。
-    # 这里让位，否则每次 sd_apply_state 都会把刚压下去的值又撤回来。
     [ "${_st_temp_mode:-}" = charge ] && return 0
     want=$(sd_state_get batt_spoof off)
     case "$want" in
@@ -273,6 +268,5 @@ sd_spoof_pending() {
     return 0
 }
 
-# /my_stock 与 /my_product 是 ColorOS 14+ 新起的配置分区，OPPO 把一半温控表
-# 挪到了这里。以前只扫 vendor/odm，这些表从未被改写，高温保护照旧生效。
+# /my_stock 与 /my_product 是 ColorOS 14+ 新起的配置分区，OPPO 把一半温控表挪到了这里。
 SD_CFG_DIRS="/vendor/etc /odm/etc /my_stock/etc /my_product/etc /system/vendor/etc /system/system_ext/etc /vendor/qti/etc"

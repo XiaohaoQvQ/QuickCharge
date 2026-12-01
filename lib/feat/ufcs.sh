@@ -1,8 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — feat/ufcs.sh
 # UFCS / PPS 自动驾驶：识别到公有快充就接管协议侧电流票，拔线、换协议、超温立即交还。
-# 控制律是本项目自己的比例控制器（误差 × 0.5，死区 ±80mV，升 400 / 降 800），
-# 与 oplus-votable 的分段查表无关；只用到了 /proc/oplus-votable 的节点语义。
 
 SD_UF_LEASE="$SD_RUN/ufcs.lease"
 SD_UF_HOLD="$SD_RUN/ufcs.hold"
@@ -69,7 +66,7 @@ sd_uf_active_bit() {
     [ "$_sd_rv" = 1 ]
 }
 
-# 电池电压 mV。只认 2.5~5.0V，避免读到 0 或单位混用
+# 电池电压 mV。
 sd_uf_batt_mv() {
     local p v
     for p in "$SD_PS/battery/voltage_now" "$SD_PS/bms/voltage_now"; do

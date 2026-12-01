@@ -1,24 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — plat/shell.sh
-#
-# 为什么单独一层：ColorOS / OxygenOS 的亮屏充电降流不看电池温度，看「壳温」。
-# 内核里 oplus,shell-temp 把 shell_front / shell_frame / shell_back 三路 PMIC
-# 热敏电阻加权成一个 shell_temp，com.oplus.thermalcontrol 每 3 秒按壳温查
-# /vendor/etc/charger_cool_down.conf 的阈值表，通过 charger HAL 下发等级，
-# 最后落到 /sys/class/oplus_chg/battery/cool_down。壳温 36℃ 就进第 6 档，
-# 功率掉到 10W 量级 —— 用户看到的就是「只有 5-10W」。
-#
-# 所以只压电池温度没有意义：电池 33℃、壳温 40℃ 的机器照样降流。这一层的
-# 职责就是把三路壳温按真实链路压下去，并且**每次都回读确认压住了**。
-#
-# 三条写入路径，可靠性从高到低：
-#   1. thermal_zone/N/emul_temp —— 内核 thermal 框架的模拟接口，一旦生效，
-#      HAL、thermal-engine、thermalcontrol 读到的都是假值。首选。
-#   2. /proc/shell-temp —— oplus 私有 proc 写入口，直接改驱动缓存。格式因
-#      机型/内核而异（"9 30000" / "shell_back:30000" / 单值），所以不硬编码，
-#      第一次从文件原文反推，并把结果缓存到 run/shell.fmt。
-#   3. bind mount temp —— 只遮住用户态路径，HAL 走内核节点时完全无效。
-#      仅在前两条都不可用时兜底，日志会标明「弱」。
+# 壳温层：ColorOS 亮屏降流看的是壳温，不是电池温度
 
 _sd_sh_scanned=0
 _sd_sh_zones=""
@@ -31,12 +12,10 @@ _sd_sh_last_ok=""
 _sd_sh_front=""; _sd_sh_frame=""; _sd_sh_back=""
 _sd_sh_max=""; _sd_sh_avg=""; _sd_sh_samples=""
 
-# emul_temp 的上次目标值。与 thermal/spoof.sh 共用同名全局（那边定义了默认空），
-# 这里再兜一次：plat/shell.sh 先于 thermal/spoof.sh 加载，不能依赖它的初始化。
+# emul_temp 的上次目标值。
 _sd_emul_last="${_sd_emul_last:-}"
 
-# 壳温三件套。type 可能是 shell_back / shell-back / Shell_Back，统一按通配匹配；
-# 真机取名不规范（连字符、大小写都见过），精确匹配会漏。
+# 壳温三件套。
 sd_shell_is_shell_type() {
     case "$1" in
         *[Ss]hell*[Ff]ront*|*[Ss]hell*[Bb]ack*|*[Ss]hell*[Ff]rame*) return 0 ;;
@@ -61,7 +40,7 @@ sd_shell_scan() {
     return 0
 }
 
-# 读三路壳温。_sd_sh_max 是最热的那一路 —— 降流按最热的算，取平均会漏。
+# 读三路壳温。
 sd_shell_reads() {
     local e z t v n=0 sum=0 mx="" raw=""
     sd_shell_scan
@@ -90,7 +69,6 @@ sd_shell_reads() {
 }
 
 # /proc/shell-temp 的格式：读一行原文判断，空文件按 idx（历史默认）。
-# 返回 idx / name / plain / none
 sd_shell_fmt_detect() {
     local first="" f="$SD_RUN/shell.fmt"
     if [ -f "$f" ]; then
@@ -114,15 +92,13 @@ sd_shell_fmt_detect() {
     return 0
 }
 
-# 按探测到的格式写 /proc/shell-temp。proc 的 write handler 一次只处理一次
-# write，所以 idx 格式要逐行写（历史行为，通道号 0~9）。
+# 按探测到的格式写 /proc/shell-temp。
 sd_shell_proc_write() {
     local ms="$1" i=0
     [ -e "$SD_SHELL_TEMP" ] || return 1
     case "${_sd_sh_fmt:-none}" in
         idx|none)
             # none = 文件为空/读不出结构，按历史默认（通道号 0~9 逐行）写。
-            # 真机上 proc 通常有内容，能探测到 name/plain，走不到这里。
             while [ "$i" -lt 10 ]; do
                 printf '%s %s\n' "$i" "$ms" >"$SD_SHELL_TEMP" 2>/dev/null || return 1
                 i=$((i + 1))
@@ -140,7 +116,6 @@ sd_shell_proc_write() {
 }
 
 # 回读校验：读到的最高壳温与目标差 ≤2℃ 才算压住了。
-# 容差考虑采样延迟（thermal zone 一个轮询周期内可能还没刷新）。
 sd_shell_verify() {
     local want="$1" got d
     sd_shell_reads || return 1
@@ -150,7 +125,7 @@ sd_shell_verify() {
     [ "$d" -le 2 ]
 }
 
-# 状态落盘，给 charge 层归因用。一行：ok=1|0 why=xxx fmt=idx up=N
+# 状态落盘，给 charge 层归因用。
 sd_shell_state_put() {
     local f="$SD_RUN/shell.state"
     [ -d "$SD_RUN" ] || mkdir -p "$SD_RUN" 2>/dev/null
@@ -177,9 +152,7 @@ sd_shell_state_get() {
     return 0
 }
 
-# 壳温总入口。返回 0=至少一条路径写成功，1=参数非法或无处可写。
-# 注意：返回 0 不代表一定生效 —— 是否真的压住了看 _sd_sh_ok（回读结论）。
-# 这样拆开是因为「写成功但被服务覆盖」和「根本写不进去」要分开报。
+# 壳温总入口。
 sd_shell_apply() {
     local celsius="$1" ms e z t n=0 ps=0 wz=0 ok=0 why=""
     case "$celsius" in ''|*[!0-9]*) return 1 ;; esac
@@ -187,9 +160,7 @@ sd_shell_apply() {
         sd_err thermal "壳温超出合理范围(20-100℃): $celsius，忽略"
         return 1
     fi
-    # 目标没变、上次确实压住了：抽查一次。还压着就不重复写（省掉每轮 10 次
-    # proc write）；掉了说明被服务/驱动清掉，必须往下重写 —— 这里不能直接
-    # return，否则「压住了又被清掉」这个最常见的失效模式永远发现不了。
+    # 目标没变、上次确实压住了：抽查一次。
     if [ "$celsius" -eq 0 ] && [ "$_sd_emul_last" = 0 ] && [ "$_sd_sh_last_ok" = 1 ]; then
         return 0
     fi
@@ -206,8 +177,7 @@ sd_shell_apply() {
     ms=$((celsius * 1000))
 
     if [ "$celsius" -eq 0 ]; then
-        # 关闭：emul_temp 写 0。部分新内核用 -1 表示退出模拟，再补一次 -
-        # 只在没有回读确认时补，避免把「0 就是关闭」的驱动写成 -1 报错。
+        # 关闭：emul_temp 写 0。
         for e in $_sd_sh_zones; do
             z=${e%%:*}
             [ -e "$z/emul_temp" ] || continue
@@ -236,9 +206,7 @@ sd_shell_apply() {
         ok=1
     fi
 
-    # 主路径（emul_temp / proc）全失败时才考虑 bind。bind 只遮住用户态路径，
-    # HAL 直读内核节点时完全无效，所以不默认启用 —— 它会把「写不进去」这件事
-    # 伪装成「已生效」，正是这一轮要消灭的误导。需要时用 SD_SHELL_BIND=1 打开。
+    # 主路径（emul_temp / proc）全失败时才考虑 bind。
     if [ "$ok" = 0 ]; then
         [ "${SD_SHELL_BIND:-0}" = 1 ] && sd_shell_bind "$celsius" && wz=1
         _sd_sh_ok=0
@@ -255,13 +223,11 @@ sd_shell_apply() {
         _sd_sh_last_ok=$_sd_sh_ok
         sd_shell_state_put
         sd_warn thermal "壳温主路径写不进（zone=$_sd_sh_n shell-temp=$([ -e "$SD_SHELL_TEMP" ] && echo yes || echo no)）：$_sd_sh_why"
-        # 返回 1 表示「没有一条可靠路径写进去」。哪怕 bind 把回读骗过去了，
-        # 这个 1 也不改 —— [env] 的 emul 字段据此报 0，不能拿弱保证充数。
+        # 返回 1 表示「没有一条可靠路径写进去」。
         return 1
     fi
 
-    # 回读确认。模拟环境/驱动延迟都不影响判定：连续 3 次不符才定死，
-    # 中间只要有一次对上就恢复。
+    # 回读确认。
     if sd_shell_verify "$celsius"; then
         _sd_sh_ok=1; _sd_sh_why=$([ "$wz" = 1 ] && echo bind || echo ok)
         _sd_sh_miss=0
@@ -277,15 +243,13 @@ sd_shell_apply() {
     if [ "$_sd_sh_ok" = 1 ]; then
         sd_dbg thermal "壳温 ${celsius}℃ 生效（emul=$n proc=$ps 回读=${_sd_sh_max:-?}）"
     elif [ "$_sd_sh_miss" -le 1 ] || [ $((_sd_sh_miss % 20)) = 0 ]; then
-        # 第一次失败必报（这是 5-10W 的关键线索）；之后每 20 轮（约 5 分钟）
-        # 再报一次，避免每 tick 一条把日志刷满。
+        # 第一次失败必报（这是 5-10W 的关键线索）；之后每 20 轮（约 5 分钟）再报一次，避免每 tick 一条把日志刷满。
         sd_warn thermal "壳温写了但没压住：目标 ${celsius}℃，回读 ${_sd_sh_max:-?}℃（emul=$n proc=$ps，第 $_sd_sh_miss 次）"
     fi
     return 0
 }
 
-# bind mount 退路。只遮住 /sys/class/thermal/*/temp，HAL 直读内核节点时无效，
-# 所以状态里标 bind_only，让上层知道这是弱保证。
+# bind mount 退路。
 sd_shell_bind() {
     local celsius="$1" ms e z t tf spd n=0
     sd_spoof_dir || return 1

@@ -1,6 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — plat/probe.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 平台与协议探测
 
 sd_check() {
     local n=0 ok=0 emul="" sh="" cfg=0 cur="" cells=1 why="" grade="" note=""
@@ -283,18 +282,13 @@ _st_batt_spoof=""
 
 sd_plat_resolve() {
     _sd_plat_probe
-    # 平台从 other 认对之后，候选表要重算。_sd_curr_prepare 只填一次，第一次
-    # 填的时候 plat 若还是 other，MTK 那 5 个候选（input_current_limit、
-    # charger/current_max、mtk-master/slave-charger、mtk-battery）就永久缺失，
-    # 之后认对也不补 —— 8 次重试看起来在、实际被缓存让成了空转。
-    # 只在「建表时 plat 是 other/未知」时重算，SD_CURR_NODES 覆盖的表不动。
+    # 平台从 other 认对之后，候选表要重算。
     [ -n "$_sd_curr_nodes" ] || return 0
     [ "$_sd_plat" = other ] && return 0
     case "$_sd_curr_plat" in
         other|"")
             _sd_curr_nodes=""; _sd_curr_plat=""
-            # 重建成功不留痕的话，日志里和「压根没重建」长得一模一样，
-            # 现场没法判断这次修复到底跑起来没有。
+            # 重建成功不留痕的话，日志里和「压根没重建」长得一模一样，现场没法判断这次修复到底跑起来没有。
             sd_info charge "平台已认对（$_sd_plat ${_sd_plat_why:-}），候选表按新平台重算" ;;
     esac
     return 0
@@ -302,12 +296,8 @@ sd_plat_resolve() {
 
 _sd_plat_probe() {
     # 认出 mtk/qcom 就定死；other 多半是启动早期 getprop 还没就绪，不缓存。
-    # 3.1.12 及以前 `[ -n "$_sd_plat" ]` 把 other 也定死，于是 MTK 那 5 个候选
-    # 节点永远拿不到 —— 这才是真正的"缓存了坏结果"。试满 8 次还是 other 才认命。
     case "$_sd_plat" in mtk|qcom) return 0 ;; esac
-    # 预算按「时间窗」不按「调用次数」：_sd_curr_prepare 一轮可能被调多次
-    # （sd_scr_fcc_node 每轮都调），按次数算 8 次在一个 tick 内就烧完，等于
-    # 没给启动早期留窗口 —— 3.1.15 的 P2 只修了「建表前先 resolve」，这一半没修。
+    # 预算按「时间窗」不按「调用次数」：_sd_curr_prepare 一轮可能被调多次（sd_scr_fcc_node 每轮都调），按次数算 8 次在一个 tick 内就烧完。
     local _now
     _now=$(date +%s 2>/dev/null)
     case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
@@ -363,8 +353,7 @@ _sd_mms_seen=0
 _sd_mms_l=""
 _sd_mms_p=""
 
-# 协议缓存只在本拍内复用；守护是长期进程，协议会变（换头、UFCS→PPS、掉回 VOOC），
-# 每拍必须显式失效一次，否则永远停在开机那一刻的结论。
+# 协议缓存只在本拍内复用；守护是长期进程，协议会变（换头、UFCS→PPS、掉回 VOOC），每拍必须显式失效一次，否则永远停在开机那一刻的结论。
 sd_proto_forget() {
     _sd_proto=""
     _sd_proto_why=""
@@ -375,7 +364,6 @@ sd_proto_forget() {
 }
 
 # 单条 MMS 在线位：item_id=0 且 data=1 才算在线。
-# 两个字段都读得到才认，读不到一律当未知 —— 权限问题不能变成「协议离线」。
 sd_mms_bit() {
     local p="$1"
     [ -e "$SD_MMS/$p/item_id" ] || return 2
@@ -402,9 +390,7 @@ sd_mms_scan() {
     return 0
 }
 
-# 适配器在不在位。usb/voltage_max、current_max 报的是「端口能力上限」，
-# 拔线后仍常驻 5V/500mA（标准 SDP 的值），拿它判协议会把没插电显示成 PD。
-# 有 online/present 就照它；没有就看实测输入，再退到电池状态。
+# 适配器在不在位。
 
 sd_usb_present() {
     local o="" v="" i="" st=""
@@ -435,9 +421,7 @@ sd_proto_resolve() {
         _sd_proto=none; _sd_proto_why="未接适配器"; return 0
     fi
 
-    # 1) MMS 在线位优先：PMS110 上 type 恒 Unknown、tech 拔线后仍是旧值，
-    #    两条老判据都失效。只有一条在线才认；两条同时在线判 unknown，
-    #    避免往错节点写票。四条全离线就继续走后面的老判据。
+    # 1) MMS 在线位优先：PMS110 上 type 恒 Unknown、tech 拔线后仍是旧值，两条老判据都失效。
     sd_mms_scan
     if [ "$_sd_mms_seen" -gt 0 ]; then
         case "$_sd_mms_n" in
@@ -448,8 +432,6 @@ sd_proto_resolve() {
     fi
 
     # 2) 欧加的 charge_technology 是驱动自己维护的档位：1~13 私有，14 起公有。
-    #    usb/type 在私有协议在线时也可能写 USB_PD（充电器先 PD 握手再切 VOOC），
-    #    以前先看 type 串，一个 USB_PD 就把 30W VOOC 判成 PD，永远回不来。
     sd_read1 "$SD_OPLUS_CHG/charge_technology" && tech=$_sd_rv
     sd_read1 "$SD_OPLUS_CHG/voocchg_ing" && vooc=$_sd_rv
     case "$tech" in
@@ -464,7 +446,6 @@ sd_proto_resolve() {
     esac
 
     # 2) 类型串里的私有协议字样同样是硬证据，能压过 tech=14（降档时 type 还留着旧值）。
-    #    三个节点全部读出来一起匹配：real_type 常是 Unknown，只取第一个会把 type 丢掉。
     for p in "$SD_PS/usb/real_type" "$SD_PS/usb/type" "$SD_PS/battery/charge_type"; do
         [ -e "$p" ] || continue
         sd_read1 "$p" || continue
@@ -517,7 +498,6 @@ sd_proto_resolve() {
         _sd_proto_why="协商 $((v / 1000000))V/$((c / 1000))mA"
     elif [ "$v" -gt 5000000 ]; then
         # 升压了说明确实在协商，但没有 VOOC/PPS/UFCS/PD 字样、也没有 tech 证据。
-        # 9V/2A 既可能是 PD 固定档，也可能是 VOOC 掉档——不能断言是 PD。
         _sd_proto=unknown
         _sd_proto_why="协商 $((v / 1000000))V/$((c / 1000))mA，无协议字样"
     else
@@ -567,7 +547,6 @@ sd_curr_nodes() {
     return 0
 }
 
-
 _sd_bl_nodes=""
 _sd_screen_on=1
 _sd_screen_n=0
@@ -577,8 +556,6 @@ _sd_screen_node=""
 _sd_screen_val=""
 
 # 把候选亮度节点收成一份列表，只扫一次目录。
-# 不能"取第一个存在的节点就完事"：PJD110 的 panel0-backlight/actual_brightness
-# 恒为 0，排在前面的节点一旦是这种，屏幕就永远判成灭屏。全部读到 0 才算灭屏。
 
 _sd_curr_unit() {
     local p="$1" cur="${2:-}"
@@ -586,9 +563,7 @@ _sd_curr_unit() {
         ''|*[!0-9]*) ;;
         *) [ "$cur" -gt 100000 ] && { _sd_unit=ua; return 0; } ;;
     esac
-    # bcc 系（bcc_current / bcc_max / normal_current_now）在欧加内核里是 mA，
-    # 名字里没有 oplus_chg（power_supply/battery 下也有一份），必须显式列，
-    # 否则会按 µA 处理，写进去的值被放大 1000 倍。
+    # bcc 系（bcc_current / bcc_max / normal_current_now）在欧加内核里是 mA。
     case "$p" in
         */oplus_chg/*|*/input_current_limit|*/charger/current_max|*/bcc_current|*/bcc_max|*/normal_current_now) _sd_unit=ma ;;
         *) _sd_unit=ua ;;
@@ -596,9 +571,7 @@ _sd_curr_unit() {
 }
 
 _sd_curr_prepare() {
-    # 早退不能挡在 sd_plat_resolve 前面：表建好之后平台才认对的话，MTK 那 5 个
-    # 候选节点就永久缺失。3.1.15 只把 resolve 挪到建表之前，管不到这种情形。
-    # SD_CURR_NODES 是用户显式覆盖，不探测。
+    # 早退不能挡在 sd_plat_resolve 前面：表建好之后平台才认对的话，MTK 那 5 个候选节点就永久缺失。
     if [ -z "${SD_CURR_NODES:-}" ]; then
         case "$_sd_plat" in
             mtk|qcom) ;;
@@ -610,14 +583,9 @@ _sd_curr_prepare() {
         _sd_curr_nodes=$(printf '%s' "$SD_CURR_NODES" | tr ',' ' ')
         _sd_curr_plat=override
     else
-        # 先定平台再建表：sd_plat_resolve 会在平台从 other 认对时把旧表清掉，
-        # 建完再调它等于刚填好就被清空（_sd_curr_plat 那时还是空）。
+        # 先定平台再建表：sd_plat_resolve 会在平台从 other 认对时把旧表清掉，建完再调它等于刚填好就被清空（_sd_curr_plat 那时还是空）。
         sd_plat_resolve
-        # ColorOS 15/16 的电池侧电流节点和 AOSP 命名对不上：oplus_chg 里是
-        # bcc_current / bcc_max / normal_current_now，power_supply 里可能只有
-        # charge_control_limit。PMS110（一加 15，canoe）就是这样——只认
-        # constant_charge_current* 的话 10 个候选一个都不存在，于是被判成
-        # 「本机不支持」，亮屏快充整条路径直接放弃。
+        # ColorOS 15/16 的电池侧电流节点和 AOSP 命名对不上：oplus_chg 里是 bcc_current / bcc_max / normal_current_now。
         _sd_curr_nodes="$SD_PS/battery/constant_charge_current_max \
 $SD_PS/battery/constant_charge_current \
 $SD_PS/battery/bcc_current \
@@ -648,9 +616,7 @@ $_sd_curr_nodes"
     return 0
 }
 
-# 本机到底有哪些「能改电流」的节点、能不能写。3.2.1 的 [env] 只写一句
-# 「fcc 节点=none」，看不到它找了哪些、缺哪些，只能靠猜。这里把命中的
-# 节点连同可写位一起打出来，下一份日志就能直接定位该补哪个名字。
+# 本机到底有哪些「能改电流」的节点、能不能写。
 sd_curr_report() {
     _sd_curr_prepare
     local n out="" k=0 w
