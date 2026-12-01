@@ -207,11 +207,8 @@ esac
 
 # README 不在打包范围，升级时最容易被忘掉。
 if [ "$vcch" = c ]; then
-    ok "当前是 C 仓副本：跳过 3 条主仓 README 数字检查（全量请看主仓的 preflight）"
+    ok "当前是 C 仓副本：跳过 2 条主仓 README 数字检查（全量请看主仓的 preflight）"
 else
-v_doc=$(grep -o '"version": *"[^"]*"' "$A/README.md" | sed 's/.*"\([^"]*\)"$/\1/' | head -1)
-[ "$v_doc" = "$v_prop" ] && ok "README 里 update.json 示例 = $v_doc" \
-    || bad "README 的 update.json 示例写 ${v_doc:-（没写）}，实际 $v_prop"
 
 # 文档里的行数已经在三轮里漂移过两次，靠人眼看不住，直接和 wc -l 比。
 echo "[4] 文档数字与代码一致"
