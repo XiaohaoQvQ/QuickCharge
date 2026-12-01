@@ -48,6 +48,18 @@ chk "两条同时在线判 unknown" "$(run 'sd_proto_resolve; printf %s "$_sd_pr
 setup
 printf '13\n' >"$BASE/chg/charge_technology"
 chk "MMS 全离线退回 tech" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "vooc"
+setup
+printf '14\n' >"$BASE/chg/charge_technology"
+printf '1\n' >"$BASE/vot/UFCS_CURR/force_active"
+chk "tech=14 但 votable 已激活 → ufcs" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "ufcs"
+setup
+printf '14\n' >"$BASE/chg/charge_technology"
+printf '1\n' >"$BASE/vot/PPS_CURR/force_active"
+chk "tech=14 但 PPS 票在 → pps" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "pps"
+setup
+printf '14\n' >"$BASE/chg/charge_technology"
+rm -rf "$BASE/vot/UFCS_CURR" "$BASE/vot/PPS_CURR"
+chk "没有 votable 时 tech=14 仍是 pd" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "pd"
 
 echo "[2] 缓存失效：协议变了要能重判"
 setup; mms_on ufcs
@@ -68,7 +80,8 @@ chk "PPS 走 PPS 节点" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/PPS_CURR/force_act
 setup; mms_on ufcs
 printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
 chk "票值为 0 不接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
-chk "票值过小落 hold" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.hold" && echo yes')" "yes"
+chk "票值过小只退避 2 分钟" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.hold" || test -f "$SD_RUN/ufcs.soft" && echo yes')" "yes"
+chk "退避期内不再写" "$(run 'sd_uf_tick; sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
 setup; mms_on ufcs
 chk "状态行显示实际票值" "$(run 'sd_uf_tick; sd_uf_line')" "ufcs 接管中 1500mA"
 
@@ -96,9 +109,13 @@ chk "换回 VOOC 交还" "$(run 'sd_uf_tick
         printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
         sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
 setup; mms_on ufcs
-chk "系统收回 active 就放手" "$(run 'sd_uf_tick
-        printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"
-        sd_uf_tick; test -f "$SD_RUN/ufcs.lease" || echo gone')" "gone"
+chk "收回 active 先补写，连丢三拍才放手" "$(run 'sd_uf_tick
+        printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick
+        test -f "$SD_RUN/ufcs.lease" && echo hold
+        printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick
+        printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick
+        test -f "$SD_RUN/ufcs.lease" || echo gone')" "hold
+gone"
 setup; mms_on ufcs
 chk "原票值写回" "$(run 'sd_uf_tick; sd_uf_tick
         printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
