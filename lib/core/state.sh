@@ -7,7 +7,7 @@ _qc_key_known() {
         schema|temp_mode|off_manual|shell_temp|shell_temp_manual|core_temp|noncore_temp|\
 curve_offset|defrev|log_level|tick|hz|hz_prev_peak|hz_prev_min|hz_hard|hz_prev_mcfr|\
 power_scale|cells_mode|batt_spoof|chg_unlock|overrides_off|overrides_manual|\
-ufcs_auto|ufcs_mv|ufcs_t)
+vote_mode|ufcs_auto|ufcs_mv|ufcs_t)
             return 0 ;;
     esac
     return 1

@@ -65,6 +65,12 @@ chk "lease 落盘" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.lease" && echo yes'
 chk "lease 记了原始票值" "$(run 'sd_uf_tick; cat "$SD_RUN/ufcs.lease"')" "ufcs 1500"
 setup; mms_on pps
 chk "PPS 走 PPS 节点" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/PPS_CURR/force_active"')" "1"
+setup; mms_on ufcs
+printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
+chk "票值为 0 不接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+chk "票值过小落 hold" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.hold" && echo yes')" "yes"
+setup; mms_on ufcs
+chk "状态行显示实际票值" "$(run 'sd_uf_tick; sd_uf_line')" "ufcs 接管中 1500mA"
 
 echo "[4] 不该接管的情形"
 setup; mms_on vooc
