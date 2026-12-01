@@ -412,6 +412,33 @@ sd_usb_present() {
     return 1
 }
 
+# votable 节点只有公有协议握手成功后才注册，节点在即协议在；比 tech 档位可靠
+sd_proto_votable() {
+    local up d a v hit=""
+    [ -d "$SD_VOTABLE" ] || return 1
+    for up in UFCS PPS; do
+        for d in "$SD_VOTABLE/${up}_CURR" "$SD_VOTABLE/$up" "$SD_VOTABLE/${up}_curr"; do
+            [ -e "$d/force_val" ] || continue
+            # 空票（0/读不到）当节点没注册：拔线残留的目录不带 force_val 语义
+            sd_read1 "$d/force_val" || continue
+            v=$_sd_rv
+            case "$v" in ''|0|*[!0-9]*) continue ;; esac
+            a=0
+            sd_read1 "$d/force_active" && a=$_sd_rv
+            if [ "$a" = 1 ]; then
+                _sd_proto=$(printf '%s' "$up" | tr 'A-Z' 'a-z')
+                _sd_proto_why="votable:${up}_CURR 已激活"
+                return 0
+            fi
+            [ -n "$hit" ] || hit=$up
+        done
+    done
+    [ -n "$hit" ] || return 1
+    _sd_proto=$(printf '%s' "$hit" | tr 'A-Z' 'a-z')
+    _sd_proto_why="votable:${hit}_CURR"
+    return 0
+}
+
 sd_proto_resolve() {
     [ -n "$_sd_proto" ] && return 0
     local t="" v="" c="" p tech="" vooc="" why=""
@@ -444,6 +471,9 @@ sd_proto_resolve() {
                 return 0
             fi ;;
     esac
+
+    # 3) votable 节点是比 tech=14 更硬的证据：私有档已退时它分不出 UFCS/PPS/PD
+    sd_proto_votable && return 0
 
     # 2) 类型串里的私有协议字样同样是硬证据，能压过 tech=14（降档时 type 还留着旧值）。
     for p in "$SD_PS/usb/real_type" "$SD_PS/usb/type" "$SD_PS/battery/charge_type"; do

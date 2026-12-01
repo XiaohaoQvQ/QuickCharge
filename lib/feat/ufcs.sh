@@ -4,12 +4,14 @@
 SD_UF_LEASE="$SD_RUN/ufcs.lease"
 SD_UF_HOLD="$SD_RUN/ufcs.hold"
 SD_UF_COOL="$SD_RUN/ufcs.cool"
+SD_UF_SOFT="$SD_RUN/ufcs.soft"
 SD_UF_STATE="$SD_RUN/ufcs.state"
 
 _sd_uf_on=0
 _sd_uf_ma=0
 _sd_uf_mv=0
 _sd_uf_val=0
+_sd_uf_miss=0
 _sd_uf_d=""
 _sd_uf_u=""
 
@@ -97,6 +99,19 @@ sd_uf_next() {
 
 sd_uf_cool() { qc_up >"$SD_UF_COOL" 2>/dev/null; }
 
+# 握手慢的机型票值会先给 0 或几百 mA：这里只退避 2 分钟再试，不写死「本机不可用」
+sd_uf_soft() { qc_up >"$SD_UF_SOFT" 2>/dev/null; }
+sd_uf_soft_ok() {
+    local t now
+    [ -f "$SD_UF_SOFT" ] || return 0
+    t=$(tr -d '\r\n' <"$SD_UF_SOFT" 2>/dev/null)
+    case "$t" in ''|*[!0-9]*) return 0 ;; esac
+    now=$(qc_up)
+    case "$now" in ''|*[!0-9]*) return 0 ;; esac
+    [ $((now - t)) -ge 120 ] && return 0
+    return 1
+}
+
 # 熔断后冷却 5 分钟，避免在温度边界上反复接管
 sd_uf_cool_ok() {
     local t now
@@ -127,7 +142,7 @@ sd_uf_release() {
         esac
     fi
     rm -f "$SD_UF_LEASE" "$SD_UF_STATE" 2>/dev/null
-    _sd_uf_on=0; _sd_uf_ma=0
+    _sd_uf_on=0; _sd_uf_ma=0; _sd_uf_miss=0
     [ -n "${1:-}" ] && sd_info charge "UFCS 交还：$1"
     return 0
 }
@@ -138,14 +153,14 @@ sd_uf_engage() {
     [ -w "$_sd_uf_d/force_val" ] || return 1
     # 票值读不出来就不接管：拿不到系统当前允许值，任何猜测都可能把电流压到 1A 以下
     if ! sd_uf_read "$_sd_uf_d"; then
-        printf '1\n' >"$SD_UF_HOLD" 2>/dev/null
-        sd_warn charge "UFCS 票值读不到，不接管"
+        sd_uf_soft
+        sd_warn charge "UFCS 票值读不到，先不接管（2 分钟后重试）"
         return 1
     fi
     orig=$_sd_uf_val
     if [ "$orig" -lt 800 ]; then
-        printf '1\n' >"$SD_UF_HOLD" 2>/dev/null
-        sd_warn charge "UFCS 票值 ${orig}mA 过小，不接管"
+        sd_uf_soft
+        sd_warn charge "UFCS 票值 ${orig}mA 过小，先不接管（2 分钟后重试）"
         return 1
     fi
     _sd_uf_ma=$orig
@@ -168,6 +183,8 @@ sd_uf_engage() {
     fi
     printf '1\n' >"$_sd_uf_d/force_active" 2>/dev/null
     _sd_uf_on=1
+    _sd_uf_miss=0
+    rm -f "$SD_UF_SOFT" 2>/dev/null
     printf '%s %s %s\n' "$p" "$_sd_uf_ma" "$(sd_uf_mv)" >"$SD_UF_STATE" 2>/dev/null
     sd_info charge "UFCS 接管：协议=$p 起点=${_sd_uf_ma}mA 目标=$(sd_uf_mv)mV"
     return 0
@@ -199,11 +216,23 @@ sd_uf_tick() {
         fi
         sd_uf_locate "$p" || { sd_uf_release "节点消失"; return 0; }
         if [ -e "$_sd_uf_d/force_active" ] && ! sd_uf_active_bit "$_sd_uf_d"; then
-            sd_uf_release "系统收回 force_active"
-            sd_uf_cool
-            return 0
+            # 系统偶尔会把 active 清掉又恢复，连丢三拍（约 6 秒）才算真的收回
+            _sd_uf_miss=$(( ${_sd_uf_miss:-0} + 1 ))
+            if [ "$_sd_uf_miss" -ge 3 ]; then
+                sd_uf_release "系统收回 force_active"
+                sd_uf_cool
+                return 0
+            fi
+            printf '1\n' >"$_sd_uf_d/force_active" 2>/dev/null
+        else
+            _sd_uf_miss=0
         fi
         sd_uf_batt_mv || return 0
+        # 还在恒流段就守住票值：仲裁把 force_val 改小、或驱动自己回写，功率都会悄悄掉档
+        if [ "$_sd_uf_mv" -lt $(( $(sd_uf_mv) - 80 )) ] &&
+           sd_uf_read "$_sd_uf_d" && [ "$_sd_uf_val" -lt "$_sd_uf_ma" ]; then
+            sd_uf_put "$_sd_uf_d" "$_sd_uf_ma"
+        fi
         sd_uf_next "$_sd_uf_ma" "$_sd_uf_mv"
         [ "$_sd_uf_next" = "$_sd_uf_ma" ] && return 0
         _sd_uf_ma=$_sd_uf_next
@@ -222,6 +251,7 @@ sd_uf_tick() {
     sd_batt_real_v && rv=$_sd_rv
     [ -n "$rv" ] && [ "$rv" -ge "$(sd_uf_tmax)" ] && return 0
     sd_uf_cool_ok || return 0
+    sd_uf_soft_ok || return 0
     sd_uf_engage "$p"
 }
 
@@ -243,7 +273,7 @@ sd_uf_line() {
         printf '%s 接管中 %smA' "${p:-?}" "$ma"
         return 0
     fi
-    [ "$(sd_state_get ufcs_auto 1)" = 0 ] && { printf '已停用'; return 0; }
+    [ "$(sd_state_get ufcs_auto 1)" = 0 ] && { printf '已停用（action.sh ufcs on 可恢复）'; return 0; }
     [ -f "$SD_UF_HOLD" ] && { printf '本机节点不可写'; return 0; }
     printf '待协议'
 }
