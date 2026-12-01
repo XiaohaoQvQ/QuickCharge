@@ -136,15 +136,34 @@ sd_uf_engage() {
     local p="$1" orig=0
     sd_uf_locate "$p" || return 1
     [ -w "$_sd_uf_d/force_val" ] || return 1
-    sd_uf_read "$_sd_uf_d" && orig=$_sd_uf_val
-    # 起点沿用当前票值；没有就从 1200 起
+    # 票值读不出来就不接管：拿不到系统当前允许值，任何猜测都可能把电流压到 1A 以下
+    if ! sd_uf_read "$_sd_uf_d"; then
+        printf '1\n' >"$SD_UF_HOLD" 2>/dev/null
+        sd_warn charge "UFCS 票值读不到，不接管"
+        return 1
+    fi
+    orig=$_sd_uf_val
+    if [ "$orig" -lt 800 ]; then
+        printf '1\n' >"$SD_UF_HOLD" 2>/dev/null
+        sd_warn charge "UFCS 票值 ${orig}mA 过小，不接管"
+        return 1
+    fi
     _sd_uf_ma=$orig
-    [ "$_sd_uf_ma" -ge 800 ] || _sd_uf_ma=1200
     printf '%s %s\n' "$p" "$orig" >"$SD_UF_LEASE" 2>/dev/null
     if ! sd_uf_put "$_sd_uf_d" "$_sd_uf_ma"; then
         rm -f "$SD_UF_LEASE" 2>/dev/null
         printf '1\n' >"$SD_UF_HOLD" 2>/dev/null
         sd_warn charge "UFCS 节点写不进，本次开机不再尝试"
+        return 1
+    fi
+    # 回读校验：内核可能按自己的单位解读或直接吞掉，票值变小就先撤
+    if ! sd_uf_read "$_sd_uf_d" || [ "$_sd_uf_val" -lt $((_sd_uf_ma * 9 / 10)) ]; then
+        printf '0\n' >"$_sd_uf_d/force_active" 2>/dev/null
+        sd_uf_put "$_sd_uf_d" "$orig"
+        rm -f "$SD_UF_LEASE" 2>/dev/null
+        printf '1\n' >"$SD_UF_HOLD" 2>/dev/null
+        sd_uf_cool
+        sd_warn charge "UFCS 票值未被接受（写 ${_sd_uf_ma}mA），已撤销"
         return 1
     fi
     printf '1\n' >"$_sd_uf_d/force_active" 2>/dev/null
@@ -181,6 +200,7 @@ sd_uf_tick() {
         sd_uf_locate "$p" || { sd_uf_release "节点消失"; return 0; }
         if [ -e "$_sd_uf_d/force_active" ] && ! sd_uf_active_bit "$_sd_uf_d"; then
             sd_uf_release "系统收回 force_active"
+            sd_uf_cool
             return 0
         fi
         sd_uf_batt_mv || return 0
@@ -216,10 +236,11 @@ sd_uf_state() { [ -f "$SD_UF_LEASE" ] && printf on || printf off; }
 
 # 供 check / 面板用的一句话
 sd_uf_line() {
-    local p ma
-    if [ -f "$SD_UF_LEASE" ]; then
-        read -r p ma <"$SD_UF_LEASE" 2>/dev/null
-        printf '%s 接管中 %smA' "${p:-?}" "$_sd_uf_ma"
+    local p ma mv
+    if [ -s "$SD_UF_STATE" ]; then
+        read -r p ma mv <"$SD_UF_STATE" 2>/dev/null
+        case "$ma" in ''|*[!0-9]*) ma=0 ;; esac
+        printf '%s 接管中 %smA' "${p:-?}" "$ma"
         return 0
     fi
     [ "$(sd_state_get ufcs_auto 1)" = 0 ] && { printf '已停用'; return 0; }
