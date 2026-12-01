@@ -203,7 +203,8 @@
   <div class="rw"><input type="range" id="shell" min="20" max="33" step="1"></div>
   <div class="switch" id="shellHint">恒定上报这个值：不设温度墙、不设熔断线、不按电量退出</div>
 
-  <div class="switch" style="margin-top:16px">插着电就一直写，充到 100% 也不交还。20℃ 是平台判 NTC 开路的下限，再低反而锁 5V。</div>
+  <div class="row" style="margin-top:24px"><label>UFCS / PPS 自动提流</label><span class="val" id="ufV">—</span></div>
+  <div class="switch" id="ufHint">检测到公有快充就接管，拔线与超温自动交还</div>
   </div></div>
 </div>
 
@@ -660,6 +661,22 @@
       $("shellV").textContent = d.shell_temp + "℃";
     }
     $("shellHint").textContent = "恒定上报这个值：不设温度墙、不设熔断线、不按电量退出";
+    var ufOn = d.uf === "on";
+    var ufAuto = Number(d.uf_auto) !== 0;
+    var pr = String(d.proto || "").toLowerCase();
+    var prName = { ufcs: "UFCS", pps: "PPS", vooc: "VOOC", pd: "PD",
+                   none: "未接电源", unknown: "无法识别" }[pr] || "未知";
+    var prOk = (pr === "ufcs" || pr === "pps");
+    var ufT = Number(d.uf_t) || 42;
+    $("ufV").textContent = ufOn ? ((d.uf_ma || 0) + "mA")
+      : (!ufAuto ? "已停用" : (prOk ? "待接管" : "不适用"));
+    $("ufHint").textContent = ufOn
+      ? "接管中 · 目标 " + (Number(d.uf_tgt) || 4400) + "mV · 到 " + ufT + "℃ 交还"
+      : (!ufAuto
+          ? "已手动停用；sh action.sh ufcs on 可恢复"
+          : (prOk
+              ? "已检测到 " + prName + "，握手中；接通后自动接管"
+              : "当前协议 " + prName + "，不写入；换 UFCS / PPS 充电器才生效"));
     var bsp = (d.batt_spoof && d.batt_spoof !== "off") ? Number(d.batt_spoof) : 0;
     if (rngPush("battSp", bsp > 0 ? bsp : 30)) {
       $("battSpV").textContent = bsp > 0 ? bsp + "℃" : "关";

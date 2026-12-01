@@ -56,6 +56,7 @@ SD_OPLUS_CHG="${SD_OPLUS_CHG:-/sys/class/oplus_chg/battery}"
 SD_OPLUS_USB="${SD_OPLUS_USB:-${SD_OPLUS_CHG%/*}/usb}"
 SD_MTK_CMD="${SD_MTK_CMD:-/proc/mtk_battery_cmd}"
 SD_VOTABLE="${SD_VOTABLE:-/proc/oplus-votable}"
+SD_MMS="${SD_MMS:-/sys/class/oplus_mms}"
 
 SD_OVERRIDES="$MODDIR/files"
 if mkdir -p "$SD_OVERRIDES/.wtest" 2>/dev/null; then
@@ -75,7 +76,7 @@ _sd_rot=0
 
 for _qc_m in core/util.sh core/log.sh core/state.sh plat/probe.sh plat/zones.sh \
              plat/shell.sh thermal/spoof.sh cfg/transform.sh cfg/mount.sh daemon/ctl.sh \
-             feat/scr.sh feat/hz.sh feat/charge.sh ui/report.sh; do
+             feat/scr.sh feat/hz.sh feat/charge.sh feat/ufcs.sh ui/report.sh; do
     . "$QC_LIBDIR/lib/$_qc_m"
 done
 unset _qc_m

@@ -1,9 +1,9 @@
 id=quickcharge
 # 源码完全公开 · 禁止商用与非法用途
 name=Quick Charge
-version=3.2.5
-versionCode=3020501
+version=3.2.6
+versionCode=3020601
 channel=shell
 author=Xiaohao
 updateJson=https://github.com/XiaohaoQvQ/QuickCharge/releases/latest/download/update.json
-description=QC·欧加真温控与充电改写
+description=❌ 请重启 · 重启后开始工作

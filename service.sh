@@ -144,8 +144,10 @@ sd_daemon() {
     sd_zone_scan
     sd_session daemon "守护启动"
     sd_info daemon "守护启动 pid=$$"
+    # 上次可能崩在接管中途：先按 lease 撤票，别把 3000mA 的票留在节点上
+    sd_uf_recover
 
-    trap 'sd_info daemon "收到 TERM，退出"; rm -rf "$SD_RUN/daemon.lock"; rm -f "$SD_RUN/daemon.pid" "$SD_RUN/daemon.ver" "$SD_RUN/launch.pid"; exit 0' TERM INT
+    trap 'sd_info daemon "收到 TERM，退出"; sd_uf_release "守护退出"; rm -rf "$SD_RUN/daemon.lock"; rm -f "$SD_RUN/daemon.pid" "$SD_RUN/daemon.ver" "$SD_RUN/launch.pid"; exit 0' TERM INT
 
     trap 'sd_info daemon "收到重载信号，立即刷新参数"; [ -n "${_sd_sp:-}" ] && kill "$_sd_sp" 2>/dev/null; _sd_reload=1' USR1
 
@@ -158,10 +160,20 @@ sd_daemon() {
     # 只有后者的日志（boot 段跳过了守护）才抓得到「新瓶装旧酒」。
     sd_info daemon "代码指纹 $(sd_code_ver)"
 
+    # 睡眠切片：UFCS/PPS 需要 2 秒的控制周期，主循环本身按 tick（默认 15s）走。
+    # 切片间只跑协议判断与电流调整，其它采集仍按原节拍。
     _sd_pause() {
-        sleep "$1" & _sd_sp=$!
-        wait $_sd_sp 2>/dev/null
-        _sd_sp=""
+        local left=$1 step
+        while [ "$left" -gt 0 ]; do
+            step=$left
+            [ "$step" -gt 2 ] && step=2
+            sleep "$step" & _sd_sp=$!
+            wait $_sd_sp 2>/dev/null
+            _sd_sp=""
+            left=$((left - step))
+            [ "${_sd_reload:-0}" = 1 ] && break
+            sd_uf_tick
+        done
     }
 
     while :; do
@@ -269,6 +281,8 @@ sd_daemon() {
         sd_telemetry_sample
         sd_hb_write
         sd_telemetry_write
+
+        sd_uf_tick
 
         sd_hz_guard; _hzr=$?
         case "$_hzr" in

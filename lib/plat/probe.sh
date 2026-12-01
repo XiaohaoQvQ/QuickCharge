@@ -100,11 +100,10 @@ sd_check() {
         unknown|none) printf '[--] 协议     %s（%s）\n' "$pr" "$_sd_proto_why" ;;
         *)            printf '[ok] 协议     %s（%s）\n' "$pr" "$_sd_proto_why" ;;
     esac
-    if [ -d "$SD_VOTABLE" ]; then
-        printf '[ok] 投票     %s 存在 · 仅 UFCS/PPS 有效，本模块不写入\n' "$SD_VOTABLE"
-    else
-        printf '[--] 投票     %s 不存在 · 私有协议下本来也不适用\n' "$SD_VOTABLE"
-    fi
+    case "$_sd_proto" in
+        ufcs|pps) printf '[ok] 提流     %s（检测到公有快充，自动接管）\n' "$(sd_uf_line)" ;;
+        *)        printf '[--] 提流     %s（仅 UFCS / PPS 生效）\n' "$(sd_uf_line)" ;;
+    esac
 
     if [ "$ok" -eq 0 ]; then
         grade=D; note="温区读不到，伪装没有依据"
@@ -359,6 +358,49 @@ sd_plat_text() {
 
 _sd_proto=""
 _sd_proto_why=""
+_sd_mms_n=0
+_sd_mms_seen=0
+_sd_mms_l=""
+_sd_mms_p=""
+
+# 协议缓存只在本拍内复用；守护是长期进程，协议会变（换头、UFCS→PPS、掉回 VOOC），
+# 每拍必须显式失效一次，否则永远停在开机那一刻的结论。
+sd_proto_forget() {
+    _sd_proto=""
+    _sd_proto_why=""
+    _sd_mms_n=0
+    _sd_mms_seen=0
+    _sd_mms_l=""
+    _sd_mms_p=""
+}
+
+# 单条 MMS 在线位：item_id=0 且 data=1 才算在线。
+# 两个字段都读得到才认，读不到一律当未知 —— 权限问题不能变成「协议离线」。
+sd_mms_bit() {
+    local p="$1"
+    [ -e "$SD_MMS/$p/item_id" ] || return 2
+    sd_read1 "$SD_MMS/$p/item_id" || return 2
+    [ "$_sd_rv" = 0 ] || return 1
+    sd_read1 "$SD_MMS/$p/data" || return 2
+    [ "$_sd_rv" = 1 ] || return 1
+    return 0
+}
+
+sd_mms_scan() {
+    local p st
+    _sd_mms_n=0; _sd_mms_seen=0; _sd_mms_l=""; _sd_mms_p=""
+    for p in ufcs pps vooc pd; do
+        # 「见过」按 item_id 存不存在算：topic 在但 data 读不到，本机仍走 MMS
+        [ -e "$SD_MMS/$p/item_id" ] || continue
+        _sd_mms_seen=$((_sd_mms_seen + 1))
+        sd_mms_bit "$p"; st=$?
+        [ "$st" = 0 ] || continue
+        _sd_mms_n=$((_sd_mms_n + 1))
+        _sd_mms_l="${_sd_mms_l:+$_sd_mms_l,}$p"
+        [ -n "$_sd_mms_p" ] || _sd_mms_p=$p
+    done
+    return 0
+}
 
 # 适配器在不在位。usb/voltage_max、current_max 报的是「端口能力上限」，
 # 拔线后仍常驻 5V/500mA（标准 SDP 的值），拿它判协议会把没插电显示成 PD。
@@ -393,7 +435,19 @@ sd_proto_resolve() {
         _sd_proto=none; _sd_proto_why="未接适配器"; return 0
     fi
 
-    # 1) 欧加的 charge_technology 是驱动自己维护的档位：1~13 私有，14 起公有。
+    # 1) MMS 在线位优先：PMS110 上 type 恒 Unknown、tech 拔线后仍是旧值，
+    #    两条老判据都失效。只有一条在线才认；两条同时在线判 unknown，
+    #    避免往错节点写票。四条全离线就继续走后面的老判据。
+    sd_mms_scan
+    if [ "$_sd_mms_seen" -gt 0 ]; then
+        case "$_sd_mms_n" in
+            1) _sd_proto=$_sd_mms_p; _sd_proto_why="mms:$_sd_mms_p"; return 0 ;;
+            0) ;;
+            *) _sd_proto=unknown; _sd_proto_why="mms 同时在线 $_sd_mms_l"; return 0 ;;
+        esac
+    fi
+
+    # 2) 欧加的 charge_technology 是驱动自己维护的档位：1~13 私有，14 起公有。
     #    usb/type 在私有协议在线时也可能写 USB_PD（充电器先 PD 握手再切 VOOC），
     #    以前先看 type 串，一个 USB_PD 就把 30W VOOC 判成 PD，永远回不来。
     sd_read1 "$SD_OPLUS_CHG/charge_technology" && tech=$_sd_rv

@@ -1,0 +1,136 @@
+#!/bin/sh
+# UFCS/PPS 自动提流单测：协议识别、自动接管、交还条件、控制律边界
+# 用法：sh tests/ufcs-unit.sh
+set -u
+BASE=/tmp/qcu
+MOD=$BASE/mod
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS+1)); printf '  ok   %s\n' "$1"; }
+bad() { FAIL=$((FAIL+1)); printf '  FAIL %s\n' "$1"; }
+chk() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1（期望 $3，实际 $2）"; fi; }
+
+SRC=$(cd "$(dirname "$0")/.." && pwd)
+
+setup() {
+    rm -rf "$BASE"
+    mkdir -p "$BASE/data" "$BASE/ps/battery" "$BASE/vot/UFCS_CURR" "$BASE/vot/PPS_CURR" \
+             "$BASE/mms/ufcs" "$BASE/mms/pps" "$BASE/mms/vooc" "$BASE/mms/pd" "$BASE/chg" "$MOD"
+    ln -sfn "$SRC/lib" "$MOD/lib"
+    printf 'Charging\n'         >"$BASE/ps/battery/status"
+    printf '4400000\n'          >"$BASE/ps/battery/voltage_now"
+    printf '330\n'              >"$BASE/ps/battery/temp"
+    printf '1500\n'             >"$BASE/vot/UFCS_CURR/force_val"
+    printf '0\n'                >"$BASE/vot/UFCS_CURR/force_active"
+    printf '1500\n'             >"$BASE/vot/PPS_CURR/force_val"
+    printf '0\n'                >"$BASE/vot/PPS_CURR/force_active"
+    : >"$BASE/chg/charge_technology"
+    local p
+    for p in ufcs pps vooc pd; do
+        printf '0\n' >"$BASE/mms/$p/item_id"
+        printf '0\n' >"$BASE/mms/$p/data"
+    done
+}
+
+mms_on() { printf '1\n' >"$BASE/mms/$1/data"; }
+
+run() {
+    SD_DATA=$BASE/data MODDIR=$MOD SD_PS=$BASE/ps SD_VOTABLE=$BASE/vot \
+    SD_MMS=$BASE/mms SD_OPLUS_CHG=$BASE/chg SD_OPLUS_USB=$BASE/chg \
+    sh -c '. "$MODDIR/lib/qc.sh"; '"$1" 2>/dev/null
+}
+
+echo "[1] 协议识别：MMS 在线位优先"
+setup; mms_on ufcs
+chk "ufcs 在线" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "ufcs"
+setup; mms_on pps
+chk "pps 在线" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "pps"
+setup; mms_on ufcs; mms_on pps
+chk "两条同时在线判 unknown" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "unknown"
+setup
+printf '13\n' >"$BASE/chg/charge_technology"
+chk "MMS 全离线退回 tech" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "vooc"
+
+echo "[2] 缓存失效：协议变了要能重判"
+setup; mms_on ufcs
+chk "不 forget 停在旧结论" "$(run 'sd_proto_resolve
+        printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
+        sd_proto_resolve; printf %s "$_sd_proto"')" "ufcs"
+chk "forget 之后认新的" "$(run 'sd_proto_resolve
+        printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
+        sd_proto_forget; sd_proto_resolve; printf %s "$_sd_proto"')" "vooc"
+
+echo "[3] 自动接管：检测到公有快充就写票，不需要开关"
+setup; mms_on ufcs
+chk "force_active 置 1" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "1"
+chk "lease 落盘" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.lease" && echo yes')" "yes"
+chk "lease 记了原始票值" "$(run 'sd_uf_tick; cat "$SD_RUN/ufcs.lease"')" "ufcs 1500"
+setup; mms_on pps
+chk "PPS 走 PPS 节点" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/PPS_CURR/force_active"')" "1"
+
+echo "[4] 不该接管的情形"
+setup; mms_on vooc
+chk "私有快充不写" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+setup; mms_on ufcs
+printf 'Discharging\n' >"$BASE/ps/battery/status"
+chk "没在充电不写" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+setup; mms_on ufcs
+chk "手动停用不写" "$(run 'sd_state_set ufcs_auto 0; sd_uf_tick
+        cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+
+echo "[5] 交还：超温、换协议、拔线、系统收回"
+setup; mms_on ufcs
+printf '430\n' >"$BASE/ps/battery/temp"
+chk "43℃ 立刻交还" "$(run 'sd_uf_tick; sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+chk "交还后 lease 清掉" "$(run 'sd_uf_tick; sd_uf_tick; test -f "$SD_RUN/ufcs.lease" || echo gone')" "gone"
+setup; mms_on ufcs
+chk "交还写了冷却时间" "$(run 'sd_uf_tick
+        printf "430\n" >"$SD_PS/battery/temp"
+        sd_uf_tick; test -s "$SD_RUN/ufcs.cool" && echo yes')" "yes"
+setup; mms_on ufcs
+chk "换回 VOOC 交还" "$(run 'sd_uf_tick
+        printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
+        sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+setup; mms_on ufcs
+chk "系统收回 active 就放手" "$(run 'sd_uf_tick
+        printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"
+        sd_uf_tick; test -f "$SD_RUN/ufcs.lease" || echo gone')" "gone"
+setup; mms_on ufcs
+chk "原票值写回" "$(run 'sd_uf_tick; sd_uf_tick
+        printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
+        sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_val"')" "1500"
+
+echo "[6] 控制律：比例步进与边界"
+chk "死区不动"             "$(run 'sd_uf_next 2000 4400; printf %s "$_sd_uf_next"')" "2000"
+chk "低于目标 400mV 升 200" "$(run 'sd_uf_next 2000 4000; printf %s "$_sd_uf_next"')" "2200"
+chk "超压 200mV 降 100"     "$(run 'sd_uf_next 2000 4600; printf %s "$_sd_uf_next"')" "1900"
+chk "升流单步封顶 400"      "$(run 'sd_uf_next 1000 3000; printf %s "$_sd_uf_next"')" "1400"
+chk "降流单步封顶 800"      "$(run 'sd_uf_next 3000 6400; printf %s "$_sd_uf_next"')" "2200"
+chk "下限 1000"             "$(run 'sd_uf_next 1200 6400; printf %s "$_sd_uf_next"')" "1000"
+chk "上限 6000"             "$(run 'sd_uf_next 5900 3000; printf %s "$_sd_uf_next"')" "6000"
+
+echo "[7] 参数边界"
+chk "目标电压越界回落 4400" "$(run 'sd_state_set ufcs_mv 5000; sd_uf_mv')" "4400"
+chk "目标电压 4300 原样"    "$(run 'sd_state_set ufcs_mv 4300; sd_uf_mv')" "4300"
+chk "熔断温度越界回落 42"   "$(run 'sd_state_set ufcs_t 70; sd_uf_tmax')" "42"
+chk "熔断温度 50 原样"      "$(run 'sd_state_set ufcs_t 50; sd_uf_tmax')" "50"
+
+echo "[8] 单位兼容：µA 节点写回仍是 µA"
+setup
+printf '1500000\n' >"$BASE/vot/UFCS_CURR/force_val"
+mms_on ufcs
+chk "接管后仍是 µA 量级" "$(run 'sd_uf_tick; v=$(cat "$SD_VOTABLE/UFCS_CURR/force_val")
+        [ "$v" -gt 100000 ] && echo ua || echo ma')" "ua"
+
+echo "[9] 接线：守护分片、面板只读、命令可用"
+grep -q 'feat/ufcs.sh' "$SRC/lib/qc.sh" && ok "qc.sh 加载 ufcs" || bad "qc.sh 没加载"
+grep -q 'sd_uf_tick' "$SRC/service.sh" && ok "守护调用 tick" || bad "守护没调用"
+grep -q 'sd_uf_recover' "$SRC/service.sh" && ok "开机复位接管" || bad "没有复位"
+grep -q 'sd_uf_release "守护退出"' "$SRC/service.sh" && ok "退出时撤票" || bad "退出不撤票"
+grep -q 'id="ufV"' "$SRC/webroot/index.html" && ok "面板有提流状态" || bad "面板没有状态"
+grep -q 'id="ufBtn"\|id="ufOn"' "$SRC/webroot/index.html" && bad "不该有开关" || ok "没有开关"
+grep -q '"proto":"%s"' "$SRC/action.sh" && ok "check 输出协议" || bad "没输出协议"
+grep -q 'ufcs mv <4000-4600>' "$SRC/action.sh" && ok "命令行有 ufcs" || bad "命令行没有"
+
+echo
+echo "结果：通过 $PASS，失败 $FAIL"
+[ "$FAIL" -eq 0 ]
