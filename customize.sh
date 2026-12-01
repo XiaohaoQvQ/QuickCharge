@@ -1,9 +1,4 @@
 #!/system/bin/sh
-# ---------------------------------------------------------------
-# Quick Charge (QC) — 源码完全公开，可自由查看、修改、分发。
-# 禁止商业用途，禁止用于任何违反法律法规的场景。
-# Fully open source. Commercial use and any unlawful use prohibited.
-# ---------------------------------------------------------------
 
 SKIPMOUNT=true
 PROPFILE=false
@@ -51,9 +46,7 @@ done
 
 ui_print "- 扫描温控 / 充电配置…"
 sd_state_load
-# 描述里的状态靠这个标记区分「刚装完等重启」和「装好了却没跑起来」，
-# 开机后由 post-fs-data 清掉；写失败也不影响功能，只是退化成靠 boot 时间判断。
-# 必须写在 sd_sync_desc 之前，否则描述会先按旧状态刷一遍。
+# 描述里的状态靠这个标记区分「刚装完等重启」和「装好了却没跑起来」，开机后由 post-fs-data 清掉；写失败也不影响功能，只是退化成靠 boot 时间判断。
 mkdir -p "$SD_DATA" 2>/dev/null
 date +%s >"$SD_DATA/need_reboot" 2>/dev/null || : >"$SD_DATA/need_reboot"
 sd_zone_scan
@@ -65,9 +58,7 @@ n=$(find "$SD_OVERRIDES" -type f 2>/dev/null | wc -l | tr -d ' ')
 nm_n=0
 nm_tag=""
 
-# sd_nm_mirror 返回 2 有两种含义：有东西要镜像却没写进去（真失败），
-# 以及一个覆盖文件都没产出（无事可做）。后者在源配置缺失的机器上很常见，
-# 报"写入失败"会让人以为模块坏了，所以只在 n>0 时才当失败报。
+# sd_nm_mirror 返回 2 有两种含义：有东西要镜像却没写进去（真失败），以及一个覆盖文件都没产出（无事可做）。
 if sd_nm_active; then
     sd_nm_mirror
     rc=$?
@@ -128,8 +119,7 @@ else
     _fresh_install=1
 fi
 if [ "$defrev" -lt 2 ]; then
-    # 这里曾经还设 wall=42 / aggr=10，但 defrev<4 那段会把这两个键整个删掉
-    # （3.1.0 起没有温度墙了），设了必定被清，只剩一句"42℃ 以下最猛"误导人。
+    # 这里曾经还设 wall=42 / aggr=10，但 defrev<4 那段会把这两个键整个删掉（3.1.0 起没有温度墙了），设了必定被清，只剩一句"42℃ 以下最猛"误导人。
     if [ "$(sd_state_get shell_temp 0)" = "0" ]; then
         sd_state_set shell_temp 30
         ui_print "- 基础温度接到 30℃（温度墙参数已在新模型里取消）"
@@ -146,7 +136,6 @@ if [ "$defrev" -lt 3 ]; then
 fi
 if [ "$defrev" -lt 4 ]; then
     # 3.1.0 起不再有温度墙/熔断/限流这组参数：常量伪装代替了整套退让逻辑。
-    # 旧 state.conf 里的键留着只会让人误以为还能调，升级时直接清掉。
     for _k in aggr wall fast_cap sentinel_limit battery_limit curr_max curr_edge cool_guard; do
         grep -q "^$_k=" "$SD_STATE" 2>/dev/null && sed -i "/^$_k=/d" "$SD_STATE"
     done
@@ -161,13 +150,7 @@ if [ "$defrev" -lt 4 ]; then
     sd_state_set defrev 4
 fi
 if [ "$defrev" -lt 6 ]; then
-    # 3.1.3 把默认伪装温度从 25 无条件改成 30，连用户手调的 25 一起改了；
-    # 3.1.4 只提示却不改，而提示条件写成「当前值=25」—— 被 3.1.3 改成 30 的人
-    # 永远看不到。这里按升级前的版本区分：
-    #   - 3.1.2 及更早（defrev<=3）的无标记 25 → 抬到 30，25 贴着部分平台低温限流线；
-    #   - 3.1.3/3.1.4 上来还停在 25 的：3.1.3 已把所有默认值抬到 30，剩下的 25
-    #     只能是手设的 → 一律只提示，不动；
-    #   - 有 shell_temp_manual 标记的一律不动。
+    # 3.1.3 把默认伪装温度从 25 无条件改成 30，连用户手调的 25 一起改了； 3.1.4 只提示却不改，而提示条件写成「当前值=25」—— 被 3.1.3 改成 30 的人永远看不到。
     if [ "$(sd_state_get shell_temp_manual 0)" != 1 ]; then
         _sh=$(sd_state_get shell_temp 30)
         if [ "$_sh" = "25" ] && [ "${_defrev0:-6}" -le 3 ]; then
@@ -178,8 +161,6 @@ if [ "$defrev" -lt 6 ]; then
         fi
     fi
     # 3.1.4 的 overrides 开关「能写不能读」，用户点了 off 从未生效，多半早忘了。
-    # 本版能读了，别让这个遗留值突然接管 —— 按「用户没表达过」处理并告知。
-    # 3.1.6 起用户点开关会落 overrides_manual，之后只看标记，不再靠 defrev 猜。
     if [ "$(sd_state_get overrides_off 0)" = "1" ] \
         && [ "$(sd_state_get overrides_manual 0)" != "1" ]; then
         sd_state_set overrides_off 0
@@ -202,15 +183,7 @@ case "$(sd_state_get temp_mode off)" in
 esac
 
 [ -f "$MODPATH/bin/qcmon" ] && chmod 755 "$MODPATH/bin/qcmon" 2>/dev/null
-# 从 C 版刷回 shell 版时，旧包的 bin/qcmon 会留在模块目录里（Magisk 只覆盖同名
-# 文件）。那个二进制不校验通道（≤3.1.12 的还会写 cool_down），被拉起来就会和
-# shell 守护双写日志与 run/ 备份。shell 包里不该有 bin，直接删掉。
-#
-# 注意这条只是兜底：标准安装流程解压到 modules_update/<id>（新目录，本来就没
-# bin），真正拦住旧 qcmon 的是 service.sh 的运行时清理和 qcmon 自己的通道闸。
-#
-# 读不到 module.prop 时不能删：C 包若缺这个文件（Magisk 会拒装，第三方管理器
-# 不一定），空 ≠ c 会把 C 包自己的 bin 删掉，装完就没有守护了。
+# 从 C 版刷回 shell 版时，旧包的 bin/qcmon 会留在模块目录里（Magisk 只覆盖同名文件）。
 if [ -f "$MODPATH/module.prop" ] &&
    [ "$(sed -n 's/^channel=//p' "$MODPATH/module.prop" 2>/dev/null | head -1)" != c ]; then
     rm -rf "$MODPATH/bin" 2>/dev/null

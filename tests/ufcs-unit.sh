@@ -1,6 +1,5 @@
 #!/bin/sh
-# UFCS/PPS 自动提流单测：协议识别、自动接管、交还条件、控制律边界
-# 用法：sh tests/ufcs-unit.sh
+# UFCS/PPS 自动提流单测：协议识别、自动接管、交还条件、控制律边界用法：sh tests/ufcs-unit.sh
 set -u
 BASE=/tmp/qcu
 MOD=$BASE/mod

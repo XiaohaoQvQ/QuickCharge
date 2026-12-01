@@ -1,6 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — core/util.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 通用工具
 
 sd_file_sum() {
     local f="$1" h="" m=""
@@ -12,8 +11,7 @@ sd_file_sum() {
     printf '%s@%s' "${h:-?}" "${m:-?}"
 }
 
-# 一份可比较的代码身份：守护启动时写进 run/daemon.ver，之后随时拿磁盘上的
-# 现算值来比。bin/qcmon 也算进去 —— C 包有只重编二进制的版本，光比脚本会漏。
+# 一份可比较的代码身份：守护启动时写进 run/daemon.ver，之后随时拿磁盘上的现算值来比。
 
 sd_code_ver() {
     local m s
@@ -57,9 +55,7 @@ sd_file_mtime() {
     printf '%s' "$t"
 }
 
-# 单调时钟（秒）。开机阶段的「是不是本次开机」一律用它判断，不用墙钟：
-# sd_boot_ts 是 now - uptime，NTP 一旦把时钟往前跳，早先写的文件就会被
-# 当成「上一次开机留下的」。uptime 只增不减、重启归零，没有这个问题。
+# 单调时钟（秒）。
 qc_up() {
     local u=""
     read -r u _ 2>/dev/null </proc/uptime || u=""
@@ -70,18 +66,11 @@ qc_up() {
     printf '%s' "$u"
 }
 
-# 本次开机的唯一标识。uptime 只增不减、重启归零，但它分不清「这次开机
-# 第 8 秒写的」和「上次开机第 8 秒写的」—— 后者在本次 uptime 涨到 30 秒
-# 之后同样满足 up <= now，于是 3.2.2 那条「now-up ≤ 86400」等于「24 小时
-# 内跑过就算这次跑过」。post-fs-data 被跳过时，service 会当成一切正常，
-# 覆盖层空着也不重建 —— 用户侧看到的就是「挂载 0 项」。
-# boot_id 每次开机由内核随机生成，是唯一可靠的判据。
+# 本次开机的唯一标识。
 qc_boot_id() {
     local b="" f="${SD_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
     if [ -r "$f" ]; then
-        # 不要写 `|| b=""`：没有结尾换行的文件（容器里的 boot_id 就是）read
-        # 返回非 0，但 b 已经读到值了，跟着清空会把「有 boot_id」变成「没有」，
-        # 于是所有 boot 判据退回 mtime/uptime 猜测。
+        # 不要写 `|| b=""`：没有结尾换行的文件（容器里的 boot_id 就是）read 返回非 0，但 b 已经读到值了，跟着清空会把「有 boot_id」变成「没有」。
         IFS= read -r b <"$f" 2>/dev/null
         [ -n "$b" ] || b=""
     fi
@@ -90,14 +79,12 @@ qc_boot_id() {
 }
 
 # 取文件里的 boot= 值（可能为空：3.2.2 及更早写的文件没有这一项）。
-# 不假定 UUID 的字符集：只要求非空白，免得某个内核给出别的形态就整条失效。
 qc_phase_boot() {
     sed -n 's/.*[[:space:]]boot=\([^[:space:]]\{6,\}\).*/\1/p; s/^boot=\([^[:space:]]\{6,\}\).*/\1/p' \
         "${1:-$SD_DATA/phase.pfs}" 2>/dev/null | head -1
 }
 
-# $1 = 带 up= / boot= 标记的文件。0 = 本次开机写的。
-# 优先比 boot_id：有它就不需要猜时间。没有（旧格式）才退回 uptime / mtime。
+# $1 = 带 up= / boot= 标记的文件。
 qc_phase_fresh() {
     local f="${1:-$SD_DATA/phase.pfs}" up now bid cbid
     [ -f "$f" ] || return 1
@@ -110,9 +97,7 @@ qc_phase_fresh() {
     up=$(sed -n 's/^up=\([0-9]\{1,\}\).*/\1/p' "$f" 2>/dev/null | head -1)
     # up= 不一定在行首（旧格式 at= 在前），再按「空白 + up=」找一次
     [ -n "$up" ] || up=$(sed -n 's/.*[[:space:]]up=\([0-9]\{1,\}\).*/\1/p' "$f" 2>/dev/null | head -1)
-    # 3.2 之前的 .boot_id 就是一行裸 uptime（没有 up= 前缀）。当作 0 处理会掉到
-    # mtime 分支，刚写的文件必然「≥ 开机时刻」，于是升级后第一次开机被误判成
-    # 「本次已跑过」—— 这正是 3.2.3 要修的那类判定。认一下纯数字。
+    # 3.2 之前的 .boot_id 就是一行裸 uptime（没有 up= 前缀）。
     [ -n "$up" ] || up=$(sed -n 's/^\([0-9]\{1,\}\)$/\1/p' "$f" 2>/dev/null | head -1)
     if [ -z "$up" ]; then
         now=$(sd_boot_ts)
@@ -122,17 +107,12 @@ qc_phase_fresh() {
     fi
     now=$(qc_up)
     [ "$now" -ge "$up" ] || return 1
-    # 旧格式（没有 boot=）只能看 up=。这里刻意不再按「up 不超过 600 秒」收紧：
-    # 同一个函数也用来判 log.up，而 log.up 是 service.sh 在开机任意时刻写的，
-    # 关机前 uptime 到几千秒很正常。收紧会把本次开机自己的标记判成上一轮，
-    # 于是每次开机都清一遍日志（3.2.3 初版的回归就是这条踩出来的）。
-    # 真正的「是不是本次开机」由上面的 boot= 负责，没有 boot= 的只有升级首启那一次。
+    # 旧格式（没有 boot=）只能看 up=。
     [ $((now - up)) -le 86400 ] || return 1
     return 0
 }
 
-# 落一阶段痕迹。lib 还未加载也能用（post-fs-data 顶部自带一份同名简易版）。
-# up=/boot= 是给 qc_phase_fresh 的判据，at= 只用于人类阅读。
+# 落一阶段痕迹。
 qc_phase_note() {
     local file="$1" step="$2"
     mkdir -p "${file%/*}" 2>/dev/null
@@ -151,11 +131,9 @@ sd_read1() {
     local v=""
     [ -e "$1" ] || return 1
     # 热路径：read 是 shell 内建，不像 $(tr ...) 那样每次 fork 一个进程。
-    # 每轮要读几十个节点，这一处省掉的 fork 占守护总开销的八成以上。
     IFS= read -r v <"$1" 2>/dev/null || :
     v=${v%"$SD_CR"}
-    # 极少数节点没有换行结尾，read 会返回非 0 但仍赋值，所以按内容判断；
-    # 真读到空内容时再用 tr 兜底（不常见，且只在异常节点上发生）。
+    # 极少数节点没有换行结尾，read 会返回非 0 但仍赋值，所以按内容判断；真读到空内容时再用 tr 兜底（不常见，且只在异常节点上发生）。
     if [ -z "$v" ] && [ -s "$1" ]; then
         v=$(tr -d ' \t\r\n' <"$1" 2>/dev/null) || return 1
     fi
@@ -194,8 +172,7 @@ sd_prop_has_nul() {
     [ "$(tr -d '\000' <"$f" 2>/dev/null | wc -c)" -ne "$(wc -c <"$f" 2>/dev/null)" ]
 }
 
-# 有 NUL 就转回 UTF-8。BOM 有无、大小端都可能，逐个试；iconv 缺失或全失败时
-# 退化成删 NUL（只对纯 ASCII 内容正确）。原文件留一份 .utf16.bak。
+# 有 NUL 就转回 UTF-8。
 
 sd_prop_fix() {
     local f="${1:-$MODDIR/module.prop}" t enc="" ok=0
@@ -236,9 +213,6 @@ sd_prop_get() {
 }
 
 # 通道判定：两个包共用同一份脚本，靠 module.prop 的 channel 决定谁来跑。
-# 3.1.2~3.1.3 的 shell 包误带了 bin/qcmon，service.sh 见到就 exec，
-# 结果 shell 版实际跑的是 C 守护，shell 侧的修复对这批用户完全没生效。
-# 现在只认显式 channel=c，残留的二进制一律不碰。
 
 sd_channel() {
     local c=""

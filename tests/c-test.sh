@@ -1,7 +1,5 @@
 #!/bin/sh
 # C 守护（qcmon）冒烟测试：在假 sysroot 上跑完整热路径，逐项断言。
-# 用法：sh c-test.sh /path/to/qcmon
-# 依赖：root + 允许 bind mount（模拟设备节点）
 set -u
 
 BIN=${1:-/tmp/qcmon_x86}   # 可以是 "qemu-aarch64-static /path/bin"
@@ -74,7 +72,6 @@ setup() {
     cp "$MP" "$BASE/mod/module.prop" 2>/dev/null || \
         printf 'id=quickcharge\nname=Quick Charge\nversion=2.9.44\nversionCode=29440\ndescription=QC\n' >"$BASE/mod/module.prop"
     # qcmon 3.1.14 起校验通道：不是 c 就拒绝启动（防 shell 包里跑 C 守护双写）。
-    # 这份用例跑的是 C 守护，通道必须是 c —— 主仓 module.prop 写的是 shell。
     sed -i 's/^channel=.*/channel=c/' "$BASE/mod/module.prop" 2>/dev/null
     grep -q '^channel=' "$BASE/mod/module.prop" 2>/dev/null || printf 'channel=c\n' >>"$BASE/mod/module.prop"
 }
@@ -125,7 +122,7 @@ daemon_stop() {
     wait "$DPID" 2>/dev/null
 }
 
-# ============================================================ 1. 分类
+# 1. 分类
 echo "[1] 温区分类与作用域"
 setup
 state static
@@ -137,7 +134,7 @@ echo "$out" | grep -q 'xo-therm .*cls=board'       && ok "xo-therm 归入 board"
 echo "$out" | grep -q 'vbat .*cls=other'           && ok "vbat 归入 other（非温度）"   || bad "vbat 分类"
 echo "$out" | grep -q 'hw-trip0 .*cls=other'       && ok "hw-trip0 归入 other"       || bad "hw-trip 分类"
 
-# ============================================================ 2. 壳温目标
+# 2. 壳温目标
 echo "[2] 壳温目标计算（static）"
 setup
 state static 30
@@ -147,7 +144,7 @@ echo "$out" | grep -q 'real=34'  && ok "真实温度取到 34℃" || bad "真实
 echo "$out" | grep -q 'out=30' && ok "恒定额定：真实 34℃ 也报 30" || bad "上报温度：$out"
 echo "$out" | grep -q 'lim=-'  && ok "不再有限值字段" || bad "仍输出限值：$out"
 
-# ============================================================ 3. static 全链
+# 3. static 全链
 echo "[3] static 模式：壳温模拟 + 核心伪装"
 setup
 state static 30 42
@@ -191,7 +188,7 @@ ev=$(val "$(z thermal_zone1)/emul_temp")
 chk "退出后壳温归零" "$ev" "0"
 has "退出日志" "已还原" "$BASE/data/log.txt"
 
-# ============================================================ 4. charge 模式
+# 4. charge 模式
 echo "[4] charge 模式：插电就接管，不看电量"
 setup
 state charge 30
@@ -206,9 +203,7 @@ run sensor >/dev/null
 chk "拔电：还原模拟" "$(val "$(z thermal_zone1)/emul_temp")" "0"
 printf 'Charging\n' >"$ROOT/sys/class/power_supply/battery/status"
 
-# ============================================================ 4b. 关闭伪装不动 shell-temp
-# /proc/shell-temp 没有 emul_temp 那种「写 0 = 关闭」的语义：写 0 被读成 0℃，
-# 插电头几秒进低温保护（锁 5V/500mA）。拔电/退出时 node 必须保持原值。
+# 4b. 关闭伪装不动 shell-temp /proc/shell-temp 没有 emul_temp 那种「写 0 = 关闭」的语义：写 0 被读成 0℃。
 echo "[4b] 关闭壳温模拟不改写 /proc/shell-temp"
 setup
 state charge 30
@@ -220,7 +215,7 @@ run sensor >/dev/null
 chk "拔电不动 shell-temp" "$(cat "$ROOT/proc/shell-temp")" "9 30000"
 chk "拔电仍把 emul_temp 归零" "$(val "$(z thermal_zone1)/emul_temp")" "0"
 
-# ============================================================ 5. 高温继续伪装
+# 5. 高温继续伪装
 echo "[5] 电池 50℃ / 板温 90℃：仍继续伪装"
 setup
 state static 30
@@ -239,7 +234,7 @@ printf '34000\n' >"$(z thermal_zone0)/temp"
 printf '36000\n' >"$(z thermal_zone3)/temp"
 daemon_stop
 
-# ============================================================ 6. 亮屏快充（内核参数）
+# 6. 亮屏快充（内核参数）
 echo "[6] 亮屏快充：内核 ignore_screen_state"
 setup
 state static 30
@@ -259,8 +254,7 @@ run sensor >/dev/null
 sv=$(val "$ROOT/sys/module/oplus_chg/parameters/ignore_screen_state")
 chk "息屏还原 ignore_screen_state" "$sv" "0"
 
-# ============================================================ 6b. FCC 回写路径：息屏不写
-# 息屏期间按 scr.orig 还原或继续回写，都会替驱动踩刹车（2.9.73~3.0.4 的老 bug）。
+# 6b. FCC 回写路径：息屏不写
 echo "[6b] 亮屏快充：FCC 回写（息屏不写）"
 setup
 rm -rf "$ROOT/sys/module/oplus_chg"
@@ -281,9 +275,7 @@ run sensor >/dev/null
 chk "息屏不写 FCC（保持 2000000）" \
     "$(val "$ROOT/sys/class/power_supply/battery/constant_charge_current_max")" "2000000"
 
-# ============================================================ 6c. 只有输入侧节点
-# usb/current_max 是充电器能力上限（PD 协商用），写它会让充电器重新协商：
-# 实测 OPPO Find X8 60W→37W、一加 12 停 33W。宁可判「本机不支持」。
+# 6c. 只有输入侧节点
 echo "[6c] 只有 usb/current_max 时不接管"
 setup
 rm -rf "$ROOT/sys/module/oplus_chg"
@@ -297,7 +289,7 @@ chk "usb/current_max 不被写（保持 2000000）" \
 [ -f "$BASE/data/run/scr.orig" ] && bad "不该落 scr.orig（说明接管了）" || ok "不落 scr.orig"
 has "日志说明不支持" "本机不支持" "$BASE/data/log.txt"
 
-# ============================================================ 8. 电池伪装
+# 8. 电池伪装
 echo "[8] 电池伪装与硬上限"
 setup
 state static 30 off off 42 10 0
@@ -320,7 +312,7 @@ chk "电池 47℃ 仍保持伪装" "$(val "$(z thermal_zone0)/temp")" "30000"
 nhas "没有硬上限撤销日志" "硬上限" "$BASE/data/log.txt"
 printf '34000\n' >"$ROOT/sys/class/power_supply/battery/temp"
 
-# ============================================================ 9. off 模式
+# 9. off 模式
 echo "[9] off 模式不接管"
 setup
 state off 30
@@ -333,7 +325,7 @@ sv=$(val "$ROOT/sys/module/oplus_chg/parameters/ignore_screen_state")
 chk "off 模式不接管亮屏快充" "$sv" "0"
 daemon_stop
 
-# ============================================================ 10. 描述同步
+# 10. 描述同步
 echo "[10] module.prop 描述同步"
 setup
 state static 30
@@ -379,9 +371,7 @@ BT=$ROOT/sys/class/power_supply/battery/temp
 CAP=$ROOT/sys/class/power_supply/battery/capacity
 CUR=$ROOT/sys/class/power_supply/battery/current_now
 
-# 3.0~3.1.12 这里会写 0（"降流解除"）。三次实测都是净损失，最惨的 PJD110
-# 写 3→0 后 33.6W 掉到 2.2W、45 分钟没回来（vusb 8V→5.15V、vooc 1→0）。
-# 3.1.13 起一律只读：下面五种「以前会写」的场景，现在都必须原样不动。
+# 3.0~3.1.12 这里会写 0（"降流解除"）。
 
 printf '1500000\n' >"$CUR"
 printf '7\n'     >"$COOL"; printf '34000\n' >"$BT"; printf '40\n' >"$CAP"
@@ -413,7 +403,6 @@ run sensor >/dev/null 2>&1
 chk "4.3A 满速 → 不写" "$(val "$COOL")" "7"
 
 # 只读也要留痕：档位变了记一条，同档位不重复刷屏。
-# 日志是追加的，先记下行数，后面只看新增部分。cool_tick 只在 sensor/守护路径里跑。
 printf '3000000\n' >"$CUR"
 printf '7\n' >"$COOL"
 run sensor >/dev/null 2>&1
@@ -435,7 +424,7 @@ chk "守护跑两轮只记一次（同档位）" "$cnt" "1"
 
 printf '3000000\n' >"$CUR"
 
-# ============================================================ 12. 双实例保护
+# 12. 双实例保护
 echo "[12] 单实例锁"
 setup
 state static 30
@@ -446,7 +435,7 @@ out=$(run 2>&1)
 case "$out" in *"已有实例"*) ok "第二个实例自动退出" ;; *) bad "未拦住重复启动：$out" ;; esac
 daemon_stop
 
-# ============================================================ 13. 电池温区优选
+# 13. 电池温区优选
 echo "[13] 电池温区优选"
 setup
 state static 30
@@ -462,7 +451,7 @@ out=$(run once)
 echo "$out" | grep -q 'real=34' && ok "连接器偏高 14℃ 时改用电量计" || bad "未回退电量计：$out"
 echo "$out" | grep -q 'zone=battery(ps)' && ok "温区标注为 battery(ps)" || bad "zone 标注错误：$out"
 
-# ============================================================ 14. 充电快照
+# 14. 充电快照
 echo "[14] 充电快照"
 setup
 state static 30
@@ -567,8 +556,7 @@ n=$(grep -c '\[chg\]' "$BASE/data/log.txt" 2>/dev/null)
 case "$n" in ''|*[!0-9]*) n=0 ;; esac
 chk "级别 4 落首帧" "$n" "1"
 
-# 1 级是「事件」，插电/停充/每 10 分钟的快照就属于事件。锁在 2 级的话，
-# 用户默认配置下日志里完全没有功率 —— 3.1.13 的 PLG110 日志 [chg] 计 0 条。
+# 1 级是「事件」，插电/停充/每 10 分钟的快照就属于事件。
 setup
 state static 30
 sed -i 's/^log_level=.*/log_level=1/' "$BASE/data/state.conf"
@@ -578,8 +566,7 @@ case "$n" in ''|*[!0-9]*) n=0 ;; esac
 chk "级别 1 也落首帧" "$n" "1"
 
 echo "[19] 通道闸：channel≠c 时 qcmon 拒绝启动"
-# 两个守护共用 run/ 下的备份文件，还会各写一份日志；≤3.1.12 的 qcmon 更会写
-# cool_down。所以 shell 包里出现 qcmon 一定是残留，必须自己退出。
+# 两个守护共用 run/ 下的备份文件，还会各写一份日志；≤3.1.12 的 qcmon 更会写 cool_down。
 setup
 state static 30
 sed -i 's/^channel=.*/channel=shell/' "$BASE/mod/module.prop"
@@ -596,7 +583,6 @@ has "拒绝理由写进日志" "拒绝启动" "$BASE/data/log.txt"
 
 echo "[20] 环境行：节点命中 / 候选数 / cool_down"
 # 3.1.13 的日志是 charge-nodes=1/0：cn/ce 两行写反，候选数取了还没填的空表。
-# 只给数量又让人追不下去，所以命中路径和 cool_down 可读性也一起记。
 setup
 state static 30
 sed -i 's/^log_level=.*/log_level=1/' "$BASE/data/state.conf"
@@ -605,8 +591,7 @@ daemon_start
 sleep 4
 daemon_stop
 L="$BASE/data/log.txt"
-# 候选表与 shell 同序同数：基础 10（含 oplus_chg 的 class 链接与 virtual 实名两条）
-# + MTK 5 = 15。C 侧原来只有 8 个、MAXCURR 还卡在 12，日志两边永远对不上。
+# 候选表与 shell 同序同数：基础 10（含 oplus_chg 的 class 链接与 virtual 实名两条） + MTK 5 = 15。
 has "存在/候选两个数都在" "charge nodes=3/10" "$L"
 _cn=$(sed -n 's/.*charge nodes=\([0-9][0-9]*\)\/\([0-9][0-9]*\).*/\1 \2/p' "$L" | head -1)
 case "${_cn#* }" in
@@ -617,9 +602,7 @@ has "记下命中的节点名" "charge nodes 命中=" "$L"
 has "命中清单带路径（battery/... 与 usb/... 分得开）" \
     "命中=/sys/class/power_supply/battery/constant_charge_current_max" "$L"
 has "cool_down 记了值与路径" "cool_down=7（" "$L"
-# 3.1.16 的 release notes 写了 env 带 nm=bind|nomount，但 C 侧当时只打了
-# overrides/mounts/alive。元模块激活时没有 bind mount，按 ovm>0 判存活必然
-# 报 alive=no —— 明明注入成功了，日志却说没生效，正是这套字段要避免的误导。
+# 3.1.16 的 release notes 写了 env 带 nm=bind|nomount，但 C 侧当时只打了 overrides/mounts/alive。
 has "env 覆盖层状态带 nm 字段（与 shell 对齐）" "nm=bind alive=" "$L"
 
 echo "[20b] 元模块（NoMount）：nm=nomount 且不误报未生效"

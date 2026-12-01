@@ -1,18 +1,5 @@
 #!/system/bin/sh
-# Quick Charge 最小 TDD 断言库（POSIX sh，主仓与 C 仓共用）
-#
-# 只做四件事：计数、打印、按名字过滤、给出退出码。不引入外部框架，
-# 因为模块本身要在 Android 的 mksh 下跑，测试也不该依赖 bash/expect。
-#
-# 用法：
-#   . "$(dirname "$0")/../lib/case.sh"   # 从 tests/cases/xxx.sh 里
-#   t_case "空镜像 + 空清单 → 要重建"
-#   t_eq  "返回 2" 2 $?
-#   t_has "日志点명 rebuild" "重建覆盖层" "$(cat "$LOG")"
-#   t_done
-#
-# 过滤：TDD_FILTER=关键字 只跑用例名包含该关键字的断言。
-# 退出码：有失败 → 1；全跳过 → 0（`tdd.sh red` 会据此提示「用例没跑起来」）。
+# Quick Charge 最小 TDD 断言库（POSIX sh，主仓与 C 仓共用）只做四件事：计数、打印、按名字过滤、给出退出码。
 
 _t_pass=0
 _t_fail=0
@@ -66,7 +53,7 @@ t_rc() {
 
 t_skip() { [ "$_t_on" = 1 ] || return 0; _t_skip=$((_t_skip + 1)); printf '  skip %s\n' "$1"; }
 
-# t_red 描述 —— 断言「这里还没实现」。新用例的第一次提交应该只剩它。
+# t_red 描述 —— 断言「这里还没实现」。
 t_red() {
     [ "$_t_on" = 1 ] || return 0
     _t_fail=$((_t_fail + 1)); printf '  RED  %s\n' "$1"

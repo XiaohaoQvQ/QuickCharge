@@ -1,16 +1,4 @@
-/*
- * qcmon — Quick Charge 守护进程（C 版）
- *
- * 源码完全公开 · 禁止商用与非法用途
- *
- * 与 lib/qc.sh 的 sd_daemon 一一对应，覆盖同样的热路径：
- *   温区扫描 → 屏幕状态 → 电流墙 → 亮屏快充 → 伪装补齐 → 电池伪装
- *   → 温度模式（壳温动态上报 / 仅充电 / 关闭）
- *   → 遥测 → 高刷补写 → 描述同步
- *
- * 状态文件名、日志格式、节点单位判定与 shell 版完全一致，两版可以互换，
- * WebUI 与 action.sh 不需要区分当前跑的是哪一个。
- */
+/* qcmon — Quick Charge 守护进程（C 版），与 lib/qc.sh 的 sd_daemon 一一对应 */
 #define _GNU_SOURCE
 #include <stdio.h>
 #include <stdarg.h>
@@ -154,14 +142,10 @@ static void shell_emul_reset(void);
 /* cool_down 记日志要读电池电流，定义在快照段 */
 static long chg_current(void);
 
-/* 静态二进制拿不到 Android 的时区库（没有 /usr/share/zoneinfo），
- * localtime_r 会直接落到 UTC，日志比本地时间早 8 小时，和脚本打的行对不上。
- * 启动时问一次 busybox 的日期偏移，拼成 POSIX TZ 串（+0800 → "XXX-8"），
- * 这种写法不依赖 tzdata。 */
+/* 静态二进制没有 tzdata，localtime_r 会落 UTC，启动时拼一次 POSIX TZ 串 */
 static void tz_init(void)
 {
-    /* service.sh 一定跑在正常环境里，date 拿得到偏移；先认它导出的 SD_TZ，
-     * 免得静态二进制里 popen 找不到 sh / date 时整份日志退回 UTC。 */
+    /* 优先用 service.sh 导出的 SD_TZ，popen 拿不到再问 date */
     const char *env = getenv("SD_TZ");
     char b[16] = {0};
     FILE *f = NULL;

@@ -1,18 +1,5 @@
 #!/bin/sh
-# Quick Charge 3.2.5 回归：钉住「NoMount 被自动补挂打死」这条链
-#
-# 3.2.4 的形状：
-#   nm add 任一失败 → 直接执行 NoMount 的 metamount.sh（timeout 90，全量重注）
-#   守护每 60 秒重试一次，最多 5 次 → 反复重启元模块注入器
-#   timeout 打断后 NoMount daemon 停在半初始化 → 面板「版本未知 / Calculating…」
-#
-# 3.2.5 的规则：
-#   1. 只调 nm add/del/ls/ver，绝不执行元模块的私有脚本；
-#   2. 动手前先 `nm ver`（5 秒超时）确认它还在应答，不应答连 del 都不发；
-#   3. 注入加锁，守护与面板不交错；
-#   4. 补挂退避 60s → 180s → 600s，最多 3 次；NoMount 不应答就挂起本次开机。
-#
-# 跑法：sh tests/regress-3.2.5.sh
+# Quick Charge 3.2.5 回归：钉住「NoMount 被自动补挂打死」这条链 3.2.4 的形状。
 set -u
 
 SRC=$(cd "$(dirname "$0")/.." && pwd)
@@ -66,13 +53,12 @@ ckhasnt() {
     else ok=$((ok + 1)); printf '  ok   %s\n' "$1"; fi
 }
 
-# ---------------------------------------------------------------- 1. 静态约束
-# 只允许注释里提到 metamount；任何一行实际执行它都算回归。
+# 1. 静态约束
 exec_meta=$(grep -n "metamount\.sh" "$MOD/lib/cfg/mount.sh" | grep -v '^[0-9]*: *#' | wc -l | tr -d ' ')
 ck "静态：没有执行 metamount.sh 的代码" 0 "$exec_meta"
 ckhasnt "静态：reload 不再回退全量重扫" "sd_nm_meta_rescan" "$(grep -v '^ *#' "$MOD/lib/cfg/mount.sh")"
 
-# ---------------------------------------------------- 2. NoMount 不应答时不碰它
+# 2. NoMount 不应答时不碰它
 mkdir -p "$NMROOT/bin"
 NMMADE=1
 cat >"$NMROOT/bin/nm" <<'EOS'
@@ -107,7 +93,7 @@ ck "无响应：不发 del/add" 0 "$(grep -cE '^(del|add) ' "$NMLOG" 2>/dev/null
 ckhas "无响应：原因点名 nm ver" "NoMount 无响应" "${_sd_nm_why:-}"
 NM_VER_RC=0
 
-# ------------------------------------------------ 3. add 失败也不跑 metamount
+# 3. add 失败也不跑 metamount
 NM_ADD_RC=1
 : >"$NMLOG"
 sd_nm_reload; ck "add 失败：返回 1" 1 $?
@@ -115,7 +101,7 @@ ck "add 失败：没有执行 metamount.sh" 0 "$( [ -f "$T/metamount.called" ] &
 ckhas "add 失败：计数写清" "失败 1" "${_sd_nm_why:-}"
 NM_ADD_RC=0
 
-# ------------------------------------------------------------- 4. 注入互斥锁
+# 4. 注入互斥锁
 : >"$NMLOG"
 mkdir -p "$SD_RUN/nm.lock"
 printf '%s\n' "$(qc_up)" >"$SD_RUN/nm.lock/at"
@@ -130,8 +116,7 @@ sd_nm_reload; ck "正常：返回 0" 0 $?
 ck "正常：注入了 1 条" 1 "$(grep -c '^add ' "$NMLOG" 2>/dev/null)"
 ck "正常：用完释放锁" 0 "$( [ -d "$SD_RUN/nm.lock" ] && echo 1 || echo 0 )"
 
-# --------------------------------------------------------- 5. 补挂退避 3 次上限
-# 有历史产物才允许兜底；清单清空，避免 qc_overrides_state 直接判 yes
+# 5. 补挂退避 3 次上限
 : >"$SD_NM_LIST"
 printf 'x\n' >"$SD_BUILT"
 
@@ -159,7 +144,7 @@ ckhas "无响应：日志说明暂停" "已暂停自动补挂" "$(cat "$T/data/l
 rm -f "$SD_RUN/mw.hold"
 NM_VER_RC=0
 
-# -------------------------------------------------------- 6. 入口仍然接着兜底
+# 6. 入口仍然接着兜底
 ckhas "入口：service 调 sd_mount_watch" "sd_mount_watch" "$(cat "$MOD/service.sh")"
 
 printf '\n通过 %s，失败 %s\n' "$ok" "$bad"

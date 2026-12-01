@@ -4,7 +4,6 @@ ColorOS / RealmeUI 的温控与充电策略改写模块。纯 shell，安装即�
 
 > C 版见独立仓库 [QuickCharge-C](https://github.com/XiaohaoQvQ/QuickCharge-C)，功能等价，可随时互换。
 
-- 当前版本：`3.2.6`（`versionCode 3020601`）；C 版仍是 `3.1.18-c`
 - 模块 ID：`quickcharge` · 数据目录：`/data/adb/quickcharge`
 - 适用：Magisk / KernelSU / APatch；高通、联发科、欧加真
 
@@ -61,9 +60,6 @@ sh $A ufcs off          # 应急关闭（默认开）
 sh $A ufcs mv 4400      # 目标电池电压 mV，4000~4600
 sh $A ufcs t 42         # 熔断温度 ℃，36~60
 ```
-
-> 节点语义来自真机实测，算法为本项目自研；未使用 oplus-votable 的代码，
-> 仅参考其公开的节点行为。
 
 ---
 
@@ -141,9 +137,9 @@ A=/data/adb/modules/quickcharge/action.sh
 ```
 quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
-├── action.sh             控制入口：CLI 与交互菜单，642 行
+├── action.sh             控制入口：CLI 与交互菜单，631 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 5628 行
+├── lib/                  合计 5230 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell
@@ -152,7 +148,7 @@ quickcharge/
 │   ├── daemon/ctl.sh     守护生命周期
 │   ├── thermal/spoof.sh  温度伪装
 │   └── ui/report.sh      读数与报装
-├── src/qcmon.c           C 版源码（2869 行，仅仓库内，不打包）
+├── src/qcmon.c           C 版源码（2853 行，仅仓库内，不打包）
 └── tests/                单测、回归、仿真、C 冒烟、preflight
 ```
 

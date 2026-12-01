@@ -1,6 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — plat/zones.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 温区扫描
 
 sd_zone_scan() {
     local z t s=""
@@ -208,8 +207,6 @@ sd_sentinel_temp_v() {
 }
 
 # 电池类温区优先级：0 = 电芯本体，1 = 其它 batt*，2 = 连接器/充电侧。
-# 一加/OPPO 上 batt-therm 挂在电池连接器旁，比电芯 NTC 高 8~12℃，
-# 直接当电池用会让 real 虚高、壳温目标算高，还容易顶到系统温度墙。
 
 sd_batt_rank() {
     case "$1" in
@@ -272,9 +269,7 @@ sd_shell_target() {
     _sd_wall_hold=0
     [ "$_sd_st_loaded" = 1 ] || sd_state_load
 
-    # 极速模式：恒定写同一个伪装温度。不看真实读数、不设温度墙、
-    # 不按电量退出——插着电就一直让系统以为电池很凉。
-    # 下限 20℃：再低不少平台会把 NTC 判成开路，反而锁 5V/500mA。
+    # 极速模式：恒定写同一个伪装温度。
     v=${_st_shell_temp:-30}
     case "$v" in ''|*[!0-9]*) v=30 ;; esac
     [ "$v" -lt 20 ] && v=20

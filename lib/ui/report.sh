@@ -1,6 +1,5 @@
 #!/system/bin/sh
-# Quick Charge (QC) — ui/report.sh
-# 由 lib/qc.sh 拆分而来，函数体与 3.1.18 行为等价。
+# 读数与报告
 
 sd_dump_env() {
     local dev rom kver zones emul sentinel stype stemp _e _sh _emul_n _emul_head
@@ -38,17 +37,12 @@ sd_dump_env() {
     cv=""
     sd_use_c && cv=$("$MODDIR/bin/qcmon" -v 2>/dev/null | head -1)
     _sd_emit I env "module=${mv:-?} channel=$(sd_channel) daemon=${cv:-shell}"
-    # 代码指纹放在 env 里，因为这里是 boot 段每次必跑的。以前它打在 sd_daemon
-    # 的启动日志里，而「守护已在运行，跳过」那条分支根本进不到 sd_daemon ——
-    # 3.1.14 的 PLG110 日志（装的 3.1.14、跑的是 3.1.11）就是这么被藏的。
+    # 代码指纹放在 env 里，因为这里是 boot 段每次必跑的。
     _sd_emit I env "代码指纹 $(sd_code_ver)"
     sd_plat_resolve
-    # 「存在/候选」两个数一起给：只写一个数时，启动早期那个 0 会被读成
-    # 「这台机器没有电流节点」，3.1.12 的根因报告就是这么误判的。
+    # 「存在/候选」两个数一起给：只写一个数时，启动早期那个 0 会被读成「这台机器没有电流节点」，3.1.12 的根因报告就是这么误判的。
     local cn ce
-    # 候选表必须在本进程里填：sd_curr_nodes 跑在 $(...) 子 shell 里，
-    # 它内部 _sd_curr_prepare 填的 _sd_curr_nodes 出了子 shell 就没了。
-    # 只把两行顺序调过来没用 —— 3.1.13 的日志一直是 1/0，根因在这里。
+    # 候选表必须在本进程里填：sd_curr_nodes 跑在 $(...) 子 shell 里。
     _sd_curr_prepare
     cn=$(sd_curr_nodes 2>/dev/null | wc -l | tr -d ' ')
     ce=$(printf '%s' "$_sd_curr_nodes" | wc -w | tr -d ' ')
@@ -56,11 +50,9 @@ sd_dump_env() {
     sd_shell_scan
     _sd_emit I env "soc=${_sd_plat}（${_sd_plat_why}） emul=$_emul_n${_emul_head} shell-temp=$_sh shell-zone=$_sd_sh_n charge-nodes=${cn}/${ce}（存在/候选）"
     _sd_curr_ex=$cn
-    # 只给数量，"fcc 节点=none" 就是一句没法追查的结论：到底是哪个节点在、
-    # cool_down 能不能读，都在下面两行里。
+    # 只给数量，"fcc 节点=none" 就是一句没法追查的结论：到底是哪个节点在、 cool_down 能不能读，都在下面两行里。
     if [ "$cn" -gt 0 ] 2>/dev/null; then
-        # 打全路径：只打文件名的话 battery/current_max 与 usb/current_max 分不开，
-        # 而「输入侧节点」与「电池侧节点」正是接管成败的分界线。
+        # 打全路径：只打文件名的话 battery/current_max 与 usb/current_max 分不开，而「输入侧节点」与「电池侧节点」正是接管成败的分界线。
         _sd_emit I env "charge nodes 命中=$(sd_curr_nodes 2>/dev/null | tr '\n' ' ')"
     fi
     if sd_cool_node; then
@@ -81,9 +73,7 @@ sd_dump_env() {
     fi
     _sd_emit I env "state=$(sd_state_dump)"
 
-    # 覆盖层状态：一加 15 那次「完全不生效」只能靠「有没有那句未生效」反推，
-    # 因为 env 里没有任何可对照的数字。这里直接给四个：产物数、挂载条数、
-    # 注入方式、存活判定 —— 一行就能定性，不用推理。
+    # 覆盖层状态：一加 15 那次「完全不生效」只能靠「有没有那句未生效」反推，因为 env 里没有任何可对照的数字。
     local _ovn _ovm _ovnm _ovalive
     _ovn=$(sd_ovr_file_count)
     _ovm=$(awk -v b="$SD_OVERRIDES/" '
@@ -92,20 +82,14 @@ sd_dump_env() {
           if (i > 0 && index($4, b) == 1) n++ }
         END { print n + 0 }' /proc/self/mountinfo 2>/dev/null)
     [ -n "$_ovm" ] 2>/dev/null || _ovm=0
-    # 用 sd_mount_mode 而不是 sd_nm_active：NoMount 在位但清单空时前者是
-    # nomount-idle，后者会写成 nomount，看起来像「注入方式已就绪」，其实没有。
+    # 用 sd_mount_mode 而不是 sd_nm_active：NoMount 在位但清单空时前者是 nomount-idle，后者会写成 nomount，看起来像「注入方式已就绪」。
     _ovnm=$(sd_mount_mode)
-    # 三态：yes / partial / no。partial 以前被并进 yes，看起来「已生效」，
-    # 实际只挂上一部分 —— 这一行就是给那类情况留的对照数字。
-    # 明细必须从全局取：$(qc_overrides_state) 是子 shell，_qc_mnt_* 出了
-    # 子 shell 就没了，3.2.2 的日志因此一直是 alive=no(/) 这种空括号。
+    # 三态：yes / partial / no。
     qc_overrides_state >/dev/null
     _ovalive=$_qc_ov_state
     _sd_emit I env "overrides=$_ovn mounts=$_ovm nm=$_ovnm alive=$_ovalive(${_qc_mnt_hit}/${_qc_mnt_all}${_qc_mnt_why:+，$_qc_mnt_why})"
 
-    # post-fs-data 是不是本次开机跑的：up/boot 一起给，一行就能判断覆盖层
-    # 该不该重建。3.2.2 只看「24 小时内有没有跑过」，于是上一轮开机的痕迹
-    # 会被当成这次，覆盖层空着也没人管。
+    # post-fs-data 是不是本次开机跑的：up/boot 一起给，一行就能判断覆盖层该不该重建。
     local _pfs _pstep _pb _cb
     if qc_phase_fresh "$SD_DATA/phase.pfs"; then _pfs=ok; else _pfs=stale; fi
     _pstep=$(sed -n 's/.*step=\([A-Za-z-]*\).*/\1/p' "$SD_DATA/phase.pfs" 2>/dev/null | head -1)
@@ -114,13 +98,10 @@ sd_dump_env() {
     if [ -z "$_pb" ]; then _pb=无
     elif [ "$_pb" = "$_cb" ]; then _pb=match
     else _pb=diff; fi
-    # 产物数写进同一行：phase=ok 只说明 post-fs-data 跑到了最后一步，
-    # 不代表它真生成了东西。3.2.3 的日志里 phase=ok 与 overrides=0 同时出现，
-    # 服务端据此判「已就绪」，兜底重建就被跳过了。
+    # 产物数写进同一行：phase=ok 只说明 post-fs-data 跑到了最后一步，不代表它真生成了东西。
     _sd_emit I env "phase=$_pfs（step=${_pstep:-?} boot=$_pb 产物=$_ovn）"
 
     # 下面三行是「一次定位」的关键：协议、屏幕、FCC 三处判定的原始输入。
-    # 没有它们，日志里只能看到结论（公有快充 / scr=0 / 写不进去），看不出为什么。
     local et ert ev ec
     for _p in "$SD_OPLUS_USB/type" "$SD_PS/usb/type"; do sd_read1 "$_p" && { et=$_sd_rv; break; }; done
     for _p in "$SD_OPLUS_USB/real_type" "$SD_PS/usb/real_type"; do sd_read1 "$_p" && { ert=$_sd_rv; break; }; done
@@ -135,8 +116,7 @@ sd_dump_env() {
     if sd_scr_fcc_node; then
         _sd_emit I env "fcc 节点=${_sd_sf} 目标=$(cat "$SD_FCC_NORM" 2>/dev/null || printf '未学')"
     else
-        # 只说 "none" 追不下去：把候选表的命中情况一起打出来（w=可写 r=只读），
-        # 下一次日志就能看出是「名字没对上」还是「机器确实没有电池侧节点」。
+        # 只说 "none" 追不下去：把候选表的命中情况一起打出来（w=可写 r=只读），下一次日志就能看出是「名字没对上」还是「机器确实没有电池侧节点」。
         _sd_emit I env "fcc 节点=none 候选=$(sd_curr_report)（w=可写 r=只读；只认电池侧，不碰输入侧）"
     fi
     return 0
@@ -161,8 +141,7 @@ sd_chg_input_v() {
     return 1
 }
 
-# 电池电流，统一换算成 µA。灭屏后 power_supply 的 current_now 常停在 0 不刷新，
-# 而 bcc_parms 仍在更新，所以先问 bcc，再回退 current_now / bms / current_avg。
+# 电池电流，统一换算成 µA。
 
 sd_chg_current_v() {
     local v abs babs=0 best=0 have=0
@@ -172,8 +151,7 @@ sd_chg_current_v() {
         case "$best" in ''|*[!0-9-]*) best=0 ;; esac
         have=1
         babs=$best; [ "$babs" -lt 0 ] && babs=$((-babs))
-        # 绝对值 ≥50mA 才认 bcc 的第 9 段；有的机型这一段不是总电流，
-        # 读出来就是 -1~-5mA 这种噪声，会盖掉真实值。
+        # 绝对值 ≥50mA 才认 bcc 的第 9 段；有的机型这一段不是总电流，读出来就是 -1~-5mA 这种噪声，会盖掉真实值。
         [ "$babs" -ge 50000 ] && { _sd_rv=$best; return 0; }
     fi
     for v in current_now bms/current_now battery/current_avg; do
@@ -188,7 +166,6 @@ sd_chg_current_v() {
         v=$_sd_rv
         case "$v" in ''|*[!0-9-]*) continue ;; esac
         # 单位归一在这里做：有的机型 current_now 报 mA，有的报 µA。
-        # 不归一的话 2500000 这道闸永远放行，normal 状态也会去写 cool_down。
         abs=$v; [ "$abs" -lt 0 ] && abs=$((-abs))
         sd_uv_norm "$abs" && abs=$_sd_rv
         [ "$abs" -eq 0 ] && continue
@@ -203,7 +180,6 @@ sd_chg_current_v() {
 }
 
 # 填 _sd_chg_line_v（日志行）与 _sd_chg_sig_v（判重签名）。
-# 用全局变量而不是命令替换，两个结果才都留得住。
 
 _sd_chg_fmt() {
     awk -v a="$1" -v b="$2" -v c="$3" -v d="$4" 'BEGIN {
@@ -215,8 +191,7 @@ _sd_chg_fmt() {
     }'
 }
 
-# 输入侧实测电流（µA）。usb/current_max 是充电器能力上限，不是实际输入，
-# 日志里只写 imax 会让人以为一直卡在 2A。这里优先读实测值。
+# 输入侧实测电流（µA）。
 
 sd_chg_line_fill() {
     local cap vbat ibat vusb iusb imax type rtype cool vooc tech bt st f capk btk pwk pwc ibm usbk
@@ -226,10 +201,7 @@ sd_chg_line_fill() {
     cap=""; sd_ps_attr_v capacity && cap=$_sd_rv
     vbat=""; sd_ps_attr_v voltage_now && vbat=$_sd_rv
     ibat=""; sd_chg_current_v && ibat=$_sd_rv
-    # ColorOS 16 的一加 15 上，power_supply/usb 是空壳：type 恒 Unknown、
-    # current_now 不存在、current_max 恒 2000，于是日志里出现「68W 充电、
-    # vooc=0、type=USB_DCP」这种自相矛盾的现场。真实信息在 oplus_chg/usb 下，
-    # 先读那边，读不到再回落 power_supply。
+    # ColorOS 16 的一加 15 上，power_supply/usb 是空壳：type 恒 Unknown、 current_now 不存在、current_max 恒 2000。
     vusb=""
     for _p in "$SD_OPLUS_USB/voltage_now" "$SD_PS/usb/voltage_now"; do
         sd_read1 "$_p" && { vusb=$_sd_rv; break; }
@@ -262,8 +234,7 @@ sd_chg_line_fill() {
     cells=1
     sd_cells_resolve && cells=$_sd_rv
 
-    # 输入侧与电池侧功率都算出来：输入掉、电池不掉是充电器/线的问题；
-    # 两边一起掉才是负载或降档。日志里没有这两个数就只能猜。
+    # 输入侧与电池侧功率都算出来：输入掉、电池不掉是充电器/线的问题；两边一起掉才是负载或降档。
     pin=-1; pb=-1
     if [ -n "$iusb" ] && [ -n "$vusb" ]; then
         pin=$(awk -v i="$iusb" -v v="$vusb" 'BEGIN{ printf "%.1f", (i<0?-i:i)*v/1e12 }' 2>/dev/null)
@@ -284,8 +255,7 @@ sd_chg_line_fill() {
         ibs="?"
     fi
     case "$ibs" in ''|*[!0-9.]*) ibs="?" ;; esac
-    # 自相矛盾的组合要当场标出来：电池侧已经 8A 以上（30W+）不可能还是普通
-    # DCP，这种时候 vooc=0 只说明「这个节点读不到」，不能当成「没在快充」。
+    # 自相矛盾的组合要当场标出来：电池侧已经 8A 以上（30W+）不可能还是普通 DCP，这种时候 vooc=0 只说明「这个节点读不到」，不能当成「没在快充」。
     vooc_unread=0
     if [ -n "$ibat" ] && [ "$vooc" = 0 ]; then
         _ibs=$ibat; [ "$_ibs" -lt 0 ] && _ibs=$((-_ibs))
@@ -299,9 +269,7 @@ sd_chg_line_fill() {
     case "$capk" in ''|*[!0-9]*) capk=0 ;; esac
     case "$btk" in ''|*[!0-9]*) btk=0 ;; esac
 
-    # 判重不再看 vbat/ibat 的瞬时值：它们每 3 秒就掉一次档再弹回来（见 sd_power_median
-    # 的注释），按 100mV/200mA 分档照样每轮跨档，日志会被灌成 3 秒一条。
-    # 改用中值功率分档（1W），脉动被滤掉，真实降档依然跨档。
+    # 判重不再看 vbat/ibat 的瞬时值：它们每 3 秒就掉一次档再弹回来（见 sd_power_median 的注释），按 100mV/200mA 分档照样每轮跨档。
     pwk=0
     if [ -n "$ibat" ] && [ -n "$vbat" ]; then
         case "$st" in *Charging*|Full) pwc=1 ;; *) pwc=0 ;; esac
@@ -349,7 +317,6 @@ _sd_tier_row() {
 }
 
 # 把真正能改充电电流的节点全列出来，谁在限一眼可见。
-# 3.0.8 删掉了 horae 开关：它只管 CPU/GPU 降频与亮度，跟充电无关。
 
 sd_tier_report() {
     local bt="" tech="" st="" cool=""
@@ -547,8 +514,7 @@ sd_desc_text() {
 
     hz=${_st_hz:-off}
     case "$hz" in
-        # 没开高刷就什么都不写：描述是给面板/管理器看的摘要，
-        # 只有「开了」才值得占一段位置
+        # 没开高刷就什么都不写：描述是给面板/管理器看的摘要，只有「开了」才值得占一段位置
         off|'') ;;
         *)      if [ "${_st_hz_hard:-0}" = "1" ]; then
                     t="$t · 高刷 ${hz}Hz 锁定"
@@ -569,16 +535,13 @@ sd_desc_text() {
     elif [ "$(sd_state_get overrides_off 0)" = 1 ]; then
         t="$t · 配置改写已关闭"
     elif [ -f "$SD_BUILT" ]; then
-        # 描述是用户第一眼看到的东西：「配置未挂载」不说明是漏生成还是丢文件，
-        # 面板上只能看到「0 项」。分开写，用户知道该点 rebuild 还是重启。
+        # 描述是用户第一眼看到的东西：「配置未挂载」不说明是漏生成还是丢文件，面板上只能看到「0 项」。
         t="$t · 配置 0 项·需重建"
     else
         t="$t · 配置待生成"
     fi
 
     # 状态段放在最前面：管理器模块页第一眼看到的就是跑没跑。
-    # 管理器把 description 当纯文本渲染（KernelSU 的 ModuleMaterial 直接 Text()），
-    # 所以颜色只能靠 emoji 自带的那一层，字体设不了色。
     sd_module_state
     case "$_sd_ms" in
         ok)     t="✅ 运行中 · $t" ;;
@@ -589,9 +552,7 @@ sd_desc_text() {
     printf '%s' "$t"
 }
 
-# module.prop 被编辑器按 UTF-16 存过时，每个字符后面跟一个 NUL，整份文件在
-# grep 眼里就是二进制，输出 "Binary file ... matches" 而不是内容——面板版本号
-# 于是显示成 "vBinary file /data/adb/modules/quickcharge/module.prop matches"。
+# module.prop 被编辑器按 UTF-16 存过时，每个字符后面跟一个 NUL，整份文件在 grep 眼里就是二进制。
 
 sd_sync_desc() {
     [ -n "${MODDIR:-}" ] && [ -f "$MODDIR/module.prop" ] || return 0

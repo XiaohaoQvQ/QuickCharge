@@ -1,15 +1,10 @@
 #!/system/bin/sh
-# ---------------------------------------------------------------
-# Quick Charge (QC) — 源码完全公开，可自由查看、修改、分发。
-# 禁止商业用途，禁止用于任何违反法律法规的场景。
-# Fully open source. Commercial use and any unlawful use prohibited.
-# ---------------------------------------------------------------
+# 聚合入口：按域加载 lib/*
 
 [ -n "$MODDIR" ] || MODDIR="${SD_MODDIR:-}"
 [ -n "$MODDIR" ] || MODDIR=$(cd "${0%/*}" 2>/dev/null && pwd)
 
-# 加载根与配置目录分离：MODDIR 在测试里被借用成「module.prop 所在目录」，
-# 不能拿它找 lib。部署时 SD_MODDIR / MODDIR 都是模块根，两者一致。
+# 加载根与配置目录分离：MODDIR 在测试里被借用成「module.prop 所在目录」，不能拿它找 lib。
 QC_LIBDIR="${SD_MODDIR:-$MODDIR}"
 [ -n "$QC_LIBDIR" ] && [ -f "$QC_LIBDIR/lib/qc.sh" ] || QC_LIBDIR=""
 if [ -z "$QC_LIBDIR" ]; then
@@ -35,7 +30,6 @@ SD_LOG="$SD_DATA/log.txt"
 SD_LOG_UP="$SD_DATA/log.up"
 
 # read 内建读到的是原样字节，节点若带 CR 需要去掉。
-# 只在加载时展开一次，避免热路径里再 fork。
 SD_CR=$(printf '\r')
 SD_OLD="$SD_DATA/log.old.txt"
 SD_MOUNTS="$SD_DATA/mounts.list"
@@ -51,8 +45,7 @@ SD_SHELL_TEMP="${SD_SHELL_TEMP:-/proc/shell-temp}"
 SD_BL="${SD_BL:-/sys/class/backlight}"
 SD_FB="${SD_FB:-/sys/class/graphics/fb0/blank}"
 SD_OPLUS_CHG="${SD_OPLUS_CHG:-/sys/class/oplus_chg/battery}"
-# ColorOS 16 把充电器侧信息（协议、输入电压电流）挂在 oplus_chg/usb 下，
-# power_supply/usb 那套在 PMS110 上是空壳：type 恒 Unknown、current_now 缺失。
+# ColorOS 16 把充电器侧信息（协议、输入电压电流）挂在 oplus_chg/usb 下， power_supply/usb 那套在 PMS110 上是空壳。
 SD_OPLUS_USB="${SD_OPLUS_USB:-${SD_OPLUS_CHG%/*}/usb}"
 SD_MTK_CMD="${SD_MTK_CMD:-/proc/mtk_battery_cmd}"
 SD_VOTABLE="${SD_VOTABLE:-/proc/oplus-votable}"

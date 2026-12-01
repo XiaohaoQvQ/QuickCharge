@@ -1,6 +1,5 @@
 #!/bin/sh
-# 电池温区优选单元测试：batt-therm 是连接器侧，不能当电芯用
-# 用法：sh tests/zone-rank.sh
+# 电池温区优选单元测试：batt-therm 是连接器侧，不能当电芯用用法：sh tests/zone-rank.sh
 set -u
 BASE=/tmp/qcz
 ROOT=$BASE/zt
@@ -36,9 +35,7 @@ pick_temp() {
            sd_sentinel_temp_v "$_sd_rv" && printf "%s" "$_sd_rv"' 2>/dev/null
 }
 
-# 输出：电池真实温度。生产代码（面板、batt 命令）走的就是这条，只认
-# power_supply，跟温区类型无关 —— 原来那条"连接器高 8℃ 就取电量计"的
-# 容差逻辑随 sd_batt_best_v 一起删了，这里测的是真正在跑的路。
+# 输出：电池真实温度。
 pick_real() {
     SD_DATA=$BASE/data SD_PS=$BASE/ps SD_ZONE_GLOB="$ROOT/thermal_zone*" MODDIR=$MOD \
     sh -c '. "$MODDIR/lib/qc.sh"; sd_batt_real_v && printf "%s" "$_sd_rv"' 2>/dev/null

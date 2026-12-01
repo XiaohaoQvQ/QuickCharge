@@ -1,6 +1,5 @@
 #!/bin/sh
-# sd_module_state 三态：ok 运行中 / reboot 刚装完等重启 / dead 没跑起来
-# 用法：sh tests/state-unit.sh
+# sd_module_state 三态：ok 运行中 / reboot 刚装完等重启 / dead 没跑起来用法：sh tests/state-unit.sh
 set -u
 BASE=/tmp/qcs
 PASS=0; FAIL=0
@@ -12,9 +11,6 @@ MOD=$(cd "$(dirname "$0")/.." && pwd)
 MU=/data/adb/modules_update/quickcharge
 
 # 时钟固定成一个足够大的值，不读 /proc/uptime。
-# CI runner 刚启动时 uptime 只有几秒，「300 秒前的心跳」会写成负数，被
-# sd_hb_age 当成「没有心跳记录 → 刚启动」——同一份用例在开发机绿、在 CI 红。
-# 单元测试不该依赖宿主跑了多久；qc_up / sd_now_up 在 run_sh 里一起替换。
 UP=${QC_TEST_UPTIME:-10000}
 up() { printf '%s' "$UP"; }
 
@@ -86,9 +82,7 @@ run_sh 'sd_boot_mark'
 : >"$BASE/data/need_reboot"
 chk "need_reboot 存在" "$(state)" reboot
 
-# 6) 有 boot 标记但来自上一次开机 → reboot
-#    3.2.3 起按 boot_id 判，不再拿 uptime 差值猜：同一个 up 值既可能是
-#    「本次开机 20 秒前」，也可能是「上一轮开机第 20 秒」，差值本身没有信息量。
+# 6) 有 boot 标记但来自上一次开机 → reboot 3.2.3 起按 boot_id 判，不再拿 uptime 差值猜：同一个 up 值既可能是「本次开机 20 秒前」。
 setup
 printf 'up=20 boot=00000000-dead-beef-0000-000000000000\n' >"$BASE/data/.boot_id"
 chk "标记来自上一次开机（boot_id 不同）" "$(state)" reboot

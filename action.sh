@@ -1,9 +1,4 @@
 #!/system/bin/sh
-# ---------------------------------------------------------------
-# Quick Charge (QC) — 源码完全公开，可自由查看、修改、分发。
-# 禁止商业用途，禁止用于任何违反法律法规的场景。
-# Fully open source. Commercial use and any unlawful use prohibited.
-# ---------------------------------------------------------------
 
 sd_usage() {
     cat <<'EOF'
@@ -315,9 +310,7 @@ sd_set_scope() {
         else
             echo "$label 伪装 -> ${v}℃"
         fi
-        # 报这个值不等于"整机就这个温度"：温区是策略的输入，写得越高，
-        # 整机越早进入降频/降流，充电功率也会被一起压。一加 15 那份日志里
-        # 把 33 个核心温区写成 45℃，随后 9 分钟充电一直上不去。
+        # 报这个值不等于"整机就这个温度"：温区是策略的输入，写得越高，整机越早进入降频/降流，充电功率也会被一起压。
         [ "$scope" = core ] &&             echo "  提醒：核心温区写得越高，整机越早降频；充电功率可能被一起压。"
         return 0
     fi
@@ -353,7 +346,6 @@ sd_set_pscale() {
     sd_info cmd "电流校准 → $v%"
     echo "电流校准 -> $v%（100 为原始读数）"
 }
-
 
 sd_set_batt() {
     local v="$1" real
@@ -450,8 +442,7 @@ sd_menu() {
     done
 }
 
-# 只给会改状态的命令写段头。power/json/status 这些面板每 3 秒就要调一次，
-# 每次写 6 行会把日志刷满，真正有用的记录全被埋掉。
+# 只给会改状态的命令写段头。
 case "${1:-}" in
     ''|power|json|status|log|dump|diag|chg|env|zones|probe|check|ver|version|help) ;;
     *) [ "${_sd_lv:-3}" -ge 3 ] && sd_session cmd "命令行: $*" ;;
@@ -462,8 +453,7 @@ _CMD="${1:-}"
 case "$1" in
     status)  sd_do_status ;;
     json)    sd_do_json
-             # 面板每次拉状态顺手校正一次描述：守护被外部杀掉后，模块页那边
-             # 没人再写 module.prop，只能靠这次刷新把「未运行」落下去
+             # 面板每次拉状态顺手校正一次描述：守护被外部杀掉后，模块页那边没人再写 module.prop，只能靠这次刷新把「未运行」落下去
              sd_sync_desc ;;
     env)     sd_dump_env; grep '\[env\]' "$SD_LOG" 2>/dev/null | tail -n 4 ;;
     probe)   sd_probe ;;
@@ -495,8 +485,7 @@ case "$1" in
              case "$v" in ''|*[!0-9]*) echo "伪装温度需为 20~33 的整数"; exit 1 ;; esac
              { [ "$v" -ge 20 ] && [ "$v" -le 33 ]; } || { echo "伪装温度需为 20~33 的整数"; exit 1; }
              sd_state_set shell_temp "$v"
-             # 手改标记：升级迁移只改「从没被用户动过」的值，
-             # 否则把人家专门调好的 25 静默改成 30，升级即变慢。
+             # 手改标记：升级迁移只改「从没被用户动过」的值，否则把人家专门调好的 25 静默改成 30，升级即变慢。
              sd_state_set shell_temp_manual 1
              echo "伪装温度 -> ${v}℃" ;;
     restart) sd_daemon_stop
