@@ -343,6 +343,12 @@ sd_scr_tick() {
         return 0
     fi
 
+    # UFCS/PPS 接管的是协议侧票；电池侧 FCC 再压一道会把票架空，交给 ufcs
+    if [ -f "$SD_UF_LEASE" ]; then
+        if sd_scr_active; then sd_scr_release; _sd_scr_log=""; fi
+        return 0
+    fi
+
     sd_batt_status_v
     case "$_sd_rv" in
         Charging) ;;

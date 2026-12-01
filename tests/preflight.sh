@@ -308,7 +308,7 @@ if [ "$FULL" = 1 ]; then
         # 3.1.6 漏了 zone-rank 写成 91、3.1.8 删熔断后从 97 变 92，
         # 都是人肉维护数字出的错 —— 这里改成算出来的。
         ut=0
-        for t in chg-unit cool-unit state-unit mount-unit zone-rank; do
+        for t in chg-unit cool-unit state-unit mount-unit zone-rank ufcs-unit; do
             n=$(sh "$A/tests/$t.sh" 2>/dev/null | sed -n 's/.*通过 \([0-9][0-9]*\)，失败.*/\1/p')
             ut=$((ut + ${n:-0}))
         done
@@ -326,7 +326,7 @@ for f in tests/tdd.sh tests/lib/case.sh docs/TDD.md; do
     if [ -f "$A/$f" ]; then ok "存在 $f"; else bad "缺少 $f"; fi
 done
 if sh -n "$A/tests/tdd.sh" 2>/dev/null; then ok "tdd.sh 语法"; else bad "tdd.sh 语法"; fi
-for u in chg-unit cool-unit state-unit mount-unit zone-rank regress-3.2.3 regress-3.2.4 regress-3.2.5; do
+for u in chg-unit cool-unit state-unit mount-unit zone-rank ufcs-unit regress-3.2.3 regress-3.2.4 regress-3.2.5; do
     if [ -f "$A/tests/$u.sh" ]; then ok "快层套件 $u"; else bad "快层缺 $u"; fi
 done
 # 快层是给改代码时用的，文档里必须写出来；否则下一个人还是只会跑 full。

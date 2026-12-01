@@ -1503,7 +1503,7 @@ C=$(mtk sh /opt/qc/action.sh check)
 case "$C" in *"哨兵 thermal_zone1"*) ok "MTK 电池温区被选为哨兵" ;; *) ng "哨兵选错: $C" ;; esac
 case "$C" in *"MediaTek（MTK）"*) ok "check 识别 MTK 平台" ;; *) ng "平台未识别: $C" ;; esac
 case "$C" in *"降档提前"*) ng "check 不该再报 MTK 提前降档: $C" ;; *) ok "check 不再报 MTK 提前降档（四档与高通一致）" ;; esac
-case "$C" in *"[ok] 投票"*) ok "check 报告投票接口存在" ;; *) ng "投票未报告: $C" ;; esac
+case "$C" in *"提流"*) ok "check 报告提流状态" ;; *) ng "提流未报告: $C" ;; esac
 
 P=$(mtk sh /opt/qc/action.sh probe)
 case "$P" in *"== 平台 / 协议 =="*) ok "probe 输出平台段" ;; *) ng "probe 缺平台段" ;; esac

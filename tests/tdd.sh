@@ -21,7 +21,7 @@ CMD=${1:-help}
 [ $# -gt 0 ] && shift
 
 # 快层套件。顺序按「越便宜越先跑」，第一条红了就停，别让后面的噪声盖住它。
-UNITS="chg-unit cool-unit state-unit mount-unit zone-rank"
+UNITS="chg-unit cool-unit state-unit mount-unit zone-rank ufcs-unit"
 REGRESS="regress-3.2.3 regress-3.2.4 regress-3.2.5"
 
 say() { printf '%s\n' "$*"; }
@@ -108,8 +108,9 @@ cmd_affected() {
             lib/core/*)         add mount-unit; add state-unit ;;
             lib/feat/charge.sh) add chg-unit ;;
             lib/feat/scr.sh|lib/feat/hz.sh) add chg-unit ;;
+            lib/feat/ufcs.sh)   add ufcs-unit ;;
             lib/thermal/*)      add cool-unit; add zone-rank ;;
-            lib/plat/*)         add zone-rank; add cool-unit ;;
+            lib/plat/*)         add zone-rank; add cool-unit; add ufcs-unit ;;
             lib/ui/report.sh)   add regress-3.2.4; add regress-3.2.5 ;;
             service.sh|post-fs-data.sh|action.sh)
                 add regress-3.2.3; add regress-3.2.4; add regress-3.2.5 ;;
