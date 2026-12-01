@@ -168,27 +168,3 @@ sh tests/preflight.sh --full --self
 
 设计细节见 [docs/TECH.md](docs/TECH.md)，ColorOS 降流链路见
 [docs/COLOROS-CHARGING.md](docs/COLOROS-CHARGING.md)。
-
----
-
-## 10. 卸载
-
-```sh
-sh /data/adb/modules/quickcharge/uninstall.sh
-```
-
-停守护、卸覆盖层、`emul_temp` 归零、按备份还原被改写的文件、清数据目录。
-
----
-
-## 11. 发行
-
-`update.json` 指向 latest release，管理器自动读：
-
-```json
-{
-  "version": "3.2.6",
-  "versionCode": 3020601,
-  "zipUrl": "https://github.com/XiaohaoQvQ/QuickCharge/releases/download/v3.2.6/QuickCharge-v3.2.6.zip"
-}
-```
