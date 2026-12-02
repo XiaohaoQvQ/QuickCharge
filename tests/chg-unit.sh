@@ -212,6 +212,20 @@ echo "$line" | grep -q 'pin=18.0W'  && ok "pin = iusb×vusb" || bad "pin: $line"
 echo "$line" | grep -q 'pb=16.9W'   && ok "pb = |ibat|×vbat" || bad "pb: $line"
 echo "$line" | grep -q 'cells=1'    && ok "cells 字段" || bad "cells: $line"
 
+echo "[9b] 电池功率带方向，状态与电流打架要标出来"
+setup
+printf 'Discharging\n' >"$ROOT/ps/battery/status"
+printf '4288000\n'     >"$ROOT/ps/battery/voltage_now"
+printf '1087000\n'     >"$ROOT/ps/battery/current_now"
+printf '0\n'           >"$ROOT/ps/usb/voltage_now"
+line=$(run_sh 'sd_chg_line')
+echo "$line" | grep -q 'pb=-4.7W'     && ok "放电为负功率"      || bad "pb 符号: $line"
+setup
+printf 'Discharging\n' >"$ROOT/ps/battery/status"
+printf -- '-2617000\n' >"$ROOT/ps/battery/current_now"
+line=$(run_sh 'sd_chg_line')
+echo "$line" | grep -q 'status=Charging?' && ok "状态滞后标问号" || bad "status: $line"
+
 echo "[10] 日志两档：0 关 / 其余归到 2（旧的 1、3、4 都算开着）"
 setup
 sed -i 's/log_level=3/log_level=0/' "$BASE/data/state.conf"

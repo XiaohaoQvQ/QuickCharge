@@ -345,20 +345,29 @@ _sd_vtxt() {
 }
 
 sd_pwr_drop_watch() {
-    local st="" vbat="" ibat="" pb=0 prev="${_sd_pwr_prev:-0}" now
+    local st="" vbat="" ibat="" pb=0 prev="${_sd_pwr_prev:-0}" now chg=0
     local vusb="" bt="" cool="" band=0 pband="${_sd_vband_prev:-0}" pv="${_sd_vprev:-0}"
 
     sd_batt_status_v && st=$_sd_rv
+    sd_chg_current_v && ibat=$_sd_rv
     case "$st" in
-        *Charging*) _sd_st_miss=0 ;;
+        *Charging*|Full) chg=1 ;;
         *)
-            # 重新协商时 status 会短暂变成 Not charging，抖一下不清历史，否则掉档永远抓不到
-            _sd_st_miss=$(( ${_sd_st_miss:-0} + 1 ))
-            if [ "$_sd_st_miss" -ge 2 ]; then
-                _sd_pwr_prev=0; _sd_pwr_low=0; _sd_vband_prev=0; _sd_vprev=0
-            fi
-            return 0 ;;
+            # 插电头两秒 status 还挂在 Discharging，电流却已经是灌进去的方向（负）。
+            # 只看 status 会把这段判成「没在充」，于是「插上就是低功率」永远抓不到。
+            case "$ibat" in
+                ''|*[!0-9-]*) ;;
+                *) [ "$ibat" -le -300000 ] && chg=1 ;;
+            esac ;;
     esac
+    if [ "$chg" != 1 ]; then
+        _sd_st_miss=$(( ${_sd_st_miss:-0} + 1 ))
+        if [ "$_sd_st_miss" -ge 2 ]; then
+            _sd_pwr_prev=0; _sd_pwr_low=0; _sd_vband_prev=0; _sd_vprev=0
+        fi
+        return 0
+    fi
+    _sd_st_miss=0
 
     sd_read1 "$SD_OPLUS_USB/voltage_now" && { sd_uv_norm "$_sd_rv" && vusb=$_sd_rv; }
     band=$(_sd_vband "$vusb")
@@ -377,7 +386,6 @@ sd_pwr_drop_watch() {
     fi
 
     sd_ps_attr_v voltage_now && vbat=$_sd_rv
-    sd_chg_current_v && ibat=$_sd_rv
     [ -n "$vbat" ] && [ -n "$ibat" ] || return 0
     sd_uv_norm "$vbat" && vbat=$_sd_rv
     case "$vbat$ibat" in *[!0-9-]*) return 0 ;; esac

@@ -68,6 +68,19 @@ sd_uf_active_bit() {
     [ "$_sd_rv" = 1 ]
 }
 
+# 输入侧电压 mV。拔线读 0、刚插上还没协商，都返回 1。
+sd_uf_vusb() {
+    local p v
+    for p in "$SD_OPLUS_USB/voltage_now" "$SD_PS/usb/voltage_now"; do
+        [ -e "$p" ] || continue
+        sd_read1 "$p" || continue
+        sd_uv_norm "$_sd_rv" || continue
+        v=$((_sd_rv / 1000))
+        [ "$v" -ge 4000 ] && { _sd_uf_vusb_mv=$v; return 0; }
+    done
+    return 1
+}
+
 # 电池电压 mV。
 sd_uf_batt_mv() {
     local p v
@@ -99,16 +112,20 @@ sd_uf_next() {
 
 sd_uf_cool() { qc_up >"$SD_UF_COOL" 2>/dev/null; }
 
-# 握手慢的机型票值会先给 0 或几百 mA：这里只退避 2 分钟再试，不写死「本机不可用」
-sd_uf_soft() { qc_up >"$SD_UF_SOFT" 2>/dev/null; }
+# 握手慢的机型票值会先给 0 或几百 mA：这里只退避一段时间再试，不写死「本机不可用」。
+# 幅度分开：票值 0 只是没协商完，等 20 秒就够；节点打不开才是真异常，退 2 分钟。
+sd_uf_soft() {
+    printf '%s %s\n' "$(qc_up)" "${1:-120}" >"$SD_UF_SOFT" 2>/dev/null
+}
 sd_uf_soft_ok() {
-    local t now
+    local t w now
     [ -f "$SD_UF_SOFT" ] || return 0
-    t=$(tr -d '\r\n' <"$SD_UF_SOFT" 2>/dev/null)
+    read -r t w <"$SD_UF_SOFT" 2>/dev/null
     case "$t" in ''|*[!0-9]*) return 0 ;; esac
+    case "$w" in ''|*[!0-9]*) w=120 ;; esac
     now=$(qc_up)
     case "$now" in ''|*[!0-9]*) return 0 ;; esac
-    [ $((now - t)) -ge 120 ] && return 0
+    [ $((now - t)) -ge "$w" ] && return 0
     return 1
 }
 
@@ -149,8 +166,9 @@ sd_uf_release() {
 
 # 票值为 0 只是「节点在、额度没协商出来」，不是故障；10 分钟记一次就够
 sd_uf_note_soft() {
-    local msg="$1" old now
-    old=$(tr -d '\r\n' <"$SD_UF_SOFT" 2>/dev/null)
+    local msg="$1" old now w
+    old=0
+    read -r old w <"$SD_UF_SOFT" 2>/dev/null
     now=$(qc_up)
     case "$old" in ''|*[!0-9]*) old=0 ;; esac
     case "$now" in ''|*[!0-9]*) now=0 ;; esac
@@ -162,16 +180,19 @@ sd_uf_engage() {
     local p="$1" orig=0
     sd_uf_locate "$p" || return 1
     [ -w "$_sd_uf_d/force_val" ] || return 1
+    # 拔线或刚插上还没协商出 5V：此刻票值必然是 0，不能当成「额度太小」去记一次退避，
+    # 否则插上后要白等一整轮才允许接管，中间只能跑最低档。
+    sd_uf_vusb || return 1
     # 票值读不出来就不接管：拿不到系统当前允许值，任何猜测都可能把电流压到 1A 以下
     if ! sd_uf_read "$_sd_uf_d"; then
         sd_uf_note_soft "UFCS 票值读不到，暂不接管（2 分钟后重试）"
-        sd_uf_soft
+        sd_uf_soft 120
         return 1
     fi
     orig=$_sd_uf_val
     if [ "$orig" -lt 800 ]; then
-        sd_uf_note_soft "UFCS 票值 ${orig}mA 过小，暂不接管（2 分钟后重试）"
-        sd_uf_soft
+        sd_uf_note_soft "UFCS 票值 ${orig}mA 过小，暂不接管（20 秒后重试）"
+        sd_uf_soft 20
         return 1
     fi
     _sd_uf_ma=$orig
@@ -199,6 +220,18 @@ sd_uf_engage() {
     printf '%s %s %s\n' "$p" "$_sd_uf_ma" "$(sd_uf_mv)" >"$SD_UF_STATE" 2>/dev/null
     sd_info charge "UFCS 接管：协议=$p 起点=${_sd_uf_ma}mA 目标=$(sd_uf_mv)mV"
     return 0
+}
+
+# 是否真的在充：status 节点比电流慢半拍，插电头两秒还挂着 Discharging，
+# 只看 status 会把这半拍判成「没充」，接管要白等几秒。
+sd_uf_charging() {
+    local i
+    sd_batt_status_v
+    case "$_sd_rv" in Charging|Full) return 0 ;; esac
+    sd_chg_current_v && i=$_sd_rv || return 1
+    case "$i" in ''|*[!0-9-]*) return 1 ;; esac
+    [ "$i" -le -300000 ] && return 0
+    return 1
 }
 
 # 一拍：先看要不要交还，再看要不要接管，最后才调电流
@@ -257,8 +290,7 @@ sd_uf_tick() {
     case "$p" in ufcs|pps) ;; *) return 0 ;; esac
     # 只在亮屏接管：息屏系统本来就给满，插一脚反而提前收流
     [ "${_sd_screen_on:-1}" = 1 ] || return 0
-    sd_batt_status_v
-    case "$_sd_rv" in Charging) ;; *) return 0 ;; esac
+    sd_uf_charging || return 0
     sd_batt_real_v && rv=$_sd_rv
     [ -n "$rv" ] && [ "$rv" -ge "$(sd_uf_tmax)" ] && return 0
     sd_uf_cool_ok || return 0
