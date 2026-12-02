@@ -132,6 +132,9 @@ sd_state_int() {
 
 sd_state_dump() {
     [ -f "$SD_STATE" ] || { printf 'empty'; return 0; }
-    awk 'BEGIN{FS="=";s=""} $1!=""&&$1!~/^#/{s=s (s==""?"":" ") $0} END{print (s==""?"empty":s)}' \
+    # log_level 打生效值：文件里可能是升级前的 1/3/4，实际已归到 2
+    awk 'BEGIN{FS="=";s=""} $1!=""&&$1!~/^#/{
+            if ($1=="log_level" && $2!="0") $0="log_level=2"
+            s=s (s==""?"":" ") $0 } END{print (s==""?"empty":s)}' \
         "$SD_STATE" 2>/dev/null
 }

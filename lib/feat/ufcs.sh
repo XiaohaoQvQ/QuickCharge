@@ -147,20 +147,31 @@ sd_uf_release() {
     return 0
 }
 
+# 票值为 0 只是「节点在、额度没协商出来」，不是故障；10 分钟记一次就够
+sd_uf_note_soft() {
+    local msg="$1" old now
+    old=$(tr -d '\r\n' <"$SD_UF_SOFT" 2>/dev/null)
+    now=$(qc_up)
+    case "$old" in ''|*[!0-9]*) old=0 ;; esac
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    [ "$now" -gt 0 ] && [ $((now - old)) -lt 600 ] && return 0
+    sd_info charge "$msg"
+}
+
 sd_uf_engage() {
     local p="$1" orig=0
     sd_uf_locate "$p" || return 1
     [ -w "$_sd_uf_d/force_val" ] || return 1
     # 票值读不出来就不接管：拿不到系统当前允许值，任何猜测都可能把电流压到 1A 以下
     if ! sd_uf_read "$_sd_uf_d"; then
+        sd_uf_note_soft "UFCS 票值读不到，暂不接管（2 分钟后重试）"
         sd_uf_soft
-        sd_warn charge "UFCS 票值读不到，先不接管（2 分钟后重试）"
         return 1
     fi
     orig=$_sd_uf_val
     if [ "$orig" -lt 800 ]; then
+        sd_uf_note_soft "UFCS 票值 ${orig}mA 过小，暂不接管（2 分钟后重试）"
         sd_uf_soft
-        sd_warn charge "UFCS 票值 ${orig}mA 过小，先不接管（2 分钟后重试）"
         return 1
     fi
     _sd_uf_ma=$orig
