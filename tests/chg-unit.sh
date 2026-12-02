@@ -319,6 +319,10 @@ chk "未充电时 8000 是 8mA，不是 8A" "$(setup; printf 'Discharging\\n' >"
 chk "充电中 8000 按 mA 节点认（8A）" "$(setup; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000000"
 chk "见过 2617000 后涓流仍按 µA" "$(setup; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 2617000; sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
 chk "单位锁落盘，新进程照样认" "$(setup; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 2617000' >/dev/null; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
+chk "临近满电的涓流 8000 不再当成 8A" "$(setup; printf '96\n' >"$ROOT/ps/battery/capacity"; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
+chk "bcc 旁证：原始值与 bcc 同量级按 mA" "$(setup; printf '96\n' >"$ROOT/ps/battery/capacity"; printf '3000\n' >"$ROOT/oplus/battery/bcc_current"; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 2900; printf %s "$_sd_rv"')" "2900000"
+chk "bcc 为噪声时不当旁证" "$(setup; printf '96\n' >"$ROOT/ps/battery/capacity"; printf -- '-3\n' >"$ROOT/oplus/battery/bcc_current"; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 2900; printf %s "$_sd_rv"')" "2900"
+chk "判定为 mA 节点后，放电读数也按 mA" "$(setup; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 3000; printf "Discharging\n" >"$SD_PS/battery/status"; sd_i_norm "$SD_PS/battery/current_now" 800; printf %s "$_sd_rv"')" "800000"
 
 echo
 echo "结果：通过 $PASS，失败 $FAIL"

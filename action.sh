@@ -350,7 +350,7 @@ sd_set_pscale() {
 # batt_spoof 在覆盖层指纹里（它决定 SkinTemperatureNode 指向谁）。
 # 只改 state 不重建的话，QEGA_Config 要等下次重启才跟着变。
 _sd_batt_rebuild_overrides() {
-    [ "$(sd_state_get overrides_off 1)" = 0 ] || return 0
+    [ "$(sd_state_get overrides_off 0)" = 0 ] || return 0
     sd_umount_overrides
     rm -f "$SD_BUILT" 2>/dev/null
     sd_build_overrides

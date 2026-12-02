@@ -93,6 +93,11 @@ chk "锁过 µA 后 11000 不再按 mA 认" "$(setup; mms_on ufcs
              printf "15000\\n" >"$SD_VOTABLE/UFCS_CURR/force_val"; sd_uf_read "$SD_VOTABLE/UFCS_CURR"
              printf "11000\\n" >"$SD_VOTABLE/UFCS_CURR/force_val"; sd_uf_read "$SD_VOTABLE/UFCS_CURR"
              printf "%s %s " "$_sd_uf_u" "$_sd_uf_val"')" "ua 11 "
+chk "µA 锁落盘，守护重启后仍认" "$(setup; mms_on ufcs
+        run 'sd_uf_read "$SD_VOTABLE/UFCS_CURR"' >/dev/null 2>&1
+        printf '15000\n' >"$BASE/vot/UFCS_CURR/force_val"; run 'sd_uf_read "$SD_VOTABLE/UFCS_CURR"' >/dev/null 2>&1
+        printf '11000\n' >"$BASE/vot/UFCS_CURR/force_val"
+        run 'sd_uf_read "$SD_VOTABLE/UFCS_CURR"; printf "%s %s " "$_sd_uf_u" "$_sd_uf_val"')" "ua 11 "
 chk "双电芯整包电压折算成单芯" "$(setup; mms_on ufcs
         printf '8000000\n' >"$BASE/ps/battery/voltage_now"
         run 'sd_uf_batt_mv; printf %s "$_sd_uf_mv"')" "4000"
