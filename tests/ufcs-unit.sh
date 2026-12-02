@@ -83,6 +83,15 @@ printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
 chk "票值为 0 不接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
 chk "票值过小只做短退避" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.hold" || test -f "$SD_RUN/ufcs.soft" && echo yes')" "yes"
 chk "退避期内不再写" "$(run 'sd_uf_tick; sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+# 20A 以上的票值不存在：12~20A 只可能是 µA 节点报的 12~20mA，不能按 mA 认。
+setup; mms_on ufcs
+printf '15000\n' >"$BASE/vot/UFCS_CURR/force_val"
+chk "15000 判为 µA（15mA）并退避" "$(run 'sd_uf_read "$SD_VOTABLE/UFCS_CURR"; printf "%s %s " "$_sd_uf_u" "$_sd_uf_val"
+        sd_uf_tick >/dev/null 2>&1; test -f "$SD_RUN/ufcs.soft" && echo soft')" "ua 15 soft"
+chk "双电芯整包电压折算成单芯" "$(setup; mms_on ufcs
+        printf '8000000\n' >"$BASE/ps/battery/voltage_now"
+        run 'sd_uf_batt_mv; printf %s "$_sd_uf_mv"')" "4000"
+
 # 拔线那一帧票值也是 0：那时候不该记退避，否则插上后要白等一整轮才准接管。
 setup; mms_on ufcs
 printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"

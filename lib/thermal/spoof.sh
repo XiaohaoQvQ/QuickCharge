@@ -224,19 +224,17 @@ sd_spoof_clear() {
 _sd_emul_last=""
 _sd_emul_ok=-1
 
-_sd_guard_paused=0
-
 # 壳温总入口的薄封装：真正的实现在 plat/shell.sh（三路径写入 + 回读校验）。
 sd_shell_emul() {
     local rc
     sd_shell_apply "$1"; rc=$?
-    case "$rc" in 0) _sd_emul_ok=1 ;; *) _sd_emul_ok=0 ;; esac
+    # 「写进去了」不等于「生效」：回读没通过时 _sd_sh_ok=0，面板不能显示已改写。
+    if [ "$rc" = 0 ] && [ "${_sd_sh_ok:-1}" = 1 ]; then _sd_emul_ok=1; else _sd_emul_ok=0; fi
     return $rc
 }
 
 _sd_batt_sp_last=""
 _sd_batt_sp_on=0
-_sd_batt_sp_hold=0
 
 sd_spoof_batt_off() {
     local e z t n=0

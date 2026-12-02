@@ -54,7 +54,9 @@ sd_uf_read() {
     sd_read1 "$1/force_val" || return 1
     v=$_sd_rv
     case "$v" in ''|*[!0-9]*) return 1 ;; esac
-    if [ "$v" -gt 20000 ]; then _sd_uf_u=ua; v=$((v / 1000)); else _sd_uf_u=ma; fi
+    # 20A 以上的票值不存在：12~20A 这一段只可能是 µA 节点报的 12~20mA。
+    # 以前一律按 mA 认，低数值 µA 票值会被放大 1000 倍写回去。
+    if [ "$v" -gt 12000 ]; then _sd_uf_u=ua; v=$((v / 1000)); else _sd_uf_u=ma; fi
     _sd_uf_val=$v
     return 0
 }
@@ -84,7 +86,7 @@ sd_uf_vusb() {
     return 1
 }
 
-# 电池电压 mV。
+# 电池电压 mV（单芯口径）。
 sd_uf_batt_mv() {
     local p v
     for p in "$SD_PS/battery/voltage_now" "$SD_PS/bms/voltage_now"; do
@@ -92,6 +94,12 @@ sd_uf_batt_mv() {
         sd_read1 "$p" || continue
         sd_uv_norm "$_sd_rv" || continue
         v=$((_sd_rv / 1000))
+        # 双电芯机型报的是整包电压（7~9V）：换算成单芯，否则会被 2500~5000 的窗口整条拒掉，
+        # 接管后永远不调流。
+        if [ "$v" -gt 5000 ] && [ "$v" -le 10000 ]; then
+            sd_cells_resolve
+            [ "$_sd_rv" = 2 ] && v=$((v / 2))
+        fi
         [ "$v" -ge 2500 ] && [ "$v" -le 5000 ] && { _sd_uf_mv=$v; return 0; }
     done
     return 1
@@ -223,6 +231,12 @@ sd_uf_engage() {
     fi
     printf '1\n' >"$_sd_uf_d/force_active" 2>/dev/null
     _sd_uf_on=1
+    # UFCS 一接管，亮屏 FCC 必须立刻放手：两套限流同时压电流会互相拉扯，
+    # 而下一次 sd_scr_tick 最长要等一个 tick（默认 15 秒）。
+    if [ -f "$SD_SCR_ORIG" ]; then
+        sd_scr_release
+        sd_dbg charge "UFCS 接管后释放亮屏 FCC"
+    fi
     _sd_uf_miss=0
     _sd_uf_revive=0
     _sd_uf_pmiss=0

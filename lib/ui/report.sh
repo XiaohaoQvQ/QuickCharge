@@ -479,7 +479,7 @@ sd_chg_snapshot() {
 SD_MCFR_KEY=match_content_frame_rate
 
 sd_power_json() {
-    local c mv w st cap t ma src=ps cells=1 neg="" scale
+    local c mv w st cap t ma src=ps cells=1 babs scale
     local v0 v1 bv pv ma_raw="" w_raw="" pw_code=0
 
     st=""
@@ -490,7 +490,13 @@ sd_power_json() {
     sd_batt_temp_v && t=$_sd_rv
 
     sd_bcc_parse
-    if [ "$_sd_cell_ok" = 1 ]; then
+    src=ps
+    # BCC 第 9 段可能是噪声（-1~-5mA），与日志同一口径：≥50mA 才认。
+    if [ "$_sd_cell_ok" = 1 ] && [ -n "$_sd_cell_ma" ]; then
+        babs=$_sd_cell_ma; [ "$babs" -lt 0 ] && babs=$((-babs))
+        [ "$babs" -ge 50 ] && src=bcc
+    fi
+    if [ "$src" = bcc ]; then
         v0=$_sd_cell_v0
         v1=$_sd_cell_v1
         c=$_sd_cell_ma
@@ -505,25 +511,14 @@ sd_power_json() {
         else
             mv=$v0
         fi
-        src=bcc
     else
         c=""
-    fi
-
-    if [ "$src" = ps ]; then
-        local cv vv
-        cv=""; vv=""
-        sd_ps_attr_v current_now && cv=$_sd_rv
+        vv=""
         sd_ps_attr_v voltage_now && vv=$_sd_rv
-        case "$cv" in ''|*[!0-9-]*) cv="" ;; esac
         case "$vv" in ''|*[!0-9]*) vv="" ;; esac
-        if [ -n "$cv" ]; then
-            case "$cv" in -*) neg=1; cv=${cv#-} ;; esac
-            if [ "$cv" -ge 10000 ]; then c=$((cv / 1000)); else c=$cv; fi
-            [ -n "$neg" ] && c=$((-c))
-        fi
         if [ -n "$vv" ]; then
-            if [ "$vv" -ge 100000 ]; then mv=$((vv / 1000)); else mv=$vv; fi
+            [ "$vv" -ge 100000 ] && vv=$((vv / 1000))
+            mv=$vv
         fi
     fi
 
@@ -542,6 +537,12 @@ sd_power_json() {
                 [ "$bv" -ge 3000 ] && [ "$bv" -le 9600 ] && { mv=$bv; break; }
             done
         fi
+    fi
+
+    # 电流统一走 sd_chg_current_v：单位归一与「绝对值最大者胜」都在那里，
+    # 面板不再自带一套 >=10000 就除 1000 的阈值（9999 与 10000 会差 1000 倍）。
+    if [ "$src" = ps ] && sd_chg_current_v; then
+        c=$((_sd_rv / 1000))
     fi
 
     if [ -n "$c" ]; then

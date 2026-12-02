@@ -580,7 +580,11 @@
     }
   }
   function rewritten(d) {
+    if (d.mode === "off") return false;
     if (d.target === null || d.target === undefined || d.target <= 0) return false;
+    // 回读通过就是已改写。不能只看 target !== real：电池温区被伪装时，
+    // 面板读到的「真实值」也可能正好等于目标，那样会误判成「未改写」。
+    if (d.emul_ok === 1) return true;
     if (d.real === null || d.real === undefined) return true;
     return d.target !== d.real;
   }
