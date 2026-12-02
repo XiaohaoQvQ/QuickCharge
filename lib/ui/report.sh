@@ -312,32 +312,50 @@ _sd_tier_name() {
     case "$p" in
         "$SD_PS/battery/"*) printf '%s' "${p##*/}" ;;
         "$SD_PS/"*)         printf 'usb/%s' "${p##*/}" ;;
-        */oplus_chg/*)      printf 'oplus_chg/%s' "${p##*/oplus_chg/}" ;;
-        *)                  printf '%s' "${p#/sys/class/}" ;;
+        *)                  printf '%s' "${p##*/}" ;;
     esac
 }
 
 _sd_tier_row() {
-    local p=$1 hint=$2 v w
+    local p=$1 hint=$2 v w tag=""
     [ -e "$p" ] || return 1
     sd_read1 "$p" || return 1
     v=$(_sd_tier_fmt "$p" "$_sd_rv")
     [ -w "$p" ] && w=yes || w=no
+    case "$p" in */oplus_chg/*) tag="[oplus] " ;; esac
     printf '  %-28s %-9s %s\n' "$(_sd_tier_name "$p")" "$v" "$w"
-    printf '      %s\n' "$hint"
+    printf '      %s%s\n' "$tag" "$hint"
     _sd_tier_hit=$((_sd_tier_hit + 1))
     return 0
 }
 
+# 同名节点两处都有：power_supply 是标准接口，oplus_chg 是欧加自己的，谁在就先报谁。
+_sd_tier_pair() {
+    local n=$1 hint=$2
+    _sd_tier_row "$SD_PS/battery/$n" "$hint" && return 0
+    _sd_tier_row "$SD_OPLUS_CHG/$n" "$hint" && return 0
+    return 1
+}
+
 # 把真正能改充电电流的节点全列出来，谁在限一眼可见。
+
+_sd_tier_get() {
+    local n=$1
+    [ -e "$SD_PS/battery/$n" ] && sd_read1 "$SD_PS/battery/$n" && return 0
+    [ -e "$SD_OPLUS_CHG/$n" ] && sd_read1 "$SD_OPLUS_CHG/$n" && return 0
+    return 1
+}
 
 # 用节点值直接指出限流点，不用人再算。
 _sd_tier_verdict() {
-    local fcc="" cmax="" lim="" cool="" hit=""
-    sd_read1 "$SD_PS/battery/charge_control_limit" && lim=$_sd_rv
-    sd_read1 "$SD_PS/battery/constant_charge_current_max" && fcc=$_sd_rv
-    sd_read1 "$SD_PS/battery/current_max" && cmax=$_sd_rv
-    sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
+    local fcc="" cmax="" lim="" cool="" th="" hit=""
+    _sd_tier_get thermal_charging && th=$_sd_rv
+    _sd_tier_get charge_control_limit && lim=$_sd_rv
+    _sd_tier_get constant_charge_current_max && fcc=$_sd_rv
+    _sd_tier_get current_max && cmax=$_sd_rv
+    _sd_tier_get cool_down && cool=$_sd_rv
+
+    [ "$th" = 1 ] && { printf '限流点：系统温控正在限充（thermal_charging=1）\n'; hit=1; }
 
     case "$lim" in
         ''|*[!0-9]*) ;;
@@ -373,17 +391,18 @@ sd_tier_report() {
     printf '充电阶梯诊断（能左右充电电流的节点）\n\n'
     printf '  %-28s %-9s %s\n' "node" "value" "wr"
 
-    _sd_tier_row "$SD_PS/battery/charge_control_limit"    "thermal HAL 额外限流，0=未限"
-    _sd_tier_row "$SD_PS/battery/charge_control_limit_max" "thermal HAL 可写到这个上限"
-    _sd_tier_row "$SD_PS/battery/thermal_charging"        "1=系统温控正在限充"
-    _sd_tier_row "$SD_PS/battery/step_charging"           "阶梯充电开关（部分机型有）"
-    _sd_tier_row "$SD_PS/battery/constant_charge_current_max" "电池侧 FCC，驱动当前允许值"
-    _sd_tier_row "$SD_PS/battery/constant_charge_current" "同上（瞬时目标）"
-    _sd_tier_row "$SD_PS/battery/current_max"             "电池侧上限"
-    _sd_tier_row "$SD_PS/battery/input_current_limit"     "MTK 输入限流"
-    _sd_tier_row "$SD_PS/usb/current_max"                 "输入侧上限，写它会打断 PD/VOOC"
-    _sd_tier_row "$SD_PS/battery/bcc_current"             "分电流档（双电芯）"
-    _sd_tier_row "$SD_OPLUS_CHG/cool_down"                "亮屏降流档，0=不降"
+    _sd_tier_pair "charge_control_limit"    "thermal HAL 额外限流，0=未限"
+    _sd_tier_pair "charge_control_limit_max" "thermal HAL 可写到这个上限"
+    _sd_tier_pair "thermal_charging"        "1=系统温控正在限充"
+    _sd_tier_pair "step_charging"           "阶梯充电开关（部分机型有）"
+    _sd_tier_pair "constant_charge_current_max" "电池侧 FCC，驱动当前允许值"
+    _sd_tier_pair "constant_charge_current" "同上（瞬时目标）"
+    _sd_tier_pair "current_max"             "电池侧上限"
+    _sd_tier_row "$SD_PS/battery/input_current_limit" "MTK 输入限流"
+    _sd_tier_row "$SD_PS/usb/current_max"   "输入侧上限，写它会打断 PD/VOOC"
+    _sd_tier_pair "bcc_current"             "分电流档（双电芯）"
+    _sd_tier_pair "chg_current_max"         "驱动侧充电电流上限"
+    _sd_tier_pair "cool_down"               "亮屏降流档，0=不降"
 
     if [ "$_sd_tier_hit" -eq 0 ]; then
         printf '  （一个都没找到：这台机的限流在驱动内部，没有对外节点）\n'
