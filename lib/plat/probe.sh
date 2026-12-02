@@ -104,6 +104,42 @@ sd_check() {
         *)        printf '[--] 提流     %s（仅 UFCS / PPS 生效）\n' "$(sd_uf_line)" ;;
     esac
 
+    # 输入侧三件套。排功率问题第一眼看这个：之前 check 只报协议不报电压，
+    # 「9V 掉到 5V」这种关键事实只能翻日志才看得到。
+    local iv="" ii="" im="" ib=""
+    for e in "$SD_OPLUS_USB/voltage_now" "$SD_PS/usb/voltage_now"; do
+        [ -e "$e" ] || continue
+        sd_read1 "$e" || continue
+        sd_uv_norm "$_sd_rv" && { iv=$_sd_rv; break; }
+    done
+    for e in "$SD_OPLUS_USB/current_now" "$SD_PS/usb/current_now"; do
+        [ -e "$e" ] || continue
+        sd_read1 "$e" || continue
+        sd_uv_norm "$_sd_rv" && { ii=$_sd_rv; break; }
+    done
+    for e in "$SD_PS/usb/current_max" "$SD_OPLUS_USB/current_max"; do
+        [ -e "$e" ] || continue
+        sd_read1 "$e" || continue
+        im=$_sd_rv; break
+    done
+    case "$iv" in
+        ''|*[!0-9]*) ;;
+        *)
+            if [ "$iv" -ge 10000000 ]; then ib="高压档"
+            elif [ "$iv" -ge 7000000 ]; then ib="9V 档"
+            elif [ "$iv" -ge 4000000 ]; then ib="5V 档"
+            fi ;;
+    esac
+    if [ -n "$iv" ]; then
+        printf '[ok] 输入     %sV' "$(awk -v v="$iv" 'BEGIN{printf "%.2f", v/1e6}' 2>/dev/null)"
+        [ -n "$ii" ] && printf ' · %sA' "$(awk -v i="$ii" 'BEGIN{printf "%.2f", (i<0?-i:i)/1e6}' 2>/dev/null)"
+        [ -n "$im" ] && printf ' · 上限 %sA' "$(awk -v i="$im" 'BEGIN{printf "%.2f", i/1e6}' 2>/dev/null)"
+        [ -n "$ib" ] && printf '（%s）' "$ib"
+        printf '\n'
+    else
+        printf '[--] 输入     读不到（usb 节点不报电压）\n'
+    fi
+
     if [ "$ok" -eq 0 ]; then
         grade=D; note="温区读不到，伪装没有依据"
     elif [ "$temp_ok" = 1 ] && [ "$cfg" -gt 0 ]; then
