@@ -15,6 +15,7 @@ fi
 
 SD_VERBOSE=
 
+SD_QQ_URL="https://qun.qq.com/universal-share/share?ac=1&authKey=sxretTuuUbT6DSq6WUsRcAhqpzEtEmLdUgjcJW5EFkih769NPI7mFOtBWBsiLb56&busi_data=eyJncm91cENvZGUiOiIxMDAzNDgxNjYwIiwidG9rZW4iOiJnaGZRMVVNSCtOZFNyWUV4cEk2bU9Jd05neVpwUmVkOTIxV3VpcVRwS2Iram1rNC81TmtnNUJ3MjRxYm9JcGJEIiwidWluIjoiMjExMTgzNTIyMCJ9&data=Gr9CwynFwy41T0Lgv3epv7_E3bgXVe1lKsqwWOnF338a3I7veanebrcFNu2aJI8_5AZAHr7NXTdhgkf2iFtq-g&svctype=4&tempid=h5_group_info"
 
 ui_print "*******************************"
 ui_print "  Quick Charge  v$(sd_prop_get version)"
@@ -190,14 +191,6 @@ fi
 
 printf '%s\n' "$MODDIR" 2>/dev/null >"$SD_DATA/moddir"
 
-for m in /data/adb/modules/*; do
-    [ -f "$m/module.prop" ] || continue
-    [ "$(basename "$m")" = "$(basename "$MODDIR")" ] && continue
-    if grep -qE '墓碑|温控|采样率|快充|充电守护|满血' "$m/module.prop" 2>/dev/null; then
-        ui_print "! 检测到可能冲突的模块: $(sd_prop_get name "$m/module.prop")"
-    fi
-done
-
 sd_sync_desc
 
 if [ "$(sd_state_get overrides_off 0)" = 1 ]; then
@@ -210,4 +203,12 @@ else
     ui_print "- 覆盖  $n 个配置（bind mount）"
 fi
 ui_print "- 温控  $tm_text"
+ui_print "- 反馈  QQ 群（浏览器自动打开）"
 ui_print "- 完成，重启后生效"
+sd_dbg install "QQ群 $SD_QQ_URL"
+
+if command -v am >/dev/null 2>&1; then
+    ( am start -a android.intent.action.VIEW \
+        -d "$SD_QQ_URL" >/dev/null 2>&1 ) &
+    sleep 1
+fi

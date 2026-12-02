@@ -255,8 +255,14 @@ grep -q "Quick Charge  v" /tmp/install.log && ok "横幅含模块名与版本" |
 grep -q "by Xiaohao" /tmp/install.log && ok "横幅含作者" || ng "缺作者"
 case "$(cat /tmp/install.log)" in *coolapk*) ng "安装输出仍有酷安链接" ;; *) ok "安装输出已无酷安链接" ;; esac
 sleep 1
-# 安装完不该自己弹浏览器：突兀，而且链接里的 authKey 会落到日志和系统记录里
-[ -f /tmp/am.args ] && ng "安装后仍自动跳转外部链接" || ok "安装不自动打开浏览器"
+# 安装完调起浏览器打开 QQ 群（作者要求保留）；只认 VIEW 动作 + qun.qq.com 链接
+if [ -f /tmp/am.args ] && grep -q "qun.qq.com" /tmp/am.args; then
+    grep -q "android.intent.action.VIEW" /tmp/am.args && ok "安装后跳转 QQ 群（VIEW 动作）" || ng "跳转用的不是 VIEW 动作"
+else
+    ng "安装后没有跳转 QQ 群"
+fi
+grep -q "反馈  QQ 群" /tmp/install.log && ok "安装日志有 QQ 群提示" || ng "安装日志缺 QQ 群提示"
+case "$(cat /tmp/install.log)" in *冲突的模块*) ng "安装输出仍有冲突模块提示" ;; *) ok "安装输出已无冲突模块提示" ;; esac
 grep -q "覆盖  8 个配置" /tmp/install.log && ok "安装日志有覆盖计数" || ng "安装日志缺覆盖计数"
 
 OV=/opt/qc/files
