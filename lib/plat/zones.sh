@@ -164,7 +164,7 @@ sd_read_real() {
     if sd_pick_batt_zone_v; then
         z=$_sd_rv
         _sd_rr_zone=${z##*/}
-        sd_sentinel_temp_v "$z" && v=$_sd_rv
+        sd_zone_real_v "$z" && v=$_sd_rv
     elif sd_batt_temp_v; then
         _sd_rr_zone="battery(ps)"
         _sd_rr_real=$_sd_rv
@@ -207,6 +207,23 @@ sd_sentinel_temp_v() {
     [ -n "$1" ] || return 1
     sd_read1 "$1/temp" || return 1
     sd_temp_norm "$_sd_rv"
+}
+
+# 温区正在被伪装时，temp 读到的是自己写进去的目标值。
+# 改写前的原始值备份在 run/<zone>.real（已归一成 ℃），有备份就先读它。
+sd_zone_real_v() {
+    local z="$1" b
+    b="$SD_RUN/${z##*/}.real"
+    # 备份只在还挂着伪装时有效：撤销后 .real 不会立刻删，直接用会读到旧值。
+    if [ -f "$b" ] && sd_spoof_file "$z"; then
+        _sd_rv=""
+        read -r _sd_rv <"$b" 2>/dev/null
+        case "$_sd_rv" in
+            ''|*[!0-9]*) _sd_rv="" ;;
+            *) return 0 ;;
+        esac
+    fi
+    sd_sentinel_temp_v "$z"
 }
 
 # 电池类温区优先级：0 = 电芯本体，1 = 其它 batt*，2 = 连接器/充电侧。
@@ -265,11 +282,8 @@ sd_shell_target() {
     _sd_last_cur=""
     _sd_last_out=0
     _sd_last_base=""
-    _sd_last_barrier=""
-    _sd_base_clamped=0
     _sd_last_lim=""
     _sd_last_zone=""
-    _sd_wall_hold=0
     [ "$_sd_st_loaded" = 1 ] || sd_state_load
 
     # 极速模式：恒定写同一个伪装温度。

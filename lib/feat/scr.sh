@@ -160,7 +160,10 @@ sd_scr_read_ma() {
     case "$v" in ''|*[!0-9]*) return 1 ;; esac
     # 留一份原始值：判单位要靠「节点报的是 µA 还是 mA」，除完之后这个信息就没了。
     _sd_scr_raw=$v
-    if [ "$v" -gt 100000 ]; then _sd_rv=$((v / 1000)); else _sd_rv=$v; fi
+    # 单位按节点名判（bcc 系是 mA，标准 power_supply 是 µA），不按量级猜：
+    # µA 节点报 50000（50mA）以前会被当成 50000mA 存进基线。
+    sd_i_norm "$1" "$v" || return 1
+    _sd_rv=$((_sd_rv / 1000))
     return 0
 }
 
@@ -185,7 +188,7 @@ sd_scr_learn() {
     return 0
 }
 
-# 目标电流：正常值，按真实电池温度打折；≥42℃ 直接不接管
+# 目标电流：息屏学到的正常值。这里不看电池温度——温控交给系统与 42℃ 熔断，亮屏只管把被砍的电流顶回去。
 
 sd_scr_target() {
     local n

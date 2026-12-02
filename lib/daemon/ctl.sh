@@ -171,7 +171,9 @@ sd_telemetry_sample() {
     _sd_last_lim=""
     sd_pick_sentinel_v || return 0
     _sd_last_zone=${_sd_rv##*/}
-    sd_sentinel_temp_v "$_sd_rv" && _sd_last_cur=$_sd_rv
+    # charge 模式会把电池温区 bind 成目标温度，而采样排在伪装之后：
+    # 直接读 temp 拿到的是自己写进去的假值，必须读改写前的备份。
+    sd_zone_real_v "$_sd_rv" && _sd_last_cur=$_sd_rv
     return 0
 }
 

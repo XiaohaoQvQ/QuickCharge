@@ -365,6 +365,21 @@ _sd_matxt() {
     printf '%smA' "$((v / 1000))"
 }
 
+# 掉功率现场：票值、force_active、FCC 节点当前值、lease 是否在手。
+# 只看 vusb/imax 分不清「系统砍的」还是「自己的票被收回」，这几个数一起看才够。
+_sd_pwr_detail() {
+    local fv="" fa="" fcc="" lease="-"
+    [ -f "$SD_UF_LEASE" ] && lease=on
+    if [ -n "${_sd_uf_d:-}" ] && [ -e "$_sd_uf_d/force_val" ]; then
+        sd_read1 "$_sd_uf_d/force_val" && fv=$_sd_rv
+        sd_read1 "$_sd_uf_d/force_active" && fa=$_sd_rv
+    fi
+    if [ -n "${_sd_sf:-}" ] && [ -e "$_sd_sf" ]; then
+        sd_read1 "$_sd_sf" && fcc=$_sd_rv
+    fi
+    printf 'vote=%s/%s fcc=%s lease=%s' "${fv:-?}" "${fa:-?}" "${fcc:-?}" "$lease"
+}
+
 sd_pwr_drop_watch() {
     local st="" vbat="" ibat="" pb=0 prev="${_sd_pwr_prev:-0}" now chg=0
     local vusb="" imax="" bt="" cool="" band=0 pband="${_sd_vband_prev:-0}" pv="${_sd_vprev:-0}"
@@ -403,7 +418,7 @@ sd_pwr_drop_watch() {
             _sd_vdrop_at=$now
             sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
             sd_batt_temp_v && bt=$_sd_rv
-            sd_warn charge "输入降档 $(_sd_vtxt "$pv")→$(_sd_vtxt "$vusb") imax=$(_sd_matxt "$imax") batt=${bt:-?}℃ cool=${cool:-?} uf=$(sd_uf_state 2>/dev/null || echo ?)"
+            sd_warn charge "输入降档 $(_sd_vtxt "$pv")→$(_sd_vtxt "$vusb") imax=$(_sd_matxt "$imax") batt=${bt:-?}℃ cool=${cool:-?} uf=$(sd_uf_state 2>/dev/null || echo ?) $(_sd_pwr_detail)"
         fi
     fi
 
@@ -415,13 +430,14 @@ sd_pwr_drop_watch() {
     pb=$(( ibat * vbat / 1000000000000 ))
     _sd_pwr_prev=$pb
 
-    if [ "$pb" -lt 4 ] && [ "$prev" -ge 12 ]; then
+    # 相对降幅：80W 掉到 8W 以前不算「掉功率」（旧判据要 <4W），正好漏掉用户抱怨的那一段。
+    if [ "$prev" -ge 12 ] && [ "$pb" -le $((prev / 2)) ]; then
         now=$(_sd_now)
         if [ $((now - ${_sd_pwr_drop_at:-0})) -ge 30 ]; then
             _sd_pwr_drop_at=$now
             sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
             sd_batt_temp_v && bt=$_sd_rv
-            sd_warn charge "掉功率 ${prev}W→${pb}W vusb=$(_sd_vtxt "$vusb") imax=$(_sd_matxt "$imax") batt=${bt:-?}℃ cool=${cool:-?} uf=$(sd_uf_state 2>/dev/null || echo ?)"
+            sd_warn charge "掉功率 ${prev}W→${pb}W vusb=$(_sd_vtxt "$vusb") imax=$(_sd_matxt "$imax") batt=${bt:-?}℃ cool=${cool:-?} uf=$(sd_uf_state 2>/dev/null || echo ?) $(_sd_pwr_detail)"
         fi
         _sd_pwr_low=1
     elif [ "$pb" -ge 12 ] && [ "${_sd_pwr_low:-0}" = 1 ]; then

@@ -168,6 +168,10 @@ sd_i_norm() {
         */bcc_current|*/bcc_max|*/normal_current_now|*/step_charging_current|\
         */chg_current_max|*/input_current_limit|*/charger/current_max)
             _sd_rv=$((v * 1000)) ;;
+        */battery/current_now|*/bms/current_now|*/battery/current_avg|*/battery/input_current_now)
+            # 电芯侧：12A 以上的读数不存在。>12000 只可能是 µA 节点报的 12mA 以下；
+            # 其余按 mA 认——部分 MTK / 欧加内核的电芯电流就是 mA。
+            if [ "$a" -gt 12000 ]; then _sd_rv=$v; else _sd_rv=$((v * 1000)); fi ;;
         *) _sd_rv=$v ;;
     esac
     return 0

@@ -1313,8 +1313,14 @@ printf '36000\n' >/sys/class/thermal/thermal_zone0/temp
 printf 'battery\n' >/sys/class/thermal/thermal_zone1/type
 printf '38000\n' >/sys/class/thermal/thermal_zone1/temp
 
+# 真机写 emul_temp 后温区会报伪装值；这里没有内核，手动把温区改成目标值来模拟回读成功。
+printf '30000\n' >/sys/class/thermal/thermal_zone0/temp
 OUT=$(SD_DATA=$SDD SD_MODDIR=/opt/qc sh -c '. /opt/qc/lib/qc.sh; sd_zone_scan; sd_shell_emul 30; echo ok=$_sd_emul_ok')
-case "$OUT" in *ok=1*) ok "写得进去时回执 1" ;; *) ng "写成功却报失败: $OUT" ;; esac
+case "$OUT" in *ok=1*) ok "写得进去且回读一致时回执 1" ;; *) ng "写成功却报失败: $OUT" ;; esac
+# 回读不一致就不能报成功：面板靠这个位判断「系统看到的是几度」
+printf '36000\n' >/sys/class/thermal/thermal_zone0/temp
+OUT=$(SD_DATA=$SDD SD_MODDIR=/opt/qc sh -c '. /opt/qc/lib/qc.sh; sd_zone_scan; sd_shell_emul 30; echo ok=$_sd_emul_ok')
+case "$OUT" in *ok=0*) ok "回读没压住时报 0" ;; *) ng "没压住却报成功: $OUT" ;; esac
 
 # 把 emul_temp 换成目录：节点还在，但写入必然失败
 rm -f /sys/class/thermal/thermal_zone0/emul_temp

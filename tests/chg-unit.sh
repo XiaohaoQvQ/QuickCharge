@@ -300,6 +300,20 @@ echo "[14] 日志级别 0 = 真静默（E 也不落盘）"
 chk "关闭后 sd_err 不写" "$(setup; run_sh 'sd_set_log 0; sd_err test "不该出现"; n=$(grep -c 不该出现 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "0"
 chk "关闭后 sd_warn 不写" "$(setup; run_sh 'sd_set_log 0; sd_warn test "也不该出现"; n=$(grep -c 也不该出现 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "0"
 
+echo "[15] 面板功率：电流归一与 BCC 噪声过滤"
+J=$(setup; run_sh 'printf -- "-15000\n" >"$SD_PS/battery/current_now"; sd_power_json')
+case "$J" in *'"ma":15,'*) ok "15000µA → 15mA（不再放大成 15000mA）" ;; *) bad "面板电流放大: $J" ;; esac
+J=$(setup; run_sh 'printf -- "-1200\n" >"$SD_PS/battery/current_now"; sd_power_json')
+case "$J" in *'"ma":1200,'*) ok "电芯电流以 mA 报的机型仍按 mA 认" ;; *) bad "mA 节点被当成 µA: $J" ;; esac
+J=$(setup; run_sh 'printf -- "-2500000\n" >"$SD_PS/battery/current_now"
+        printf "1,2,3,4,5,6,4210,8,-3,10,11,0,12,13,14,15,16,17,18\n" >"$SD_OPLUS_CHG/bcc_parms"
+        sd_power_json')
+case "$J" in *'"ma":2500,'*) ok "BCC 噪声 -3mA 不覆盖真实值" ;; *) bad "面板采信了 BCC 噪声: $J" ;; esac
+
+echo "[17] FCC 节点单位按名字判"
+chk "50000µA → 50mA" "$(setup; mkdir -p "$ROOT/ps/battery"; run_sh 'printf "50000\n" >"$SD_PS/battery/current_max"; sd_scr_read_ma "$SD_PS/battery/current_max"; printf %s "$_sd_rv"')" "50"
+chk "bcc_current 1500mA 仍为 1500" "$(setup; mkdir -p "$ROOT/oplus/battery"; run_sh 'printf "1500\n" >"$SD_OPLUS_CHG/bcc_current"; sd_scr_read_ma "$SD_OPLUS_CHG/bcc_current"; printf %s "$_sd_rv"')" "1500"
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]

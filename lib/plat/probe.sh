@@ -287,9 +287,9 @@ sd_probe() {
         case "$em" in 0|1) _sd_emul_ok=$em ;; esac
     }
     sd_shell_target >/dev/null
-    printf '  目标=%s℃ 真实=%s 上限=%s 温区=%s 停止线=%s 写入=%s\n' \
+    printf '  目标=%s℃ 真实=%s 上限=%s 温区=%s 写入=%s\n' \
         "${_sd_last_out:-0}" "${_sd_last_cur:--}" "${_sd_last_lim:--}" \
-        "${_sd_last_zone:--}" "${_sd_last_barrier:--}" "$_sd_emul_ok"
+        "${_sd_last_zone:--}" "$_sd_emul_ok"
     if [ "${_sd_last_out:-0}" = "0" ]; then
         printf '  -> 目标为 0 表示关闭模拟：要么读到温度失败，要么真实温度已到停止线\n'
     fi
@@ -594,7 +594,6 @@ _sd_scanned=0
 _sd_temp_fail=0
 _sd_last_cur=""
 _sd_last_out=""
-_sd_wall_hold=0
 
 sd_curr_watch() {
     local n ce

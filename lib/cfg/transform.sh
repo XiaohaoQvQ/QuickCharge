@@ -208,10 +208,12 @@ sd_fingerprint() {
     vc=$(sd_prop_get versionCode)
     [ -n "$vc" ] || vc=$(sd_prop_get versioncode)
     off=$(sd_state_int curve_offset 120 0 300)
-    printf '%s-%s-%s-%s' \
+    # batt_spoof 也要进指纹：它决定 SkinTemperatureNode 指向哪个温区，
+    # 不进指纹的话切换开关后覆盖层不会重建。
+    printf '%s-%s-%s-%s-%s' \
         "$(getprop ro.build.display.id)" \
         "$(getprop ro.build.version.security_patch)" \
-        "${vc:-0}" "$off"
+        "${vc:-0}" "$off" "$(sd_state_get batt_spoof off)"
 }
 
 # 产物自检：改写只是文本替换，语义可能被改坏。
