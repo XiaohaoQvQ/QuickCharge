@@ -69,6 +69,9 @@ wait_dead() { # pid [超时]：等进程真正退出，替代 kill 后 sleep 1
 
 # 重跑清理
 pkill -f 'service[.]sh --daemon' 2>/dev/null && sleep 1
+# 上一轮若有 bind mount 残留在温区 temp 上，rm -rf 会报 Device or resource busy，
+# 目录删不干净就会污染本轮用例。
+for _m in /sys/class/thermal/*/temp; do umount -l "$_m" 2>/dev/null; done
 rm -rf /data/adb/modules/quickcharge /data/adb/modules_update/quickcharge
 for _m in $(awk '$2 ~ "^/vendor/etc/" {print $2}' /proc/mounts 2>/dev/null); do
     umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null
@@ -647,11 +650,19 @@ echo "$P" | grep -q '"w":6.30' && ok "功率 6.30W" || ng "功率计算错误: $
 echo "$P" | grep -q '"temp":38' && ok "温度 380→38℃" || ng "温度换算错误"
 echo "$P" | grep -q '"cap":80' && ok "电量 80" || ng "电量错误"
 echo "$P" | grep -q '"status":"Discharging"' && ok "状态字段" || ng "状态字段错误"
+# 以 mA 报电芯电流的机型（部分 MTK）：充电中 1200 就是 1.2A。
+# 放电时的小读数两可（1200 可能是 1.2A 也可能是 1.2mA），未判定前按 µA 口径。
+# 上面 µA 机型的用例已把单位锁写进 data/cur.unit；真机不会换节点单位，这里换机型要清掉。
+rm -f "$SDD/cur.unit"
+printf '%s\n' 'Charging' >/sys/class/power_supply/battery/status
 printf '%s\n' '1200' >/sys/class/power_supply/battery/current_now
 printf '%s\n' '4200' >/sys/class/power_supply/battery/voltage_now
 P2=$(sh /opt/qc/action.sh power 2>/dev/null)
-echo "$P2" | grep -q '"ma":-1200' && ok "mA 单位保留，放电符号归一为负" || ng "mA 单位误判: $P2"
+echo "$P2" | grep -q '"ma":1200,' && ok "mA 节点充电中按 mA 认" || ng "mA 单位误判: $P2"
 echo "$P2" | grep -q '"w":5.04' && ok "mA×mV 功率 5.04W" || ng "mA 功率错误"
+printf '%s\n' 'Discharging' >/sys/class/power_supply/battery/status
+P3=$(sh /opt/qc/action.sh power 2>/dev/null)
+echo "$P3" | grep -q '"ma":-1,' && ok "放电中小读数不放大成安培" || ng "放电电流被放大: $P3"
 printf 'Charging\n' >/sys/class/power_supply/battery/status
 printf '%s\n' '-1500000' >/sys/class/power_supply/battery/current_now
 printf '%s\n' '4200000' >/sys/class/power_supply/battery/voltage_now
@@ -1021,7 +1032,8 @@ printf 'Charging\n' >/sys/class/power_supply/battery/status
 printf '50\n'       >/sys/class/power_supply/battery/capacity
 SD_DATA=$SDD SD_MODDIR=/opt/qc sh /opt/qc/service.sh --daemon >/tmp/d16d.log 2>&1 &
 D16D=$!
-wait_eq "/sys/class/thermal/thermal_zone0/emul_temp" "28000" 4 "tick=60 插电仍伪装"
+# 上限 8 秒：机器负载高时 service 起步本身就要两三秒，4 秒偶发超时；仍远小于 tick=60
+wait_eq "/sys/class/thermal/thermal_zone0/emul_temp" "28000" 8 "tick=60 插电仍伪装"
 printf 'Discharging\n' >/sys/class/power_supply/battery/status
 wait_eq "/sys/class/thermal/thermal_zone0/emul_temp" "0" 12 "tick=60 拔电 12 秒内还原"
 kill -TERM "$D16D" 2>/dev/null; wait_dead "$D16D"
@@ -2960,6 +2972,34 @@ case "$R" in
     *bcc_currentw*) ok "候选清单标出可写节点（bcc_current w）" ;;
     *) ng "候选清单没标出 bcc_current：$R" ;;
 esac
+
+# (7) 撤销电池伪装要连 .real 备份一起删：留着的话下次伪装前面板会读到上一次的旧值
+O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d7" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/ps" \
+    SD_SPOOF_DIR="$_v61/sp" sh -c '
+. /opt/qc/lib/qc.sh
+sd_state_set shell_temp 30 >/dev/null 2>&1; sd_state_load
+printf "400\n" >"$1/ps/battery/temp"
+sd_charge_batt_spoof >/dev/null 2>&1
+r1=$(test -f "$SD_RUN/batt.real" && echo keep || echo none)
+sd_spoof_batt_off >/dev/null 2>&1
+r2=$(test -f "$SD_RUN/batt.real" && echo keep || echo gone)
+printf "%s %s" "$r1" "$r2"' _ "$_v61" 2>/dev/null)
+eq "$O" "keep gone" "撤销电池伪装时删掉 .real 备份"
+
+# (8) 电池温区被伪装时，面板「真实温度」跟电量计走，而不是停在伪装那一刻的备份
+O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d8" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/ps" \
+    SD_SPOOF_DIR="$_v61/sp" sh -c '
+. /opt/qc/lib/qc.sh
+sd_state_set shell_temp 30 >/dev/null 2>&1; sd_state_load
+printf "400\n" >"$1/ps/battery/temp"
+sd_charge_batt_spoof >/dev/null 2>&1
+sd_read_real; a=$_sd_rr_real
+printf "410\n" >"$1/ps/battery/temp"
+sd_read_real; b=$_sd_rr_real
+printf "%s %s %s" "$a" "$b" "${_sd_rr_src:-}"' _ "$_v61" 2>/dev/null)
+eq "$O" "40 41 live" "电池伪装中面板真实温度 = 电量计实时值"
+
+for _m in "$_v61"/z/*/temp; do umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null; done
 rm -rf "$_v61"
 
 if [ "$FAIL" -gt 0 ]; then

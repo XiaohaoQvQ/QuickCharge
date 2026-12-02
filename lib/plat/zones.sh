@@ -212,9 +212,20 @@ sd_sentinel_temp_v() {
 # 温区正在被伪装时，temp 读到的是自己写进去的目标值。
 # 改写前的原始值备份在 run/<zone>.real（已归一成 ℃），有备份就先读它。
 sd_zone_real_v() {
-    local z="$1" b
+    local z="$1" b e t
+    # 电池类温区的真值就是电量计，而且是实时的。备份只在伪装那一刻取过一次，
+    # 长时间充电会一直停在开始伪装时的读数上（电池已经 41℃ 面板还显示 35℃）。
+    if sd_spoof_file "$z"; then
+        _sd_zones_ready
+        for e in $_sd_zones; do
+            [ "${e%%:*}" = "$z" ] || continue
+            t=${e#*:}
+            sd_zone_class "$t"
+            [ "$_sd_zc" = battery ] && sd_batt_temp_v && return 0
+            break
+        done
+    fi
     b="$SD_RUN/${z##*/}.real"
-    # 备份只在还挂着伪装时有效：撤销后 .real 不会立刻删，直接用会读到旧值。
     if [ -f "$b" ] && sd_spoof_file "$z"; then
         _sd_rv=""
         read -r _sd_rv <"$b" 2>/dev/null

@@ -32,7 +32,9 @@ sd_spoof_file() {
 sd_spoof_unlink() {
     local b
     b=$(basename "$1")
-    rm -f "$SD_RUN/$b.temp" "$SD_SPOOF_DEF/$b.temp" 2>/dev/null
+    # .real 是伪装前那一刻的读数，撤销后必须一起删：留着的话下次伪装前
+    # 面板会读到上一次的旧值。
+    rm -f "$SD_RUN/$b.temp" "$SD_RUN/$b.real" "$SD_SPOOF_DEF/$b.temp" 2>/dev/null
     [ -n "$SD_SPOOF_DIR" ] && rm -f "$SD_SPOOF_DIR/$b.temp" 2>/dev/null
     rmdir "$SD_SPOOF_DEF" 2>/dev/null
     [ -n "$SD_SPOOF_DIR" ] && rmdir "$SD_SPOOF_DIR" 2>/dev/null
@@ -123,7 +125,8 @@ sd_spoof_apply() {
         fi
         _sd_spoof_total=$((_sd_spoof_total + 1))
 
-        if [ ! -f "$SD_RUN/$(basename "$z").real" ]; then
+        # 只在这个温区还没被伪装时取备份：已经挂着的话 temp 读到的是自己写的假值。
+        if [ ! -f "$SD_RUN/$(basename "$z").real" ] || ! sd_spoof_file "$z"; then
             _sd_diag_temp "$z" >"$SD_RUN/$(basename "$z").real" 2>/dev/null
         fi
         sd_zone_temp_unit "$z"

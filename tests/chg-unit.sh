@@ -314,6 +314,12 @@ echo "[17] FCC 节点单位按名字判"
 chk "50000µA → 50mA" "$(setup; mkdir -p "$ROOT/ps/battery"; run_sh 'printf "50000\n" >"$SD_PS/battery/current_max"; sd_scr_read_ma "$SD_PS/battery/current_max"; printf %s "$_sd_rv"')" "50"
 chk "bcc_current 1500mA 仍为 1500" "$(setup; mkdir -p "$ROOT/oplus/battery"; run_sh 'printf "1500\n" >"$SD_OPLUS_CHG/bcc_current"; sd_scr_read_ma "$SD_OPLUS_CHG/bcc_current"; printf %s "$_sd_rv"')" "1500"
 
+echo "[18] 电芯电流单位：见过 >12A 就锁 µA；小读数只在充电中按 mA 认"
+chk "未充电时 8000 是 8mA，不是 8A" "$(setup; printf 'Discharging\\n' >"$ROOT/ps/battery/status"; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
+chk "充电中 8000 按 mA 节点认（8A）" "$(setup; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000000"
+chk "见过 2617000 后涓流仍按 µA" "$(setup; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 2617000; sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
+chk "单位锁落盘，新进程照样认" "$(setup; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 2617000' >/dev/null; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]
