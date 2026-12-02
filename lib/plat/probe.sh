@@ -199,7 +199,7 @@ sd_probe() {
         printf '  mtk_battery_cmd: 无\n'
     fi
     if [ -d "$SD_VOTABLE" ]; then
-        printf '  oplus-votable: 存在 · 仅 UFCS/PPS 有效，本模块只探测不写\n'
+        printf '  oplus-votable: 存在 · 仅 UFCS/PPS 有效，模块会写 force_val 提流\n'
     else
         printf '  oplus-votable: 无\n'
     fi
