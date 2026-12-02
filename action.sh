@@ -347,12 +347,25 @@ sd_set_pscale() {
     echo "电流校准 -> $v%（100 为原始读数）"
 }
 
+# batt_spoof 在覆盖层指纹里（它决定 SkinTemperatureNode 指向谁）。
+# 只改 state 不重建的话，QEGA_Config 要等下次重启才跟着变。
+_sd_batt_rebuild_overrides() {
+    [ "$(sd_state_get overrides_off 1)" = 0 ] || return 0
+    sd_umount_overrides
+    rm -f "$SD_BUILT" 2>/dev/null
+    sd_build_overrides
+    sd_mount_overrides
+    sd_dbg cmd "batt_spoof 变化，已重建配置覆盖层"
+    return 0
+}
+
 sd_set_batt() {
     local v="$1" real
     case "$v" in
         off|0)
             sd_state_set batt_spoof off
             sd_spoof_batt_off
+            _sd_batt_rebuild_overrides
             sd_info cmd "电池 NTC 伪装 → 关闭"
             echo "电池 NTC 伪装 -> 关闭（电池温度恢复真实）"
             return 0 ;;
@@ -372,6 +385,7 @@ sd_set_batt() {
         echo "电池 NTC 伪装 -> ${v}℃（真实 ${real}℃；不按温度撤销）"
         echo "  注意：系统读到的电池温度被钉在 ${v}℃，与真实 ${real}℃ 不一致；"
         echo "        按温区判档的策略会据此重新算电流，功率可能跟着抖。"
+        _sd_batt_rebuild_overrides
     else
         echo "电池伪装写入失败：本机电池温区没有可挂载的 temp 节点"
         sd_state_set batt_spoof off

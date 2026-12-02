@@ -3,7 +3,7 @@
 
 sd_check() {
     local n=0 ok=0 emul="" sh="" cfg=0 cur="" cells=1 why="" grade="" note=""
-    local temp_ok=0 sname="" e z t pt pr ncur=0
+    local temp_ok=0 sname="" e z t pt pr ncur=0 raw="" nrm="" u=""
 
     printf '== Quick Charge 适配检查 ==\n'
     printf '模块: v%s · %s / Android %s\n' \
@@ -120,7 +120,7 @@ sd_check() {
     for e in "$SD_PS/usb/current_max" "$SD_OPLUS_USB/current_max"; do
         [ -e "$e" ] || continue
         sd_read1 "$e" || continue
-        im=$_sd_rv; break
+        sd_i_norm "$e" "$_sd_rv" && { im=$_sd_rv; break; }
     done
     case "$iv" in
         ''|*[!0-9]*) ;;
@@ -139,6 +139,19 @@ sd_check() {
     else
         printf '[--] 输入     读不到（usb 节点不报电压）\n'
     fi
+
+    # 电芯电流的原始值与单位：真机上确认节点量纲就看这一行。
+    for e in "$SD_PS/battery/current_now" "$SD_PS/bms/current_now" "$SD_OPLUS_CHG/bcc_current"; do
+        [ -r "$e" ] || continue
+        sd_read1 "$e" || continue
+        raw=$_sd_rv
+        sd_i_norm "$e" "$raw" && nrm=$_sd_rv || break
+        case "$nrm" in ''|*[!0-9-]*) break ;; esac
+        a=${nrm#-}; [ "$a" = "${raw#-}" ] && u=µA || u=mA
+        printf '[ok] 电流     %s 原始 %s → %smA（按 %s）\n' "${e#*/class/}" "$raw" \
+            "$(awk -v i="$nrm" 'BEGIN{printf "%.0f", i/1000}' 2>/dev/null)" "$u"
+        break
+    done
 
     if [ "$ok" -eq 0 ]; then
         grade=D; note="温区读不到，伪装没有依据"

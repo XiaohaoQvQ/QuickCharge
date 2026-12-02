@@ -159,19 +159,60 @@ sd_uv_norm() {
 # 电流归一：统一到 µA。
 # 不能按量级猜：usb/current_now 待机报 14000 是 µA（14mA），按「小于 20000 就是 mA」
 # 去乘 1000 会变成 14A / 70W，日志和面板全被带偏。量级只用来确认「一定是 µA」。
+_sd_cur_lock=""
+_sd_cur_ma_cnt=0
+
+# 电芯电流的单位判一次就锁住：见过 >12A 的原始读数，这个节点就只能是 µA
+# （没有哪个电芯节点用 mA 报 12000）。锁存到 data/cur.unit，重启后照样认得。
+_sd_cur_ua_locked() {
+    local f="${SD_DATA:-}/cur.unit"
+    [ "${_sd_cur_lock:-}" = ua ] && return 0
+    [ -n "${SD_DATA:-}" ] && [ "$(tr -d '\r\n' <"$f" 2>/dev/null)" = ua ] && { _sd_cur_lock=ua; return 0; }
+    return 1
+}
+
+_sd_cur_ua_lock() {
+    _sd_cur_lock=ua
+    [ -n "${SD_DATA:-}" ] && printf 'ua\n' >"${SD_DATA}/cur.unit" 2>/dev/null
+    return 0
+}
+
 sd_i_norm() {
     local p="$1" v="${2:-}" a
     case "$v" in ''|*[!0-9-]*) _sd_rv=$v; return 1 ;; esac
     a=${v#-}
-    [ "$a" -gt 100000 ] && { _sd_rv=$v; return 0; }
+    if [ "$a" -gt 100000 ]; then
+        case "$p" in
+            */battery/current_now|*/bms/current_now|*/battery/current_avg|*/battery/input_current_now) _sd_cur_ua_lock ;;
+        esac
+        _sd_rv=$v
+        return 0
+    fi
     case "$p" in
         */bcc_current|*/bcc_max|*/normal_current_now|*/step_charging_current|\
         */chg_current_max|*/input_current_limit|*/charger/current_max)
             _sd_rv=$((v * 1000)) ;;
         */battery/current_now|*/bms/current_now|*/battery/current_avg|*/battery/input_current_now)
-            # 电芯侧：12A 以上的读数不存在。>12000 只可能是 µA 节点报的 12mA 以下；
-            # 其余按 mA 认——部分 MTK / 欧加内核的电芯电流就是 mA。
-            if [ "$a" -gt 12000 ]; then _sd_rv=$v; else _sd_rv=$((v * 1000)); fi ;;
+            if _sd_cur_ua_locked || [ "$a" -gt 12000 ]; then
+                _sd_cur_ua_lock
+                _sd_rv=$v
+            elif [ "${_sd_cur_lock:-}" = ma ]; then
+                _sd_rv=$((v * 1000))
+            else
+                # 小读数两可：µA 节点涓流时报 8000 是 8mA，mA 节点快充时报 3000 是 3A。
+                # 未判定前只在「正在充电」时按 mA 认——充电中的电流不会长期低于 12mA；
+                # 未充电时按 Linux 口径 µA，待机 8000µA 才是 8mA 而不是 8A。
+                sd_batt_status_v
+                case "$_sd_rv" in
+                    Charging)
+                        _sd_rv=$((v * 1000))
+                        # 连续 30 次「充电中却只有几 mA」：这只能是 mA 节点。锁在本进程内，
+                        # 见到 >12A 的读数随时改判 µA。
+                        _sd_cur_ma_cnt=$((_sd_cur_ma_cnt + 1))
+                        [ "$_sd_cur_ma_cnt" -ge 30 ] && _sd_cur_lock=ma ;;
+                    *) _sd_rv=$v ;;
+                esac
+            fi ;;
         *) _sd_rv=$v ;;
     esac
     return 0
