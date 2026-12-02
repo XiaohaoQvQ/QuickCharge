@@ -44,7 +44,11 @@ sd_state_load() {
         esac
     done 2>/dev/null <"$SD_STATE"
     [ -n "$_unknown" ] && sd_warn state "state.conf 有未知键:$_unknown（保留但不会被读取）"
-    case "$_st_log_level" in 0|1|2|3|4) ;; *) _st_log_level=2 ;; esac
+    # 只有 0（关）和 2（开）两档；旧版本的 1/3/4 都算「开着」，统一归到 2。
+    case "$_st_log_level" in
+        0) _st_log_level=0 ;;
+        *) _st_log_level=2 ;;
+    esac
     qc_log_level "$_st_log_level"
     return 0
 }

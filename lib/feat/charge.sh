@@ -324,8 +324,44 @@ sd_volt_pack() {
     return 0
 }
 
-# 电池电流的 5 点中值。
+# 掉功率事件：2 秒一采，电池侧从 12W 以上掉到 4W 以下记一条，恢复再记一条。
+# 只记不改：用来回答「什么时候掉的、当时多热、降流档几档」。
 
+sd_pwr_drop_watch() {
+    local st="" vbat="" ibat="" pb=0 prev="${_sd_pwr_prev:-0}" now vusb="" bt="" cool=""
+    sd_batt_status_v && st=$_sd_rv
+    case "$st" in
+        *Charging*) ;;
+        *) _sd_pwr_prev=0; _sd_pwr_low=0; return 0 ;;
+    esac
+    sd_ps_attr_v voltage_now && vbat=$_sd_rv
+    sd_chg_current_v && ibat=$_sd_rv
+    [ -n "$vbat" ] && [ -n "$ibat" ] || return 0
+    sd_uv_norm "$vbat" && vbat=$_sd_rv
+    case "$vbat$ibat" in *[!0-9-]*) return 0 ;; esac
+    [ "$ibat" -lt 0 ] && ibat=$((-ibat))
+    pb=$(( ibat * vbat / 1000000000000 ))
+    _sd_pwr_prev=$pb
+
+    if [ "$pb" -lt 4 ] && [ "$prev" -ge 12 ]; then
+        now=$(date +%s)
+        if [ $((now - ${_sd_pwr_drop_at:-0})) -ge 30 ]; then
+            _sd_pwr_drop_at=$now
+            sd_read1 "$SD_OPLUS_USB/voltage_now" && { sd_uv_norm "$_sd_rv" && vusb=$_sd_rv; }
+            sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
+            sd_batt_temp_v && bt=$_sd_rv
+            vusb=$(( (${vusb:-0} + 50000) / 100000 ))
+            sd_warn charge "掉功率 ${prev}W→${pb}W vusb=$((vusb / 10)).$((vusb % 10))V batt=${bt:-?}℃ cool=${cool:-?}"
+        fi
+        _sd_pwr_low=1
+    elif [ "$pb" -ge 12 ] && [ "${_sd_pwr_low:-0}" = 1 ]; then
+        _sd_pwr_low=0
+        sd_info charge "功率恢复 ${pb}W"
+    fi
+    return 0
+}
+
+# 电池电流的 5 点中值。
 sd_power_median() {
     local raw="$1" code="$2" now t c v tmp n sorted mid
     _sd_rv=""

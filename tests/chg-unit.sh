@@ -212,7 +212,7 @@ echo "$line" | grep -q 'pin=18.0W'  && ok "pin = iusb×vusb" || bad "pin: $line"
 echo "$line" | grep -q 'pb=16.9W'   && ok "pb = |ibat|×vbat" || bad "pb: $line"
 echo "$line" | grep -q 'cells=1'    && ok "cells 字段" || bad "cells: $line"
 
-echo "[10] 日志级别语义：0 关 / 1 事件 / 2 现场"
+echo "[10] 日志两档：0 关 / 其余归到 2（旧的 1、3、4 都算开着）"
 setup
 sed -i 's/log_level=3/log_level=0/' "$BASE/data/state.conf"
 run_sh 'sd_info log "不应出现"; sd_chg_snapshot 1'
@@ -223,8 +223,33 @@ chk "级别 0 不写快照" "$(cnt)" "0"
 setup
 sed -i 's/log_level=3/log_level=1/' "$BASE/data/state.conf"
 run_sh 'sd_info log "事件应出现"; sd_chg_snapshot 1'
-grep -q '事件应出现' "$BASE/data/log.txt" && ok "级别 1 写事件" || bad "级别 1 丢了事件"
+grep -q '事件应出现' "$BASE/data/log.txt" && ok "级别 1 归到 2，事件照写" || bad "级别 1 丢了事件"
 chk "级别 1 写快照" "$(cnt)" "1"
+
+setup
+sed -i 's/log_level=3/log_level=4/' "$BASE/data/state.conf"
+chk "级别 4 归到 2" "$(run_sh 'sd_state_get log_level')" "2"
+
+echo "[11] 掉功率事件：只在 12W 以上掉到 4W 以下时记一条"
+setup
+printf -- '-8000000\n' >"$ROOT/ps/battery/current_now"
+chk "掉档写一条" "$(run_sh 'sd_pwr_drop_watch
+        printf -- "-100000\n" >"$SD_PS/battery/current_now"; sd_pwr_drop_watch
+        grep -c 掉功率 "$SD_LOG"')" "1"
+setup
+printf -- '-8000000\n' >"$ROOT/ps/battery/current_now"
+chk "恢复写一条" "$(run_sh 'sd_pwr_drop_watch
+        printf -- "-100000\n" >"$SD_PS/battery/current_now"; sd_pwr_drop_watch
+        printf -- "-8000000\n" >"$SD_PS/battery/current_now"; sd_pwr_drop_watch
+        grep -c 功率恢复 "$SD_LOG"')" "1"
+setup
+printf -- '-3000000\n' >"$ROOT/ps/battery/current_now"
+chk "12W 掉到 12W 不算掉" "$(run_sh 'sd_pwr_drop_watch
+        printf -- "-2800000\n" >"$SD_PS/battery/current_now"; sd_pwr_drop_watch
+        grep -c 掉功率 "$SD_LOG" 2>/dev/null || echo 0')" "0"
+setup
+printf 'Discharging\n' >"$ROOT/ps/battery/status"
+chk "没充电不记" "$(run_sh 'sd_pwr_drop_watch; sd_pwr_drop_watch; grep -c 掉功率 "$SD_LOG" 2>/dev/null || echo 0')" "0"
 
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
