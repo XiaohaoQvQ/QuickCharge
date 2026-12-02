@@ -62,6 +62,7 @@ sd_screen_tick() {
 # 亮屏快充
 
 SD_SCR_NODE=""
+SD_SCR_NODE_AT=0
 SD_SCR_ORIG="$SD_RUN/scr.orig"
 SD_SCR_WAY="$SD_RUN/scr.way"
 SD_SCR_FAIL="$SD_RUN/scr.fail"
@@ -85,12 +86,19 @@ sd_scr_mark_bad() {
 }
 
 sd_scr_node() {
+    local p _t
     if [ -n "$SD_SCR_NODE" ]; then
-        [ "$SD_SCR_NODE" = none ] && return 1
-        [ -e "$SD_SCR_NODE" ] && return 0
-        SD_SCR_NODE=""
+        if [ "$SD_SCR_NODE" = none ]; then
+            # 判死不是永久属性：开机早期节点就是会晚出现，给 5 分钟 TTL 再探。
+            _t=$(qc_up 2>/dev/null)
+            case "$_t" in ''|*[!0-9]*) _t=0 ;; esac
+            [ $((_t - ${SD_SCR_NODE_AT:-0})) -lt 300 ] && return 1
+            SD_SCR_NODE=""
+        else
+            [ -e "$SD_SCR_NODE" ] && return 0
+            SD_SCR_NODE=""
+        fi
     fi
-    local p
     for p in /sys/module/oplus_chg/parameters/ignore_screen_state \
              /sys/module/oplus_chg_v2/parameters/ignore_screen_state \
              /sys/module/oplus_charge/parameters/ignore_screen_state \
@@ -98,6 +106,7 @@ sd_scr_node() {
         [ -e "$p" ] && { SD_SCR_NODE=$p; return 0; }
     done
     SD_SCR_NODE=none
+    SD_SCR_NODE_AT=$(qc_up 2>/dev/null)
     return 1
 }
 
@@ -149,6 +158,8 @@ sd_scr_read_ma() {
     sd_read1 "$1" || return 1
     v=$_sd_rv
     case "$v" in ''|*[!0-9]*) return 1 ;; esac
+    # 留一份原始值：判单位要靠「节点报的是 µA 还是 mA」，除完之后这个信息就没了。
+    _sd_scr_raw=$v
     if [ "$v" -gt 100000 ]; then _sd_rv=$((v / 1000)); else _sd_rv=$v; fi
     return 0
 }
@@ -237,7 +248,7 @@ sd_scr_apply() {
         case "$raw" in ''|*[!0-9]*) raw=$cur ;; esac
         printf '%s|%s\n' "$_sd_sf" "$raw" >"$SD_SCR_ORIG" 2>/dev/null
     fi
-    _sd_curr_unit "$_sd_sf" "$cur"
+    _sd_curr_unit "$_sd_sf" "${_sd_scr_raw:-$cur}"
     if [ "$_sd_unit" = ua ]; then
         printf '%s\n' "$((tgt * 1000))" >"$_sd_sf" 2>/dev/null || { sd_scr_mark_bad "$_sd_sf"; return 1; }
     else

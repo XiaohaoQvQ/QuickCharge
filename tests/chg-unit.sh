@@ -226,6 +226,14 @@ printf -- '-2617000\n' >"$ROOT/ps/battery/current_now"
 line=$(run_sh 'sd_chg_line')
 echo "$line" | grep -q 'status=Charging?' && ok "状态滞后标问号" || bad "status: $line"
 
+echo "[9c] 明显不合理的电流不当真"
+setup
+printf '2030000\n'  >"$ROOT/ps/usb/current_now"
+printf '15000000\n' >"$ROOT/ps/usb/input_current_now"
+line=$(run_sh 'sd_chg_line')
+echo "$line" | grep -q 'iusb=2.03A' && ok "15A 假值被丢弃" || bad "iusb: $line"
+echo "$line" | grep -q 'pin=18.0W'  && ok "功率按真值算"   || bad "pin: $line"
+
 echo "[10] 日志两档：0 关 / 其余归到 2（旧的 1、3、4 都算开着）"
 setup
 sed -i 's/log_level=3/log_level=0/' "$BASE/data/state.conf"

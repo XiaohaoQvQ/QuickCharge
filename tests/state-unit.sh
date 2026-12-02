@@ -118,6 +118,22 @@ chk "boot_seen" "$(run_sh 'sd_boot_seen && echo 1 || echo 0')" 1
 setup; start_daemon; hb 1
 case "$(why)" in *"心跳"*|*"刚启动"*) ok "ok 态原因可读" ;; *) bad "ok 态原因：$(why)" ;; esac
 
+# 10) 状态锁：持有者还活着就不能抢，死了才清
+setup
+printf 'temp_mode=off\n' >"$BASE/data/state.conf"
+sh -c 'sleep 30' & HOLD=$!
+mkdir -p "$BASE/data/.state.lock"
+printf '%s\n' "$HOLD" >"$BASE/data/.state.lock/pid"
+run_sh 'sd_state_set temp_mode static'
+chk "活锁期间不写" "$(grep '^temp_mode=' "$BASE/data/state.conf")" "temp_mode=off"
+chk "活锁不被删掉" "$( [ -d "$BASE/data/.state.lock" ] && echo yes)" "yes"
+kill "$HOLD" 2>/dev/null
+wait "$HOLD" 2>/dev/null
+printf '999999\n' >"$BASE/data/.state.lock/pid"
+run_sh 'sd_state_set temp_mode static'
+chk "死锁清掉后照写" "$(grep '^temp_mode=' "$BASE/data/state.conf")" "temp_mode=static"
+chk "写完释放锁" "$( [ -d "$BASE/data/.state.lock" ] || echo gone)" "gone"
+
 stop_daemon
 rm -rf "$BASE" "$MU"
 printf '\n通过 %s，失败 %s\n' "$PASS" "$FAIL"

@@ -629,13 +629,15 @@ _sd_screen_val=""
 
 _sd_curr_unit() {
     local p="$1" cur="${2:-}"
+    # 传进来的是节点原始值：>100000 说明这个节点报 µA（3A 是 3000000）。
     case "$cur" in
         ''|*[!0-9]*) ;;
         *) [ "$cur" -gt 100000 ] && { _sd_unit=ua; return 0; } ;;
     esac
-    # bcc 系（bcc_current / bcc_max / normal_current_now）在欧加内核里是 mA。
+    # 数值看不出单位时按节点名：欧加内核里 bcc 系与 input_current_limit 是 mA。
     case "$p" in
-        */oplus_chg/*|*/input_current_limit|*/charger/current_max|*/bcc_current|*/bcc_max|*/normal_current_now) _sd_unit=ma ;;
+        */oplus_chg/*|*/input_current_limit|*/charger/current_max|\
+        */bcc_current|*/bcc_max|*/normal_current_now|*/step_charging_current) _sd_unit=ma ;;
         *) _sd_unit=ua ;;
     esac
 }
@@ -701,14 +703,21 @@ sd_curr_report() {
 }
 
 sd_cool_node() {
-    local p
-    [ "$_sd_cool_none" = 1 ] && return 1
+    local p _t
+    if [ "$_sd_cool_none" = 1 ]; then
+        # 判死带 TTL：开机早期节点晚出现是常事，不能整场开机都不再试
+        _t=$(qc_up 2>/dev/null)
+        case "$_t" in ''|*[!0-9]*) _t=0 ;; esac
+        [ $((_t - ${_sd_cool_at:-0})) -lt 300 ] && return 1
+        _sd_cool_none=0
+    fi
     if [ -n "$SD_COOL_NODE" ] && [ -e "$SD_COOL_NODE" ]; then return 0; fi
     for p in "$SD_OPLUS_CHG/cool_down" "$SD_OPLUS_CHG/oplus_cool_down" \
              /sys/class/oplus_chg/charger/cool_down; do
         [ -e "$p" ] && { SD_COOL_NODE=$p; return 0; }
     done
     _sd_cool_none=1
+    _sd_cool_at=$(qc_up 2>/dev/null)
     return 1
 }
 

@@ -68,6 +68,14 @@ _sd_pwr_log=""         # 上一次的归因，归因变了也要记一条
 _sd_pwr_cause=""
 
 # 功率归因
+# 取秒级时间戳：date 失败时给 0，别让空串把整条 $(( )) 变成语法错。
+_sd_now() {
+    local t
+    t=$(date +%s 2>/dev/null)
+    case "$t" in ''|*[!0-9]*) t=0 ;; esac
+    printf '%s' "$t"
+}
+
 sd_pwr_cause() {
     local cool="${1:-}" mode
     _sd_pwr_cause=""
@@ -203,7 +211,7 @@ sd_unlock_tick() {
     done
 
     # HAL 可能过一轮又写回去，这里会再压 0；日志按分钟节流，免得刷屏。
-    now=$(date +%s)
+    now=$(_sd_now)
     if [ "$n" -gt 0 ] && [ $((now - _sd_unlock_at)) -ge 60 ]; then
         sd_info charge "阶梯解锁：$n 个节点写 0（原值备份在 run/unlock.orig）"
         _sd_unlock_at=$now
@@ -384,7 +392,7 @@ sd_pwr_drop_watch() {
         _sd_vprev=$vusb
     fi
     if [ "$band" -ge 1 ] && [ "$pband" -ge 2 ] && [ "$band" -lt "$pband" ]; then
-        now=$(date +%s)
+        now=$(_sd_now)
         if [ $((now - ${_sd_vdrop_at:-0})) -ge 30 ]; then
             _sd_vdrop_at=$now
             sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
@@ -402,7 +410,7 @@ sd_pwr_drop_watch() {
     _sd_pwr_prev=$pb
 
     if [ "$pb" -lt 4 ] && [ "$prev" -ge 12 ]; then
-        now=$(date +%s)
+        now=$(_sd_now)
         if [ $((now - ${_sd_pwr_drop_at:-0})) -ge 30 ]; then
             _sd_pwr_drop_at=$now
             sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
@@ -422,7 +430,7 @@ sd_power_median() {
     local raw="$1" code="$2" now t c v tmp n sorted mid
     _sd_rv=""
     case "$raw" in ''|*[!0-9-]*) return 1 ;; esac
-    now=$(date +%s)
+    now=$(_sd_now)
     tmp="$SD_RUN/power.tmp.$$"
     : >"$tmp" 2>/dev/null || return 1
     if [ -f "$SD_PWR_HIST" ]; then

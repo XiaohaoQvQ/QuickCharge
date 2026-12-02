@@ -319,10 +319,10 @@ if [ "$_pfs_state" = stuck ] || \
     [ "$_ovn" -eq 0 ] && [ "$_pfs_state" != stuck ] && \
         sd_warn boot "覆盖层产物为 0（mode=$(sd_mount_mode)），走重建 + 补挂兜底"
     sd_umount_overrides
-    _t0=$(date +%s)
+    _t0=$(date +%s 2>/dev/null); case "$_t0" in ''|*[!0-9]*) _t0=0 ;; esac
     sd_build_overrides
     sd_mount_overrides
-    _t1=$(date +%s)
+    _t1=$(date +%s 2>/dev/null); case "$_t1" in ''|*[!0-9]*) _t1=0 ;; esac
     [ $((_t1 - _t0)) -gt 20 ] && sd_warn boot "service 阶段重建耗时 $((_t1 - _t0))s，可能撞上开机超时"
 elif [ "$_pfs_state" = safe ]; then
     sd_info boot "安全模式：覆盖层维持上次状态，不重建、不补挂"

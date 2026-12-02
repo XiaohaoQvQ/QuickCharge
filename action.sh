@@ -577,6 +577,11 @@ case "$1" in
              esac ;;
     reboot-safe)
         printf '0\n' >"$SD_DATA/boot.count"
+        # 三道闸一起清，否则「退出安全模式」只挂这一次，之后再掉就永远不补：
+        # phase.pfs 的 safe-mode、NoMount 无响应时落的 mw.hold、以及 mw.state 里已经 ≥3 的次数。
+        rm -f "$SD_RUN/mw.hold" "$SD_RUN/mw.state" 2>/dev/null
+        [ -f "$SD_DATA/phase.pfs" ] && \
+            sed -i 's/step=safe-mode/step=done/' "$SD_DATA/phase.pfs" 2>/dev/null
         sd_umount_overrides
         sd_build_overrides
         sd_mount_overrides
