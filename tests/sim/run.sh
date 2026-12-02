@@ -1410,6 +1410,8 @@ C=$(SD_DATA=$SDD SD_MODDIR=/opt/qc SD_NO_DAEMON=1 sh /opt/qc/action.sh check)
 case "$C" in *"[ok] 温区"*) ok "check 报告温区" ;; *) ng "check 缺温区: $C" ;; esac
 case "$C" in *"电芯"*) ok "check 报告电芯" ;; *) ng "check 缺电芯: $C" ;; esac
 case "$C" in *"结论:"*) ok "check 给出结论" ;; *) ng "check 缺结论: $C" ;; esac
+# 输入电压是排功率问题的第一现场，check 里必须有
+case "$C" in *"输入"*) ok "check 报告输入侧" ;; *) ng "check 缺输入: $C" ;; esac
 # 版本号从 module.prop 读，避免每次发版都要回来改断言
 _V=$(sed -n 's/^version=//p' /opt/qc/module.prop)
 case "$C" in *"v$_V"*) ok "check 打印版本 v$_V" ;; *) ng "check 缺版本: $C" ;; esac
