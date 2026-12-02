@@ -16,6 +16,7 @@ setup() {
              "$BASE/mms/ufcs" "$BASE/mms/pps" "$BASE/mms/vooc" "$BASE/mms/pd" "$BASE/chg" "$MOD"
     ln -sfn "$SRC/lib" "$MOD/lib"
     printf 'Charging\n'         >"$BASE/ps/battery/status"
+    printf '9000000\n'          >"$BASE/chg/voltage_now"
     printf '4400000\n'          >"$BASE/ps/battery/voltage_now"
     printf '330\n'              >"$BASE/ps/battery/temp"
     printf '1500\n'             >"$BASE/vot/UFCS_CURR/force_val"
@@ -80,8 +81,23 @@ chk "PPS 走 PPS 节点" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/PPS_CURR/force_act
 setup; mms_on ufcs
 printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
 chk "票值为 0 不接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
-chk "票值过小只退避 2 分钟" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.hold" || test -f "$SD_RUN/ufcs.soft" && echo yes')" "yes"
+chk "票值过小只做短退避" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.hold" || test -f "$SD_RUN/ufcs.soft" && echo yes')" "yes"
 chk "退避期内不再写" "$(run 'sd_uf_tick; sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+# 拔线那一帧票值也是 0：那时候不该记退避，否则插上后要白等一整轮才准接管。
+setup; mms_on ufcs
+printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
+printf '0\n' >"$BASE/chg/voltage_now"
+chk "无输入不记退避" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.soft" && echo yes || echo no')" "no"
+setup; mms_on ufcs
+printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
+rm -f "$BASE/chg/voltage_now"
+chk "输入节点缺失也不记退避" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.soft" && echo yes || echo no')" "no"
+# status 慢半拍：插着 9V、电流已经灌进去（负），status 还挂 Discharging，也要接管。
+setup; mms_on ufcs
+printf 'Discharging\n'   >"$BASE/ps/battery/status"
+printf -- '-1500000\n'   >"$BASE/ps/battery/current_now"
+printf '1300000\n'       >"$BASE/chg/current_now"
+chk "status 滞后但电流为负仍接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "1"
 setup; mms_on ufcs
 chk "状态行显示实际票值" "$(run 'sd_uf_tick; sd_uf_line')" "ufcs 接管中 1500mA"
 

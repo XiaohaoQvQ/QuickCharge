@@ -429,14 +429,18 @@ sd_mms_scan() {
 # 适配器在不在位。
 
 sd_usb_present() {
-    local o="" v="" i="" st=""
+    local o="" v="" i="" st="" _p
     sd_read1 "$SD_PS/usb/online" && o=$_sd_rv
     [ -n "$o" ] || { sd_read1 "$SD_PS/usb/present" && o=$_sd_rv; }
     case "$o" in
         1|Y|y|yes|true)  return 0 ;;
         0|N|n|no|false) return 1 ;;
     esac
-    v=""; sd_read1 "$SD_PS/usb/voltage_now" && v=$_sd_rv
+    # ColorOS 16 上 power_supply/usb 可能只是空壳，实测电压得再看 oplus 节点
+    v=""
+    for _p in "$SD_PS/usb/voltage_now" "$SD_OPLUS_USB/voltage_now"; do
+        sd_read1 "$_p" && { v=$_sd_rv; break; }
+    done
     [ -n "$v" ] && sd_uv_norm "$v" && v=$_sd_rv
     i=""; sd_chg_input_v && i=$_sd_rv
     case "$i" in -*) i=${i#-} ;; esac

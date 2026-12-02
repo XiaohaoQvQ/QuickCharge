@@ -235,16 +235,27 @@ sd_chg_line_fill() {
     sd_cells_resolve && cells=$_sd_rv
 
     # 输入侧与电池侧功率都算出来：输入掉、电池不掉是充电器/线的问题；两边一起掉才是负载或降档。
-    pin=-1; pb=-1
+    # 电池侧带符号：充电为正（电流节点报负），放电为负。不带符号的话拔线那一帧会显示成正的 4.7W，
+    # 看上去像还在充，实际上是电池在放。
+    pin=""; pb=""
     if [ -n "$iusb" ] && [ -n "$vusb" ]; then
         pin=$(awk -v i="$iusb" -v v="$vusb" 'BEGIN{ printf "%.1f", (i<0?-i:i)*v/1e12 }' 2>/dev/null)
     fi
     if [ -n "$ibat" ] && [ -n "$vbat" ]; then
-        pb=$(awk -v i="$ibat" -v v="$vbat" \
-            'BEGIN{ printf "%.1f", (i<0?-i:i)*v/1e12 }' 2>/dev/null)
+        pb=$(awk -v i="$ibat" -v v="$vbat" 'BEGIN{ printf "%.1f", -i*v/1e12 }' 2>/dev/null)
     fi
-    case "$pin" in ''|*[!0-9.]*|-1) pin="?" ;; esac
-    case "$pb"  in ''|*[!0-9.]*|-1) pb="?"  ;; esac
+    case "$pin" in ''|*[!0-9.]*) pin="?" ;; esac
+    case "$pb"  in ''|*[!0-9.-]*) pb="?"  ;; esac
+
+    # 内核 status 比电流慢半拍：插上后几秒还报 Discharging，日志就变成「ibat=-2617mA 却在放电」。
+    # 用电极性把这种自相矛盾标出来，不直接改状态，免得掩盖真实掉电。
+    if [ -n "$ibat" ]; then
+        if [ "$ibat" -le -200000 ]; then
+            case "$st" in *Charging*|Full) ;; *) st="Charging?" ;; esac
+        elif [ "$ibat" -ge 200000 ]; then
+            case "$st" in *Charging*|Full) st="Discharging?" ;; esac
+        fi
+    fi
 
     f=$(_sd_chg_fmt "$vusb" "$imax" "$vbat" "$ibat")
     # shellcheck disable=SC2086
