@@ -160,7 +160,6 @@ sd_uv_norm() {
 # 不能按量级猜：usb/current_now 待机报 14000 是 µA（14mA），按「小于 20000 就是 mA」
 # 去乘 1000 会变成 14A / 70W，日志和面板全被带偏。量级只用来确认「一定是 µA」。
 _sd_cur_lock=""
-_sd_cur_ma_cnt=0
 
 # 电芯电流的单位判一次就锁住：见过 >12A 的原始读数，这个节点就只能是 µA
 # （没有哪个电芯节点用 mA 报 12000）。锁存到 data/cur.unit，重启后照样认得。
@@ -175,6 +174,32 @@ _sd_cur_ua_lock() {
     _sd_cur_lock=ua
     [ -n "${SD_DATA:-}" ] && printf 'ua\n' >"${SD_DATA}/cur.unit" 2>/dev/null
     return 0
+}
+
+# 充电中的小读数（≤12000）要不要按 mA 认。单看这一个数分不出来，要找旁证：
+#  1. bcc_current 按节点名是 mA，与原始读数同量级（0.3~3 倍）→ 原始值也是 mA；
+#  2. 电量 <85% 时充电电流不会长期低于 12mA（那只有 0.05W）→ 只可能是 mA 节点。
+# 涓流只出现在临近满电，那时按 µA；等出现 >12A 的读数再锁死。不按调用次数计。
+_sd_cur_small_charging_ma() {
+    local a="$1" bcc cap
+    [ "${_sd_cur_lock:-}" = ma ] && return 0
+    if sd_read1 "$SD_OPLUS_CHG/bcc_current" 2>/dev/null; then
+        bcc=${_sd_rv#-}
+        case "$bcc" in
+            ''|*[!0-9]*) ;;
+            *)
+                if [ "$bcc" -ge 50 ] && [ "$a" -ge $((bcc / 3)) ] && [ "$a" -le $((bcc * 3)) ]; then
+                    _sd_cur_lock=ma
+                    return 0
+                fi ;;
+        esac
+    fi
+    if sd_ps_attr_v capacity; then
+        cap=$_sd_rv
+        case "$cap" in ''|*[!0-9]*) return 1 ;; esac
+        [ "$cap" -lt 85 ] && { _sd_cur_lock=ma; return 0; }
+    fi
+    return 1
 }
 
 sd_i_norm() {
@@ -200,16 +225,10 @@ sd_i_norm() {
                 _sd_rv=$((v * 1000))
             else
                 # 小读数两可：µA 节点涓流时报 8000 是 8mA，mA 节点快充时报 3000 是 3A。
-                # 未判定前只在「正在充电」时按 mA 认——充电中的电流不会长期低于 12mA；
-                # 未充电时按 Linux 口径 µA，待机 8000µA 才是 8mA 而不是 8A。
+                # 只在充电中、且有旁证时按 mA；其余按 Linux 口径 µA。
                 sd_batt_status_v
                 case "$_sd_rv" in
-                    Charging)
-                        _sd_rv=$((v * 1000))
-                        # 连续 30 次「充电中却只有几 mA」：这只能是 mA 节点。锁在本进程内，
-                        # 见到 >12A 的读数随时改判 µA。
-                        _sd_cur_ma_cnt=$((_sd_cur_ma_cnt + 1))
-                        [ "$_sd_cur_ma_cnt" -ge 30 ] && _sd_cur_lock=ma ;;
+                    Charging) _sd_cur_small_charging_ma "$a" && _sd_rv=$((v * 1000)) || _sd_rv=$v ;;
                     *) _sd_rv=$v ;;
                 esac
             fi ;;

@@ -57,7 +57,15 @@ sd_uf_read() {
     case "$v" in ''|*[!0-9]*) return 1 ;; esac
     # 票值 >12A 不存在：这种读数只可能是 µA 节点。见过一次就锁住单位，
     # 之后涓流时报 8000 也按 8mA 认，不再回到「≤12000 一律 mA」。
-    [ "$v" -gt 12000 ] && _sd_uf_ua=1
+    # 锁存落盘：守护重启后不用再等一次大票值。
+    if [ "${_sd_uf_ua:-0}" != 1 ] && [ -n "${SD_DATA:-}" ] &&
+       [ "$(tr -d '\r\n' <"$SD_DATA/ufcs.unit" 2>/dev/null)" = ua ]; then
+        _sd_uf_ua=1
+    fi
+    if [ "$v" -gt 12000 ]; then
+        _sd_uf_ua=1
+        [ -n "${SD_DATA:-}" ] && printf 'ua\n' >"$SD_DATA/ufcs.unit" 2>/dev/null
+    fi
     if [ "${_sd_uf_ua:-0}" = 1 ]; then _sd_uf_u=ua; v=$((v / 1000)); else _sd_uf_u=ma; fi
     _sd_uf_val=$v
     return 0
