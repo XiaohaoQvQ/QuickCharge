@@ -291,43 +291,87 @@ sd_chg_line() {
     printf '%s' "$_sd_chg_line_v"
 }
 
-# 电流节点统一显示成 mA：7 位以上按 µA 换算，cool_down 这类小整数原样输出。
+# 单位按节点名判定，不猜位数：Android 这些节点固定 µA，其余原样。
 
-_sd_tier_val() {
-    local v=$1
+_sd_tier_fmt() {
+    local p=$1 v=$2
     case "$v" in
-        ''|*[!0-9-]*) printf '%s' "$v"; return 0 ;;
+        ''|*[!0-9]*) printf '%s' "$v"; return 0 ;;
     esac
-    if [ "${#v}" -ge 7 ]; then
-        printf '%smA' "$((v / 1000))"
-    else
-        printf '%s' "$v"
-    fi
+    case "$p" in
+        */charge_control_limit|*/charge_control_limit_max|\
+        */constant_charge_current|*/constant_charge_current_max|*/current_max|\
+        */input_current_limit|*/usb/current_max|*/bcc_current)
+            [ "$v" -ge 1000 ] && { printf '%smA' "$((v / 1000))"; return 0; } ;;
+    esac
+    printf '%s' "$v"
+}
+
+_sd_tier_name() {
+    local p=$1
+    case "$p" in
+        "$SD_PS/battery/"*) printf '%s' "${p##*/}" ;;
+        "$SD_PS/"*)         printf 'usb/%s' "${p##*/}" ;;
+        */oplus_chg/*)      printf 'oplus_chg/%s' "${p##*/oplus_chg/}" ;;
+        *)                  printf '%s' "${p#/sys/class/}" ;;
+    esac
 }
 
 _sd_tier_row() {
     local p=$1 hint=$2 v w
     [ -e "$p" ] || return 1
     sd_read1 "$p" || return 1
-    v=$(_sd_tier_val "$_sd_rv")
+    v=$(_sd_tier_fmt "$p" "$_sd_rv")
     [ -w "$p" ] && w=yes || w=no
-    printf '  %-38s %-11s %-4s %s\n' "${p#$SD_PS/}" "$v" "$w" "$hint"
+    printf '  %-28s %-9s %s\n' "$(_sd_tier_name "$p")" "$v" "$w"
+    printf '      %s\n' "$hint"
     _sd_tier_hit=$((_sd_tier_hit + 1))
     return 0
 }
 
 # 把真正能改充电电流的节点全列出来，谁在限一眼可见。
 
+# 用节点值直接指出限流点，不用人再算。
+_sd_tier_verdict() {
+    local fcc="" cmax="" lim="" cool="" hit=""
+    sd_read1 "$SD_PS/battery/charge_control_limit" && lim=$_sd_rv
+    sd_read1 "$SD_PS/battery/constant_charge_current_max" && fcc=$_sd_rv
+    sd_read1 "$SD_PS/battery/current_max" && cmax=$_sd_rv
+    sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
+
+    case "$lim" in
+        ''|*[!0-9]*) ;;
+        0) ;;
+        *) printf '限流点：thermal HAL 写入了 %smA\n' "$((lim / 1000))"; hit=1 ;;
+    esac
+    case "$cool" in
+        ''|*[!0-9]*) ;;
+        0) ;;
+        *) printf '限流点：驱动降流档 cool_down=%s\n' "$cool"; hit=1 ;;
+    esac
+    case "$fcc$cmax" in
+        *[!0-9]*|'') ;;
+        *)
+            if [ "$fcc" -gt 0 ] && [ "$cmax" -gt 0 ] && [ $((fcc * 10)) -lt $((cmax * 9)) ]; then
+                printf '限流点：FCC %smA，低于上限 %smA\n' "$((fcc / 1000))" "$((cmax / 1000))"
+                hit=1
+            fi ;;
+    esac
+    [ -n "$hit" ] || printf '限流点：没有节点在压，功率由充电器档位与电池电压决定\n'
+}
+
 sd_tier_report() {
-    local bt="" tech="" st="" cool=""
+    local bt="" proto="" st="" offline=""
     _sd_tier_hit=0
 
     sd_batt_temp_v && bt=$_sd_rv
-    sd_read1 "$SD_PS/battery/charge_technology" 2>/dev/null && tech=$_sd_rv
+    sd_proto_resolve && proto=$_sd_proto
     sd_batt_status_v && st=$_sd_rv
+    case "$st" in Charging|Full) ;; *) offline=1 ;; esac
+    case "$proto" in ''|unknown|none) proto="?" ;; esac
 
     printf '充电阶梯诊断（能左右充电电流的节点）\n\n'
-    printf '  %-38s %-11s %-4s %s\n' "node" "value" "wr" "note"
+    printf '  %-28s %-9s %s\n' "node" "value" "wr"
 
     _sd_tier_row "$SD_PS/battery/charge_control_limit"    "thermal HAL 额外限流，0=未限"
     _sd_tier_row "$SD_PS/battery/charge_control_limit_max" "thermal HAL 可写到这个上限"
@@ -345,7 +389,9 @@ sd_tier_report() {
         printf '  （一个都没找到：这台机的限流在驱动内部，没有对外节点）\n'
     fi
 
-    printf '\n电池 %s℃  协议 %s  状态 %s\n' "${bt:-?}" "${tech:-?}" "${st:-?}"
+    printf '\n电池 %s℃  协议 %s  状态 %s\n' "${bt:-?}" "${proto:-?}" "${st:-?}"
+    [ -n "$offline" ] && printf '当前没在充电，上面输入侧的数值是待机默认值，不代表协商结果。\n'
+    _sd_tier_verdict
 
     printf '\n判读：\n'
     printf '  阶梯来自两处：系统 thermal HAL 写 charge_control_limit / thermal_charging，\n'
