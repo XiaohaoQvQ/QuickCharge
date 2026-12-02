@@ -251,6 +251,22 @@ setup
 printf 'Discharging\n' >"$ROOT/ps/battery/status"
 chk "没充电不记" "$(run_sh 'sd_pwr_drop_watch; sd_pwr_drop_watch; grep -c 掉功率 "$SD_LOG" 2>/dev/null || echo 0')" "0"
 
+echo "[12] 输入降档：9V 掉到 5V 才记，抖一拍不算拔线"
+chk "9V 起步不记" "$(setup; mkdir -p "$ROOT/oplus/usb"; run_sh 'printf "9020000\n" >"$SD_OPLUS_USB/voltage_now"
+        sd_pwr_drop_watch
+        n=$(grep -c 输入降档 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "0"
+chk "9V 掉 5V 记一条" "$(setup; mkdir -p "$ROOT/oplus/usb"; run_sh 'printf "9020000\n" >"$SD_OPLUS_USB/voltage_now"; sd_pwr_drop_watch
+        printf "5120000\n" >"$SD_OPLUS_USB/voltage_now"; sd_pwr_drop_watch
+        n=$(grep -c 输入降档 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "1"
+chk "停在 5V 不重复记" "$(setup; mkdir -p "$ROOT/oplus/usb"; run_sh 'printf "9020000\n" >"$SD_OPLUS_USB/voltage_now"; sd_pwr_drop_watch
+        printf "5120000\n" >"$SD_OPLUS_USB/voltage_now"; sd_pwr_drop_watch; sd_pwr_drop_watch
+        n=$(grep -c 输入降档 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "1"
+chk "status 抖一拍仍能记到" "$(setup; mkdir -p "$ROOT/oplus/usb"; run_sh 'printf "9020000\n" >"$SD_OPLUS_USB/voltage_now"; sd_pwr_drop_watch
+        printf "Not charging\n" >"$SD_PS/battery/status"; sd_pwr_drop_watch
+        printf "Charging\n" >"$SD_PS/battery/status"
+        printf "5120000\n" >"$SD_OPLUS_USB/voltage_now"; sd_pwr_drop_watch
+        n=$(grep -c 输入降档 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "1"
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]
