@@ -12,6 +12,9 @@ _sd_uf_ma=0
 _sd_uf_mv=0
 _sd_uf_val=0
 _sd_uf_miss=0
+_sd_uf_revive=0
+_sd_uf_pmiss=0
+_sd_uf_stmiss=0
 _sd_uf_d=""
 _sd_uf_u=""
 
@@ -110,8 +113,6 @@ sd_uf_next() {
     return 0
 }
 
-sd_uf_cool() { qc_up >"$SD_UF_COOL" 2>/dev/null; }
-
 # 握手慢的机型票值会先给 0 或几百 mA：这里只退避一段时间再试，不写死「本机不可用」。
 # 幅度分开：票值 0 只是没协商完，等 20 秒就够；节点打不开才是真异常，退 2 分钟。
 sd_uf_soft() {
@@ -129,15 +130,20 @@ sd_uf_soft_ok() {
     return 1
 }
 
-# 熔断后冷却 5 分钟，避免在温度边界上反复接管
+# 熔断后冷却，默认 5 分钟：避免在温度边界上反复接管。
+# 系统收回票权这种「不是我们判断错、只是被抢了一下」的场景传更短的值。
+sd_uf_cool() {
+    printf '%s %s\n' "$(qc_up)" "${1:-300}" >"$SD_UF_COOL" 2>/dev/null
+}
 sd_uf_cool_ok() {
-    local t now
+    local t w now
     [ -f "$SD_UF_COOL" ] || return 0
-    t=$(tr -d '\r\n' <"$SD_UF_COOL" 2>/dev/null)
+    read -r t w <"$SD_UF_COOL" 2>/dev/null
     case "$t" in ''|*[!0-9]*) return 0 ;; esac
+    case "$w" in ''|*[!0-9]*) w=300 ;; esac
     now=$(qc_up)
     case "$now" in ''|*[!0-9]*) return 0 ;; esac
-    [ $((now - t)) -ge 300 ] && return 0
+    [ $((now - t)) -ge "$w" ] && return 0
     return 1
 }
 
@@ -160,6 +166,7 @@ sd_uf_release() {
     fi
     rm -f "$SD_UF_LEASE" "$SD_UF_STATE" 2>/dev/null
     _sd_uf_on=0; _sd_uf_ma=0; _sd_uf_miss=0
+    _sd_uf_revive=0; _sd_uf_pmiss=0; _sd_uf_stmiss=0
     [ -n "${1:-}" ] && sd_info charge "UFCS 交还：$1"
     return 0
 }
@@ -216,6 +223,9 @@ sd_uf_engage() {
     printf '1\n' >"$_sd_uf_d/force_active" 2>/dev/null
     _sd_uf_on=1
     _sd_uf_miss=0
+    _sd_uf_revive=0
+    _sd_uf_pmiss=0
+    _sd_uf_stmiss=0
     rm -f "$SD_UF_SOFT" 2>/dev/null
     printf '%s %s %s\n' "$p" "$_sd_uf_ma" "$(sd_uf_mv)" >"$SD_UF_STATE" 2>/dev/null
     sd_info charge "UFCS 接管：协议=$p 起点=${_sd_uf_ma}mA 目标=$(sd_uf_mv)mV"
@@ -243,15 +253,22 @@ sd_uf_tick() {
 
     if [ -f "$SD_UF_LEASE" ]; then
         case "$p" in
-            ufcs|pps) ;;
-            *) sd_uf_release "协议转为 $p"; return 0 ;;
+            ufcs|pps) _sd_uf_pmiss=0 ;;
+            *)
+                # 切应用、亮屏重协商时协议判定会抖一两拍。抖完还回到 ufcs/pps 就继续守着，
+                # 别把已经拿到的票当场扔了——扔了就得重新握手，功率掉下去要好几秒才爬回来。
+                _sd_uf_pmiss=$(( ${_sd_uf_pmiss:-0} + 1 ))
+                [ "$_sd_uf_pmiss" -lt 4 ] && return 0
+                sd_uf_release "协议转为 $p"
+                return 0 ;;
         esac
         _sd_uf_on=1
-        sd_batt_status_v
-        case "$_sd_rv" in
-            Charging) ;;
-            *) sd_uf_release "不在充电"; return 0 ;;
-        esac
+        if ! sd_uf_charging; then
+            _sd_uf_stmiss=$(( ${_sd_uf_stmiss:-0} + 1 ))
+            [ "$_sd_uf_stmiss" -ge 3 ] && { sd_uf_release "不在充电"; return 0; }
+            return 0
+        fi
+        _sd_uf_stmiss=0
         sd_batt_real_v && rv=$_sd_rv
         if [ -n "$rv" ] && [ "$rv" -ge "$(sd_uf_tmax)" ]; then
             sd_uf_release "电池 ${rv}℃"
@@ -260,16 +277,25 @@ sd_uf_tick() {
         fi
         sd_uf_locate "$p" || { sd_uf_release "节点消失"; return 0; }
         if [ -e "$_sd_uf_d/force_active" ] && ! sd_uf_active_bit "$_sd_uf_d"; then
-            # 系统偶尔会把 active 清掉又恢复，连丢三拍（约 6 秒）才算真的收回
+            # 切应用时系统会把票权收回去再还，连丢三拍才算一次「真收回」。
+            # 真收回了也只说明被抢了一下，先重夺；连续四轮（约 24 秒）都抢不回才交还，
+            # 交还后只退避 60 秒——退避 5 分钟等于切一次应用就废掉一轮快充。
             _sd_uf_miss=$(( ${_sd_uf_miss:-0} + 1 ))
-            if [ "$_sd_uf_miss" -ge 3 ]; then
-                sd_uf_release "系统收回 force_active"
-                sd_uf_cool
-                return 0
-            fi
             printf '1\n' >"$_sd_uf_d/force_active" 2>/dev/null
+            if [ "$_sd_uf_miss" -ge 3 ]; then
+                _sd_uf_miss=0
+                _sd_uf_revive=$(( ${_sd_uf_revive:-0} + 1 ))
+                if [ "$_sd_uf_revive" -ge 4 ]; then
+                    _sd_uf_revive=0
+                    sd_uf_release "系统连续收回票权"
+                    sd_uf_cool 60
+                    return 0
+                fi
+                sd_info charge "票权被系统收回，重夺第 ${_sd_uf_revive} 次"
+            fi
         else
             _sd_uf_miss=0
+            _sd_uf_revive=0
         fi
         sd_uf_batt_mv || return 0
         # 还在恒流段就守住票值：仲裁把 force_val 改小、或驱动自己回写，功率都会悄悄掉档

@@ -344,9 +344,16 @@ _sd_vtxt() {
     printf '%s.%sV' "$((v / 10))" "$((v % 10))"
 }
 
+# 电流上限按 mA 打：掉功率时要能一眼看出是「电压掉了」还是「上限被砍」
+_sd_matxt() {
+    local v=$1
+    case "$v" in ''|*[!0-9]*) printf '?mA'; return 0 ;; esac
+    printf '%smA' "$((v / 1000))"
+}
+
 sd_pwr_drop_watch() {
     local st="" vbat="" ibat="" pb=0 prev="${_sd_pwr_prev:-0}" now chg=0
-    local vusb="" bt="" cool="" band=0 pband="${_sd_vband_prev:-0}" pv="${_sd_vprev:-0}"
+    local vusb="" imax="" bt="" cool="" band=0 pband="${_sd_vband_prev:-0}" pv="${_sd_vprev:-0}"
 
     sd_batt_status_v && st=$_sd_rv
     sd_chg_current_v && ibat=$_sd_rv
@@ -370,6 +377,7 @@ sd_pwr_drop_watch() {
     _sd_st_miss=0
 
     sd_read1 "$SD_OPLUS_USB/voltage_now" && { sd_uv_norm "$_sd_rv" && vusb=$_sd_rv; }
+    sd_read1 "$SD_OPLUS_USB/current_max" && { sd_uv_norm "$_sd_rv" && imax=$_sd_rv; }
     band=$(_sd_vband "$vusb")
     if [ "$band" -ge 1 ]; then
         _sd_vband_prev=$band
@@ -381,7 +389,7 @@ sd_pwr_drop_watch() {
             _sd_vdrop_at=$now
             sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
             sd_batt_temp_v && bt=$_sd_rv
-            sd_warn charge "输入降档 $(_sd_vtxt "$pv")→$(_sd_vtxt "$vusb") batt=${bt:-?}℃ cool=${cool:-?}"
+            sd_warn charge "输入降档 $(_sd_vtxt "$pv")→$(_sd_vtxt "$vusb") imax=$(_sd_matxt "$imax") batt=${bt:-?}℃ cool=${cool:-?} uf=$(sd_uf_state 2>/dev/null || echo ?)"
         fi
     fi
 
@@ -399,7 +407,7 @@ sd_pwr_drop_watch() {
             _sd_pwr_drop_at=$now
             sd_read1 "$SD_OPLUS_CHG/cool_down" && cool=$_sd_rv
             sd_batt_temp_v && bt=$_sd_rv
-            sd_warn charge "掉功率 ${prev}W→${pb}W vusb=$(_sd_vtxt "$vusb") batt=${bt:-?}℃ cool=${cool:-?}"
+            sd_warn charge "掉功率 ${prev}W→${pb}W vusb=$(_sd_vtxt "$vusb") imax=$(_sd_matxt "$imax") batt=${bt:-?}℃ cool=${cool:-?} uf=$(sd_uf_state 2>/dev/null || echo ?)"
         fi
         _sd_pwr_low=1
     elif [ "$pb" -ge 12 ] && [ "${_sd_pwr_low:-0}" = 1 ]; then

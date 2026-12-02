@@ -121,17 +121,29 @@ chk "交还写了冷却时间" "$(run 'sd_uf_tick
         printf "430\n" >"$SD_PS/battery/temp"
         sd_uf_tick; test -s "$SD_RUN/ufcs.cool" && echo yes')" "yes"
 setup; mms_on ufcs
-chk "换回 VOOC 交还" "$(run 'sd_uf_tick
+chk "换回 VOOC 抖一拍不交还" "$(run 'sd_uf_tick
         printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
-        sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+        sd_uf_tick; test -f "$SD_RUN/ufcs.lease" && echo hold')" "hold"
 setup; mms_on ufcs
-chk "收回 active 先补写，连丢三拍才放手" "$(run 'sd_uf_tick
-        printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick
-        test -f "$SD_RUN/ufcs.lease" && echo hold
-        printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick
-        printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick
-        test -f "$SD_RUN/ufcs.lease" || echo gone')" "hold
-gone"
+chk "连续四拍才交还" "$(run 'sd_uf_tick
+        printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
+        sd_uf_tick; sd_uf_tick; sd_uf_tick; sd_uf_tick
+        cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+setup; mms_on ufcs
+chk "收回 active 三拍后重夺不放手" "$(run 'sd_uf_tick
+        i=0; while [ $i -lt 3 ]; do
+            printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick; i=$((i+1))
+        done; test -f "$SD_RUN/ufcs.lease" && echo hold')" "hold"
+setup; mms_on ufcs
+chk "连续收回四轮才交还" "$(run 'sd_uf_tick
+        i=0; while [ $i -lt 12 ]; do
+            printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick; i=$((i+1))
+        done; test -f "$SD_RUN/ufcs.lease" || echo gone')" "gone"
+setup; mms_on ufcs
+chk "系统抢票后的冷却只有 60 秒" "$(run 'sd_uf_tick
+        i=0; while [ $i -lt 12 ]; do
+            printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick; i=$((i+1))
+        done; awk "{print \$2}" "$SD_RUN/ufcs.cool"')" "60"
 setup; mms_on ufcs
 chk "原票值写回" "$(run 'sd_uf_tick; sd_uf_tick
         printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
