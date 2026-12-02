@@ -115,7 +115,7 @@ sd_check() {
     for e in "$SD_OPLUS_USB/current_now" "$SD_PS/usb/current_now"; do
         [ -e "$e" ] || continue
         sd_read1 "$e" || continue
-        sd_uv_norm "$_sd_rv" && { ii=$_sd_rv; break; }
+        sd_i_norm "$e" "$_sd_rv" && { ii=$_sd_rv; break; }
     done
     for e in "$SD_PS/usb/current_max" "$SD_OPLUS_USB/current_max"; do
         [ -e "$e" ] || continue

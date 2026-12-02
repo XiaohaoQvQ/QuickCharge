@@ -132,7 +132,7 @@ sd_chg_input_v() {
         sd_read1 "$p" || continue
         v=$_sd_rv
         case "$v" in ''|*[!0-9-]*) continue ;; esac
-        sd_uv_norm "$v" && v=$_sd_rv
+        sd_i_norm "$p" "$v" && v=$_sd_rv
         abs=$v; [ "$abs" -lt 0 ] && abs=$((-abs))
         [ "$abs" -eq 0 ] && continue
         # 15A 以上不可能是手机输入：多半是 mA 节点被当成 µA 放大 1000 倍，
@@ -147,7 +147,7 @@ sd_chg_input_v() {
 # 电池电流，统一换算成 µA。
 
 sd_chg_current_v() {
-    local v abs babs=0 best=0 have=0
+    local v abs babs=0 best=0 have=0 path
     sd_bcc_parse
     if [ "$_sd_cell_ok" = 1 ] && [ -n "$_sd_cell_ma" ]; then
         best=$((_sd_cell_ma * 1000))
@@ -160,17 +160,19 @@ sd_chg_current_v() {
     for v in current_now bms/current_now battery/current_avg; do
         case "$v" in
             current_now)
-                sd_ps_attr_v current_now || sd_read1 "$SD_PS/battery/current_now" || continue
+                path="$SD_PS/battery/current_now"
+                sd_ps_attr_v current_now || sd_read1 "$path" || continue
                 ;;
             *)
-                sd_read1 "$SD_PS/$v" || continue
+                path="$SD_PS/$v"
+                sd_read1 "$path" || continue
                 ;;
         esac
         v=$_sd_rv
         case "$v" in ''|*[!0-9-]*) continue ;; esac
         # 单位归一在这里做：有的机型 current_now 报 mA，有的报 µA。
         abs=$v; [ "$abs" -lt 0 ] && abs=$((-abs))
-        sd_uv_norm "$abs" && abs=$_sd_rv
+        sd_i_norm "$path" "$abs" && abs=$_sd_rv
         [ "$abs" -eq 0 ] && continue
         [ "$abs" -ge 15000000 ] && continue
         have=1
@@ -233,7 +235,7 @@ sd_chg_line_fill() {
     # 归一单位，否则报 mV 的机型日志里 vbat=0.004V、判重功率恒 0
     [ -n "$vbat" ] && sd_uv_norm "$vbat" && vbat=$_sd_rv
     [ -n "$vusb" ] && sd_uv_norm "$vusb" && vusb=$_sd_rv
-    [ -n "$imax" ] && sd_uv_norm "$imax" && imax=$_sd_rv
+    [ -n "$imax" ] && sd_i_norm "$SD_OPLUS_USB/current_max" "$imax" && imax=$_sd_rv
 
     cells=1
     sd_cells_resolve && cells=$_sd_rv
@@ -437,7 +439,8 @@ sd_tier_report() {
 sd_chg_snapshot() {
     local charging="${1:-0}" line st now why key
     [ "${_sd_lv:-0}" -ge 1 ] || return 0
-    now=$(date +%s)
+    now=$(date +%s 2>/dev/null)
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
     # 插拔的瞬间必须记下来，只有"状态没变"时才按 30s 节流
     if [ "$charging" = "${_sd_chg_last_chg:-x}" ] && [ "$charging" != 1 ] && \
        [ $((now - _sd_chg_scan)) -lt 30 ]; then
@@ -580,7 +583,7 @@ sd_power_json() {
 SD_DESC_LAST="$SD_RUN/desc.last"
 
 sd_desc_text() {
-    local mode t
+    local mode t hz n
     [ "$_sd_st_loaded" = 1 ] || sd_state_load
     mode=${_st_temp_mode:-off}
     [ "$mode" = dyn ] && mode=static

@@ -40,6 +40,9 @@ _qc_log_put() {
         [ -n "${SD_VERBOSE:-}" ] && printf '%s\n' "$text"
         return 0
     fi
+    # 级别 0 = 关闭：E 也不能落盘。原来只判 need，E 的 need 是 0，
+    # 0>=0 成立，于是点了「关闭日志」还能看到新行。
+    [ "${_sd_lv:-0}" -ge 1 ] || return 0
     [ "${_sd_lv:-0}" -ge "$need" ] || return 0
     _qc_log_write "$text"
     [ -n "${SD_VERBOSE:-}" ] && printf '%s\n' "$text"
@@ -52,7 +55,7 @@ qc_log_level() {
     case "$v" in 0|1|2|3|4) ;; *) v=1 ;; esac
     _sd_lv=$v
     _qc_log_ready=1
-    [ -n "$_qc_buf0" ] && printf '%s' "$_qc_buf0" >>"$SD_LOG" 2>/dev/null
+    [ "$v" -ge 1 ] && [ -n "$_qc_buf0" ] && printf '%s' "$_qc_buf0" >>"$SD_LOG" 2>/dev/null
     [ "$v" -ge 1 ] && [ -n "$_qc_buf1" ] && printf '%s' "$_qc_buf1" >>"$SD_LOG" 2>/dev/null
     [ "$v" -ge 2 ] && [ -n "$_qc_buf2" ] && printf '%s' "$_qc_buf2" >>"$SD_LOG" 2>/dev/null
     [ "$v" -ge 3 ] && [ -n "$_qc_buf3" ] && printf '%s' "$_qc_buf3" >>"$SD_LOG" 2>/dev/null

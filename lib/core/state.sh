@@ -21,6 +21,8 @@ sd_state_load() {
     _st_hz=""; _st_hz_prev_peak=""; _st_hz_prev_min=""; _st_hz_hard=""; _st_hz_prev_mcfr=""; _st_power_scale=""
     _st_cells_mode=""; _st_batt_spoof=""
     _st_schema=""
+    _st_shell_temp_manual=""; _st_chg_unlock=""
+    _st_overrides_off=""; _st_overrides_manual=""
     _st_ufcs_auto=""; _st_ufcs_mv=""; _st_ufcs_t=""
     if [ ! -f "$SD_STATE" ]; then
         _st_log_level=2
@@ -109,20 +111,25 @@ sd_state_set() {
     # 锁里记 pid：超时只清「持有者已经不在」的锁。原来无条件 rmdir，
     # 撞上别人正写的时候会把锁删掉，于是一起进临界区、后写的把先写的盖掉。
     local _lk="$SD_DATA/.state.lock" _i=0 _tmp _h="" _got=0
-    while [ "$_i" -lt 100 ]; do
+    while [ "$_i" -lt 200 ]; do
         if mkdir "$_lk" 2>/dev/null; then _got=1; break; fi
         _h=""
         read -r _h 2>/dev/null <"$_lk/pid"
         case "$_h" in ''|*[!0-9]*) _h=0 ;; esac
         if [ "$_h" -gt 1 ] && kill -0 "$_h" 2>/dev/null; then
-            # 别人活着在写：本次放弃，调用方读到的还是旧值，但不会写坏
-            return 0
+            # 持有者还活着：等它写完。直接放弃会「返回成功但一个字都没落地」，
+            # 界面显示已更新、state.conf 还是旧值，比写坏更难查。
+            _i=$((_i + 1))
+            sleep 0.01 2>/dev/null
+            continue
         fi
         rm -rf "$_lk" 2>/dev/null
         _i=$((_i + 1))
-        sleep 0.01 2>/dev/null
     done
-    [ "$_got" = 1 ] || return 0
+    if [ "$_got" != 1 ]; then
+        sd_warn state "状态锁获取失败，本次写入丢弃: $k=$v"
+        return 1
+    fi
     printf '%s\n' "$$" >"$_lk/pid" 2>/dev/null
 
     if grep -q "^$k=" "$SD_STATE" 2>/dev/null; then
