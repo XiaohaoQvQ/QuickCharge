@@ -145,6 +145,7 @@ sd_daemon() {
     sd_info daemon "代码指纹 $(sd_code_ver)"
 
     # 睡眠切片：UFCS/PPS 需要 2 秒的控制周期，主循环本身按 tick（默认 15s）走。
+    # 掉功率事件同理：15s 一拍抓不住 10 秒的掉档，2 秒一采才看得见。
     _sd_pause() {
         local left=$1 step
         while [ "$left" -gt 0 ]; do
@@ -156,6 +157,7 @@ sd_daemon() {
             left=$((left - step))
             [ "${_sd_reload:-0}" = 1 ] && break
             sd_uf_tick
+            sd_pwr_drop_watch
         done
     }
 
