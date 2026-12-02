@@ -291,7 +291,7 @@ static void conf_defaults(void)
     g_c.tick = 15;
     g_c.chg_unlock = 0;
     /* 默认事件级：0 只留 E，日志面板会空得没法排查 */
-    g_c.log_level = 1;
+    g_c.log_level = 2;
 }
 
 static int parse_i(const char *v, int def)
@@ -329,7 +329,7 @@ static void conf_load(void)
         else if (!strcmp(k, "batt_spoof")) g_c.batt_spoof = parse_i(v, 0);
         else if (!strcmp(k, "tick")) g_c.tick = parse_i(v, 15);
         else if (!strcmp(k, "chg_unlock")) g_c.chg_unlock = parse_i(v, 0);
-        else if (!strcmp(k, "log_level")) g_c.log_level = parse_i(v, 1);
+        else if (!strcmp(k, "log_level")) g_c.log_level = parse_i(v, 2);
         else if (!strcmp(k, "hz")) snprintf(g_c.hz, sizeof g_c.hz, "%s", v);
         else if (!strcmp(k, "hz_hard")) g_c.hz_hard = parse_i(v, 0);
         else if (!strcmp(k, "hz_prev_mcfr")) snprintf(g_c.hz_prev_mcfr, sizeof g_c.hz_prev_mcfr, "%s", v);
@@ -339,7 +339,7 @@ static void conf_load(void)
     /* 与 shell 版 _sd_clamp 的兜底值保持一致 */
     if (g_c.tick < 5 || g_c.tick > 300) g_c.tick = 15;
     if (g_c.shell_temp < 20 || g_c.shell_temp > 33) g_c.shell_temp = 30;
-    if (g_c.log_level < 0 || g_c.log_level > 4) g_c.log_level = 1;
+    if (g_c.log_level < 0 || g_c.log_level > 4) g_c.log_level = 2;
     if (g_c.temp_mode[0] == 0) snprintf(g_c.temp_mode, sizeof g_c.temp_mode, "off");
     /* dyn 是旧键值，等价 static */
     if (!strcmp(g_c.temp_mode, "dyn")) snprintf(g_c.temp_mode, sizeof g_c.temp_mode, "static");

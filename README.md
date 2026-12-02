@@ -88,7 +88,7 @@ sh $A ufcs t 42         # 熔断温度 ℃，36~60
 | `noncore_temp` | `off` | off / 20 到 100 | 其它温区固定伪装 |
 | `hz` | `off` | 60 到 185 / off | 刷新率 |
 | `tick` | `15` | 5 到 300 | 守护轮询间隔（秒） |
-| `log_level` | `1` | 0 到 4 | 0 只留 E / 1 事件 / 2 +快照 / 3 逐轮 / 4 调试 |
+| `log_level` | `2` | `0` 或 `2` | `0` 只留错误 / `2` 详细（默认，含充电快照） |
 | `chg_unlock` | `0` | 0 / 1 | 充电阶梯解锁：HAL 节点写 0 |
 | `curve_offset` | `120` | 0 到 300 | 充电曲线偏移，0.1℃ 单位 |
 | `power_scale` | `100` | 50 到 200 | 电流读数校准 % |
@@ -117,7 +117,7 @@ A=/data/adb/modules/quickcharge/action.sh
 | `hz <60-185\|off> [soft\|hard]` | 刷新率 |
 | `unlock <on\|off>` | 解除充电阶梯限流 |
 | `ufcs <on\|off>` / `ufcs mv` / `ufcs t` | 公有快充提流 |
-| `level <0-4>` / `logs` | 日志级别与查看 |
+| `level <on|off>` / `logs` | 诊断日志开关与查看 |
 | `mount` / `umount` / `rebuild` | 覆盖层 |
 | `restart` / `reset` / `menu` | 重启守护、恢复初值、交互菜单 |
 
@@ -139,7 +139,7 @@ quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
 ├── action.sh             控制入口：CLI 与交互菜单，631 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 5311 行
+├── lib/                  合计 5315 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell

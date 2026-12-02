@@ -119,10 +119,14 @@ sd_log_is_current() {
     [ "$(sd_file_mtime "$SD_LOG")" -ge "$b" ]
 }
 
-# 切换级别。
+# 切换开关：只有「详细」和「关闭」两档，其余写法一律落到详细
 sd_set_log() {
     local v="$1"
-    case "$v" in 0|1|2|3|4) ;; *) printf '级别需为 0~4\n'; return 1 ;; esac
+    case "$v" in
+        0|off|close|关闭) v=0 ;;
+        on|1|2|3|4|开|开启|详细) v=2 ;;
+        *) printf '用法: level on|off\n'; return 1 ;;
+    esac
     if [ "$v" = 0 ]; then
         sd_info log "日志关闭（级别 0）"
         sd_state_set log_level 0

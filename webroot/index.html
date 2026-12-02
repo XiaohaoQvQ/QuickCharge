@@ -261,7 +261,7 @@
   <div class="bd" id="foldLogBd"><div class="bd-in">
   <div class="acts">
     <button id="logClose">关闭</button>
-    <button id="logDetail">详细</button>
+    <button id="logDetail">开启</button>
   </div>
   </div></div>
 </div>
@@ -651,9 +651,9 @@
     $("modeHint").textContent = modeText(d);
     if (d.level !== undefined && d.level !== null) {
       var lv = Number(d.level) || 0;
-      $("lvNow").textContent = lv >= 2 ? "详细" : (lv === 1 ? "事件" : "关闭");
+      $("lvNow").textContent = lv === 0 ? "关闭" : "开启";
       $("logClose").className = lv === 0 ? "on" : "";
-      $("logDetail").className = lv >= 2 ? "on" : "";
+      $("logDetail").className = lv !== 0 ? "on" : "";
     }
     if (!rngBusy("shell")) $("shell").max = 33;
     if (rngPush("shell", d.shell_temp)) {
@@ -1193,8 +1193,8 @@
       apply("level 0", "日志已关闭");
     });
     bindTap("logDetail", function () {
-      if (S && Number(S.level) >= 2) { toast("已经是详细日志"); return; }
-      apply("level 2", "日志 → 详细（已写入环境头）");
+      if (S && Number(S.level) !== 0) { toast("诊断日志已是开启状态"); return; }
+      apply("level on", "诊断日志已开启");
     });
     bindTap("rebuild", function () {
       var nm = S && S.mount_mode && S.mount_mode.indexOf("nomount") === 0;

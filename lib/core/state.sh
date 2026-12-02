@@ -23,8 +23,8 @@ sd_state_load() {
     _st_schema=""
     _st_ufcs_auto=""; _st_ufcs_mv=""; _st_ufcs_t=""
     if [ ! -f "$SD_STATE" ]; then
-        _st_log_level=1
-        qc_log_level 1
+        _st_log_level=2
+        qc_log_level 2
         return 0
     fi
     local k v _unknown=""
@@ -44,7 +44,7 @@ sd_state_load() {
         esac
     done 2>/dev/null <"$SD_STATE"
     [ -n "$_unknown" ] && sd_warn state "state.conf 有未知键:$_unknown（保留但不会被读取）"
-    case "$_st_log_level" in 0|1|2|3|4) ;; *) _st_log_level=1 ;; esac
+    case "$_st_log_level" in 0|1|2|3|4) ;; *) _st_log_level=2 ;; esac
     qc_log_level "$_st_log_level"
     return 0
 }
@@ -60,7 +60,7 @@ sd_state_get() {
         noncore_temp)   printf '%s' "${_st_noncore_temp:-${2:-off}}" ;;
         curve_offset)   printf '%s' "${_st_curve_offset:-${2:-120}}" ;;
         defrev)         printf '%s' "${_st_defrev:-${2:-2}}" ;;
-        log_level)      printf '%s' "${_st_log_level:-${2:-1}}" ;;
+        log_level)      printf '%s' "${_st_log_level:-${2:-2}}" ;;
         tick)           printf '%s' "${_st_tick:-${2:-15}}" ;;
         hz)             printf '%s' "${_st_hz:-${2:-off}}" ;;
         hz_prev_peak)   printf '%s' "${_st_hz_prev_peak:-${2:-}}" ;;

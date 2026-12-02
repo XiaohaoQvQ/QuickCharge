@@ -32,7 +32,7 @@ Quick Charge (QC) 控制入口。
   cells <auto|1|2>             电芯数：自动判断 / 强制单芯 / 强制双芯
   unlock <on|off>              取消充电阶梯限流（写 thermal HAL 的限流节点，不按温度撤销）
   tiers                        充电阶梯诊断：列出所有能限流的节点与当前值
-  level <0-4>                  日志 0关（默认） 1事件 2详细 3逐轮 4调试；开 1/2 会先写环境头
+  level <on|off>               诊断日志开关（默认开，开启即详细级；off 完全静默）
   logs [e|w|i|d|boot|daemon|N] 查看日志
   mount | umount               手动挂载 / 卸载配置覆盖层
   overrides <on|off>           配置改写总开关（off 只卸覆盖层，温度伪装照常）
@@ -154,7 +154,7 @@ sd_do_status() {
     read -r bc 2>/dev/null <"$SD_DATA/boot.count"
     case "$bc" in ''|*[!0-9]*) bc=0 ;; esac
     [ "$bc" -gt 3 ] && printf '⚠ 安全模式：连续 %s 次开机未完成，本次未挂载配置\n' "$bc"
-    printf '日志级别  %s\n' "$(sd_state_int log_level 0 0 4)"
+    printf '诊断日志  %s\n' "$( [ "$(sd_state_int log_level 2 0 2)" = 0 ] && printf 关闭 || printf 开启（详细） )"
 }
 
 sd_do_json() {
@@ -208,7 +208,7 @@ sd_do_json() {
         "$(sd_prop_get version)" \
         "$mode" "$shv" "$shset" "$tgt"
     printf '"core":"%s","noncore":"%s","level":"%s",' \
-        "$c" "$nc" "$(sd_state_get log_level 0)"
+        "$c" "$nc" "$(sd_state_int log_level 2 0 2)"
     printf '"sentinel":"%s","real":%s,"real_src":"%s","real_age":%s,"real_why":"%s","emul_ok":%s,' \
         "$sname" "$rj" "$src" "$rage" "${_sd_rr_why:-}" "${_sd_rr_emul:--1}"
     [ "$_sd_screen_ticks" -gt 0 ] || sd_screen_tick
@@ -233,7 +233,7 @@ sd_do_json() {
         "$_ufma" "$_ufmv" "$(sd_state_int ufcs_t 42 36 60)" \
         "$(sd_state_int ufcs_mv 4400 4000 4600)"
     printf '"log_level":%s,"tick":%s,"mounted":%s,"daemon":%s,"daemon_age":%s,"boot_count":%s,"safety":%s,' \
-        "$(sd_state_int log_level 0 0 4)" "$(sd_state_int tick 15 5 300)" \
+        "$(sd_state_int log_level 2 0 2)" "$(sd_state_int tick 15 5 300)" \
         "$mt" "$dm" "$dage" "$bc" "$([ "$bc" -gt 3 ] && echo true || echo false)"
     zc=0; for _e in $_sd_zones; do zc=$((zc + 1)); done
     nmn=0
@@ -412,11 +412,11 @@ sd_menu_sub() {
                 4) sd_set_scope core 50 ;; 5) sd_set_scope core 55 ;; 6) sd_set_scope core 60 ;;
             esac ;;
         misc)
-            printf '\n1) 日志：事件级（量小，可长期开）  2) 日志：详细（复现一次就能定位）  3) 看错误日志  4) 看开机日志  0) 返回\n选择: '
+            printf '\n1) 诊断日志：开启  2) 诊断日志：关闭  3) 看错误日志  4) 看开机日志  0) 返回\n选择: '
             read -r t || return 0
             case "$t" in
-                1) sd_set_log 1; echo "日志 -> 事件级" ;;
-                2) sd_set_log 2; echo "日志 -> 详细" ;;
+                1) sd_set_log 2; echo "诊断日志 -> 开启（详细）" ;;
+                2) sd_set_log 0; echo "诊断日志 -> 关闭" ;;
                 3) printf '\033[H\033[J'; sd_do_logs e 40 ;;
                 4) printf '\033[H\033[J'; sd_do_logs boot 80 ;;
             esac ;;
@@ -546,8 +546,8 @@ case "$1" in
                   *)        echo "用法: cells auto|1|2"; exit 1 ;;
               esac ;;
     level)   shift
-             if sd_set_log "${1:-2}"; then
-                 echo "日志级别 -> $(sd_state_int log_level 0 0 4)（0 关 / 1 事件 / 2 详细 / 3 逐轮 / 4 调试）"
+             if sd_set_log "${1:-on}"; then
+                 echo "诊断日志 -> $( [ "$(sd_state_int log_level 2 0 2)" = 0 ] && printf '关闭' || printf '开启（详细）' )"
              else
                  exit 1
              fi ;;
