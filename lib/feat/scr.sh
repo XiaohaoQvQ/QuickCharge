@@ -203,7 +203,7 @@ sd_scr_target() {
 # 返回值：0 成功；2 还没学到正常值；1 本机不支持
 
 sd_scr_apply() {
-    local tgt cur raw
+    local tgt cur raw prev_raw
     if sd_scr_node; then
         if [ ! -f "$SD_SCR_ORIG" ]; then
             sd_read1 "$SD_SCR_NODE" && printf '%s|%s\n' "$SD_SCR_NODE" "$_sd_rv" >"$SD_SCR_ORIG" 2>/dev/null
@@ -249,13 +249,28 @@ sd_scr_apply() {
         printf '%s|%s\n' "$_sd_sf" "$raw" >"$SD_SCR_ORIG" 2>/dev/null
     fi
     _sd_curr_unit "$_sd_sf" "${_sd_scr_raw:-$cur}"
+    prev_raw="${_sd_scr_raw:-}"
     if [ "$_sd_unit" = ua ]; then
         printf '%s\n' "$((tgt * 1000))" >"$_sd_sf" 2>/dev/null || { sd_scr_mark_bad "$_sd_sf"; return 1; }
     else
         printf '%s\n' "$tgt" >"$_sd_sf" 2>/dev/null || { sd_scr_mark_bad "$_sd_sf"; return 1; }
     fi
     # 写成功不等于生效：只读节点常常直接返回 EINVAL，也可能静默吞掉。
-    if ! sd_scr_read_ma "$_sd_sf" || [ "$_sd_rv" -lt $((tgt * 8 / 10)) ]; then
+    if ! sd_scr_read_ma "$_sd_sf"; then
+        sd_scr_mark_bad "$_sd_sf"
+        return 1
+    fi
+    # 上界也要判。读回只校下界的话，量纲判错（把 mA 节点当 µA）写大 1000 倍也算「成功」，
+    # 而节点会被内核截到上限，看起来一切正常。超 3 倍就把原值写回去，标记该节点不参与提速。
+    if [ "$_sd_rv" -gt $((tgt * 3)) ]; then
+        case "$prev_raw" in
+            ''|*[!0-9]*) ;;
+            *) printf '%s\n' "$prev_raw" >"$_sd_sf" 2>/dev/null ;;
+        esac
+        sd_scr_mark_bad "$_sd_sf"
+        return 1
+    fi
+    if [ "$_sd_rv" -lt $((tgt * 8 / 10)) ]; then
         sd_scr_mark_bad "$_sd_sf"
         return 1
     fi
@@ -383,7 +398,8 @@ sd_scr_tick() {
             sd_scr_active && sd_scr_release
             if [ "$_sd_screen_on" = 1 ]; then
                 # 状态变了记一条；一直不支持就每 30 分钟兜底一条。
-                now=$(date +%s)
+                now=$(date +%s 2>/dev/null)
+                case "$now" in ''|*[!0-9]*) now=0 ;; esac
                 if [ "$_sd_scr_log" != "fail" ] || \
                    [ $((now - ${_sd_scr_fail_at:-0})) -ge 1800 ]; then
                     sd_warn charge "亮屏快充：本机不支持（无屏幕状态参数，也没有写得进去的电池侧电流节点）"

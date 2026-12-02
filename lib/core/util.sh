@@ -112,16 +112,6 @@ qc_phase_fresh() {
     return 0
 }
 
-# 落一阶段痕迹。
-qc_phase_note() {
-    local file="$1" step="$2"
-    mkdir -p "${file%/*}" 2>/dev/null
-    printf 'up=%s boot=%s at=%s pid=%s step=%s moddir=%s cwd=%s argv0=%s\n' \
-        "$(qc_up)" "$(qc_boot_id)" "$(date +%s 2>/dev/null)" "$$" "$step" "${MODDIR:-?}" \
-        "$(pwd 2>/dev/null)" "$0" >"$file" 2>/dev/null
-    return 0
-}
-
 sd_valid_temp() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     [ "$1" -ge 20 ] && [ "$1" -le 100 ]
@@ -163,6 +153,23 @@ sd_uv_norm() {
         if [ "$t" -ge 100000 ] && [ "$t" -le 30000000 ]; then _sd_rv=$t; return 0; fi
     fi
     _sd_rv=$v
+    return 0
+}
+
+# 电流归一：统一到 µA。
+# 不能按量级猜：usb/current_now 待机报 14000 是 µA（14mA），按「小于 20000 就是 mA」
+# 去乘 1000 会变成 14A / 70W，日志和面板全被带偏。量级只用来确认「一定是 µA」。
+sd_i_norm() {
+    local p="$1" v="${2:-}" a
+    case "$v" in ''|*[!0-9-]*) _sd_rv=$v; return 1 ;; esac
+    a=${v#-}
+    [ "$a" -gt 100000 ] && { _sd_rv=$v; return 0; }
+    case "$p" in
+        */bcc_current|*/bcc_max|*/normal_current_now|*/step_charging_current|\
+        */chg_current_max|*/input_current_limit|*/charger/current_max)
+            _sd_rv=$((v * 1000)) ;;
+        *) _sd_rv=$v ;;
+    esac
     return 0
 }
 

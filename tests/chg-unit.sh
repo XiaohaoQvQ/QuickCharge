@@ -17,7 +17,7 @@ setup() {
     printf '34000\n'     >"$ROOT/ps/battery/temp"
     printf '40\n'        >"$ROOT/ps/battery/capacity"
     printf '4219000\n'   >"$ROOT/ps/battery/voltage_now"
-    printf -- '-3000\n'  >"$ROOT/ps/battery/current_now"
+    printf -- '-3000000\n'  >"$ROOT/ps/battery/current_now"
     printf '8850000\n'   >"$ROOT/ps/usb/voltage_now"
     printf '2000000\n'   >"$ROOT/ps/usb/current_max"
     printf 'USB_DCP\n'   >"$ROOT/ps/usb/type"
@@ -51,7 +51,8 @@ line=$(run_sh 'sd_chg_line')
 echo "$line" | grep -q 'vusb=8.85V'   && ok "vusb µV→V"    || bad "vusb: $line"
 echo "$line" | grep -q 'imax=2.00A'   && ok "imax µA→A"    || bad "imax: $line"
 echo "$line" | grep -q 'vbat=4.219V'  && ok "vbat 三位小数" || bad "vbat: $line"
-# current_now=-3000 按 mA 口径归一成 -3A：真机上充电中不可能是 -3mA， 3000 这种量级一定是 mA 而不是 µA（sd_uv_norm 的判据）。
+# current_now 按 µA 解（Linux power_supply 的口径）：-3000000 → -3A。
+# 以前按量级猜，3000 这种小值会被乘 1000；真机待机 14000µA 就被放大成 14A。
 echo "$line" | grep -q 'ibat=-3000mA' && ok "ibat 负号保留且按 mA 口径归一" || bad "ibat: $line"
 echo "$line" | grep -q '40%'          && ok "capacity"      || bad "cap: $line"
 echo "$line" | grep -q '34℃'          && ok "temp"          || bad "temp: $line"
@@ -288,6 +289,16 @@ chk "status 抖一拍仍能记到" "$(setup; mkdir -p "$ROOT/oplus/usb"; run_sh 
         printf "Charging\n" >"$SD_PS/battery/status"
         printf "5120000\n" >"$SD_OPLUS_USB/voltage_now"; sd_pwr_drop_watch
         n=$(grep -c 输入降档 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "1"
+
+echo "[13] 电流归一：不按量级猜单位（待机 14000µA 不能变成 14A）"
+chk "14000µA 原样保留" "$(run_sh 'sd_i_norm "$SD_PS/usb/current_now" 14000; printf %s "$_sd_rv"')" "14000"
+chk "bcc_current 1500mA → µA" "$(run_sh 'sd_i_norm "$SD_PS/battery/bcc_current" 1500; printf %s "$_sd_rv"')" "1500000"
+chk "3000000 已是 µA 不再放大" "$(run_sh 'sd_i_norm "$SD_PS/battery/current_now" 3000000; printf %s "$_sd_rv"')" "3000000"
+chk "负值保留符号" "$(run_sh 'sd_i_norm "$SD_PS/battery/bcc_current" -1500; printf %s "$_sd_rv"')" "-1500000"
+
+echo "[14] 日志级别 0 = 真静默（E 也不落盘）"
+chk "关闭后 sd_err 不写" "$(setup; run_sh 'sd_set_log 0; sd_err test "不该出现"; n=$(grep -c 不该出现 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "0"
+chk "关闭后 sd_warn 不写" "$(setup; run_sh 'sd_set_log 0; sd_warn test "也不该出现"; n=$(grep -c 也不该出现 "$SD_LOG" 2>/dev/null); printf %s "${n:-0}"')" "0"
 
 echo
 echo "结果：通过 $PASS，失败 $FAIL"

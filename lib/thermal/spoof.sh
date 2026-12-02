@@ -104,6 +104,9 @@ sd_spoof_apply() {
                 if [ "${#_sd_spoof_sample}" -lt 120 ]; then
                     if sd_zone_is_not_temp "$t"; then
                         _sd_spoof_sample="$_sd_spoof_sample ${t:-空}→非温度"
+                    elif sd_zone_is_hot_load "$t"; then
+                        # 热源是被热保护挡掉的，不是分类问题；只打分类会让人以为 zones 表写错了。
+                        _sd_spoof_sample="$_sd_spoof_sample ${t:-空}→热源跳过"
                     else
                         sd_zone_class "$t"
                         _sd_spoof_sample="$_sd_spoof_sample ${t:-空}→$_sd_zc"
@@ -180,6 +183,27 @@ sd_spoof_clear_scope() {
     done
     rm -f "$lf" 2>/dev/null
     sd_info thermal "撤销 $1 伪装，解除 $n 个节点"
+    _sd_spoof_reapply_others "$1"
+}
+
+# 关掉一个 scope 不能顺手把另一个还开着的 scope 拔掉：core 走 fallback 时挂的正是
+# noncore 那批节点，两份清单重叠，按清单收 core 会把 noncore 的挂载一起卸掉。
+# 清完按状态把还开着的 scope 重挂一遍；温度按它自己的设定，不会被 core 的值带走。
+_sd_spoof_reapply_others() {
+    local s v
+    for s in core noncore batt; do
+        [ "$s" = "$1" ] && continue
+        case "$s" in
+            core)    v=$(sd_state_get core_temp off) ;;
+            noncore) v=$(sd_state_get noncore_temp off) ;;
+            batt)    v="${_sd_batt_sp_last:-}" ;;
+            *)       continue ;;
+        esac
+        case "$v" in ''|off|*[!0-9]*) continue ;; esac
+        [ "$s" = batt ] && [ "${_sd_batt_sp_on:-0}" != 1 ] && continue
+        sd_spoof_apply "$s" "$v" >/dev/null 2>&1
+    done
+    return 0
 }
 
 sd_spoof_clear() {

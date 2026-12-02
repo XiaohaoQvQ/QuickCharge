@@ -1,6 +1,12 @@
 #!/system/bin/sh
 # 电池温区伪装
+# 电池温区伪装的上限：目标 = min(shell_temp, MAX)。shell_temp 被夹在 20~33，
+# 所以默认 34 不会额外起作用；把它调低（如 28）就会压得更狠。调高没有意义
+# ——不能让电池看起来比壳温还热。不是死参数。
 SD_BATT_SPOOF_MAX="${SD_BATT_SPOOF_MAX:-34}"
+case "$SD_BATT_SPOOF_MAX" in ''|*[!0-9]*) SD_BATT_SPOOF_MAX=34 ;; esac
+[ "$SD_BATT_SPOOF_MAX" -gt 42 ] && SD_BATT_SPOOF_MAX=42
+[ "$SD_BATT_SPOOF_MAX" -lt 20 ] && SD_BATT_SPOOF_MAX=34
 SD_BATT_SPOOF_STOP="${SD_BATT_SPOOF_STOP:-42}"
 
 sd_charge_batt_spoof() {
@@ -385,7 +391,7 @@ sd_pwr_drop_watch() {
     _sd_st_miss=0
 
     sd_read1 "$SD_OPLUS_USB/voltage_now" && { sd_uv_norm "$_sd_rv" && vusb=$_sd_rv; }
-    sd_read1 "$SD_OPLUS_USB/current_max" && { sd_uv_norm "$_sd_rv" && imax=$_sd_rv; }
+    sd_read1 "$SD_OPLUS_USB/current_max" && { sd_i_norm "$SD_OPLUS_USB/current_max" "$_sd_rv" && imax=$_sd_rv; }
     band=$(_sd_vband "$vusb")
     if [ "$band" -ge 1 ]; then
         _sd_vband_prev=$band

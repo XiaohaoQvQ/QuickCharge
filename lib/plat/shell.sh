@@ -99,15 +99,21 @@ sd_shell_proc_write() {
     case "${_sd_sh_fmt:-none}" in
         idx|none)
             # none = 文件为空/读不出结构，按历史默认（通道号 0~9 逐行）写。
-            while [ "$i" -lt 10 ]; do
-                printf '%s %s\n' "$i" "$ms" >"$SD_SHELL_TEMP" 2>/dev/null || return 1
-                i=$((i + 1))
-            done
+            # 整个循环共用一个 fd：逐条重定向到普通文件时后一条会截断前一条，
+            # 只剩最后一行（真机上 procfs 每次 write 独立处理，所以以前没暴露）。
+            {
+                while [ "$i" -lt 10 ]; do
+                    printf '%s %s\n' "$i" "$ms"
+                    i=$((i + 1))
+                done
+            } >"$SD_SHELL_TEMP" 2>/dev/null || return 1
             return 0 ;;
         name)
-            for i in shell_front shell_frame shell_back; do
-                printf '%s:%s\n' "$i" "$ms" >"$SD_SHELL_TEMP" 2>/dev/null || return 1
-            done
+            {
+                for i in shell_front shell_frame shell_back; do
+                    printf '%s:%s\n' "$i" "$ms"
+                done
+            } >"$SD_SHELL_TEMP" 2>/dev/null || return 1
             return 0 ;;
         *)
             printf '%s\n' "$ms" >"$SD_SHELL_TEMP" 2>/dev/null || return 1

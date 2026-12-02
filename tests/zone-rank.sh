@@ -54,6 +54,31 @@ mkz thermal_zone1 batt-therm 48000
 chk "温区仍是 batt-therm" "$(pick_zone)" "thermal_zone1 batt-therm"
 chk "真实温度仍取电量计 34℃" "$(pick_real)" "34"
 
+echo "[3] 关 core 时不能把还开着的 noncore 一起拔掉（两者清单重叠）"
+reapply() {
+    rm -f "$BASE/data/reapply.out"
+    SD_DATA=$BASE/data MODDIR=$MOD sh -c '
+        . "$MODDIR/lib/qc.sh"
+        # 函数内部把 apply 的输出重定向掉了，只能落到文件里看
+        sd_spoof_apply() { printf "%s=%s " "$1" "$2" >>"$SD_DATA/reapply.out"; }
+        sd_state_get() { case "$1" in core_temp) printf 50 ;; noncore_temp) printf 45 ;; *) printf "%s" "$2" ;; esac; }
+        _sd_spoof_reapply_others "$1"' _ "$1" 2>/dev/null
+    cat "$BASE/data/reapply.out" 2>/dev/null
+}
+setup
+chk "关 core 后 noncore 被重挂" "$(reapply core)" "noncore=45 "
+chk "关 noncore 后 core 被重挂" "$(reapply noncore)" "core=50 "
+reapply_off() {
+    rm -f "$BASE/data/r3.out"
+    SD_DATA=$BASE/data MODDIR=$MOD sh -c '
+        . "$MODDIR/lib/qc.sh"
+        sd_spoof_apply() { printf "%s " "$1" >>"$SD_DATA/r3.out"; }
+        sd_state_get() { printf "%s" "$2"; }
+        _sd_spoof_reapply_others "$1"' _ "$1" 2>/dev/null
+    cat "$BASE/data/r3.out" 2>/dev/null
+}
+chk "两个都关时不做多余挂载" "$(reapply_off core)" ""
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]
