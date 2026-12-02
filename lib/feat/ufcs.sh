@@ -148,19 +148,20 @@ sd_uf_cool_ok() {
 }
 
 sd_uf_release() {
-    local p orig v
+    local p orig v now=0
     [ -f "$SD_UF_LEASE" ] || { _sd_uf_on=0; return 0; }
     read -r p orig <"$SD_UF_LEASE" 2>/dev/null
     if sd_uf_locate "${p:-ufcs}"; then
-        # 先关 active 再写回原值：反过来会被仲裁当场弹回
+        # 先读当前值再关 active：关掉之后多数驱动会把 force_val 归 0，
+        # 那时再读到的 0 永远不大于原值，「写回原值」这一步就静默跳过了。
+        sd_uf_read "$_sd_uf_d" && now=$_sd_uf_val
         printf '0\n' >"$_sd_uf_d/force_active" 2>/dev/null
         case "$orig" in
             ''|0|*[!0-9]*) ;;
             *)
-                sd_uf_read "$_sd_uf_d"
                 v=$orig
                 [ "$_sd_uf_u" = ua ] && v=$((orig * 1000))
-                [ "$_sd_uf_val" -gt "$orig" ] && printf '%s\n' "$v" >"$_sd_uf_d/force_val" 2>/dev/null
+                [ "$now" -gt "$orig" ] && printf '%s\n' "$v" >"$_sd_uf_d/force_val" 2>/dev/null
                 ;;
         esac
     fi

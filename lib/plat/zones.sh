@@ -68,6 +68,9 @@ sd_zone_in_scope() {
         noncore) sd_zone_is_core "$1" && return 1
                  sd_zone_is_shell "$1" && return 1
                  sd_zone_is_guarded "$1" && return 1
+                 # 与 _sd_spoof_fallback_ok 保持同一口径：PA/WiFi 是热源，
+                 # 钉住它们的温区会让自身热保护失去输入。
+                 sd_zone_is_hot_load "$1" && return 1
                  return 0 ;;
         *)       return 0 ;;
     esac

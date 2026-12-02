@@ -152,8 +152,9 @@ sd_transform() {
     local src="$1" dst="$2" tmp rc=1 kind=xml bk
     tmp="$dst.sdtmp"
 
-    # 源读不到（分区缺项、inode 已失效）属于环境问题，不是模块故障：静默跳过。
-    [ -r "$src" ] || return 0
+    # 源读不到（分区缺项、inode 已失效）属于环境问题，不是模块故障：按「跳过」计，
+    # 不能 return 0——那会被统计成「改写成功」，日志里就出现「改写 12 个」但产物为空。
+    [ -r "$src" ] || return 2
 
     bk="$SD_BACKUP$src"
     if [ ! -f "$bk" ]; then

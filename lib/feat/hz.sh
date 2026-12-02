@@ -46,20 +46,28 @@ _hz_peak=""
 _hz_min=""
 
 sd_hz_readpair() {
-    local k v out
+    local k v out tf
     _hz_peak=""
     _hz_min=""
     command -v settings >/dev/null 2>&1 || return 1
     out=$(settings list system 2>/dev/null)
     if [ -n "$out" ]; then
-        while IFS='=' read -r k v; do
-            case "$k" in
-                peak_refresh_rate) _hz_peak=$v ;;
-                min_refresh_rate)  _hz_min=$v ;;
-            esac
-        done <<EOF
-$out
-EOF
+        # 不用 <<EOF：未加引号的 here-doc 会把值里的 $ 和反引号再展开一次；
+        # settings list 里别的键带什么字符不可控。
+        tf="$SD_RUN/hz.list.$$"
+        if printf '%s\n' "$out" >"$tf" 2>/dev/null; then
+            while IFS='=' read -r k v; do
+                case "$k" in
+                    peak_refresh_rate) _hz_peak=$v ;;
+                    min_refresh_rate)  _hz_min=$v ;;
+                esac
+            done <"$tf"
+            rm -f "$tf" 2>/dev/null
+        else
+            # 落盘失败就退回逐键读，别让峰值读成空
+            _hz_peak=$(printf '%s\n' "$out" | sed -n 's/^peak_refresh_rate=//p' | head -1)
+            _hz_min=$(printf '%s\n' "$out" | sed -n 's/^min_refresh_rate=//p' | head -1)
+        fi
     else
         _hz_peak=$(settings get system peak_refresh_rate 2>/dev/null | tr -d '\r')
         _hz_min=$(settings get system min_refresh_rate 2>/dev/null | tr -d '\r')

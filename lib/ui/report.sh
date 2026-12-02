@@ -135,6 +135,9 @@ sd_chg_input_v() {
         sd_uv_norm "$v" && v=$_sd_rv
         abs=$v; [ "$abs" -lt 0 ] && abs=$((-abs))
         [ "$abs" -eq 0 ] && continue
+        # 15A 以上不可能是手机输入：多半是 mA 节点被当成 µA 放大 1000 倍，
+        # 留着会盖掉真实值（取值策略是「绝对值最大者胜」）。
+        [ "$abs" -ge 15000000 ] && continue
         if [ "$abs" -gt "$babs" ]; then best=$abs; babs=$abs; fi
     done
     [ "$babs" -gt 0 ] && { _sd_rv=$best; return 0; }
@@ -152,7 +155,7 @@ sd_chg_current_v() {
         have=1
         babs=$best; [ "$babs" -lt 0 ] && babs=$((-babs))
         # 绝对值 ≥50mA 才认 bcc 的第 9 段；有的机型这一段不是总电流，读出来就是 -1~-5mA 这种噪声，会盖掉真实值。
-        [ "$babs" -ge 50000 ] && { _sd_rv=$best; return 0; }
+        [ "$babs" -ge 50000 ] && [ "$babs" -lt 15000000 ] && { _sd_rv=$best; return 0; }
     fi
     for v in current_now bms/current_now battery/current_avg; do
         case "$v" in
@@ -169,6 +172,7 @@ sd_chg_current_v() {
         abs=$v; [ "$abs" -lt 0 ] && abs=$((-abs))
         sd_uv_norm "$abs" && abs=$_sd_rv
         [ "$abs" -eq 0 ] && continue
+        [ "$abs" -ge 15000000 ] && continue
         have=1
         if [ "$best" -eq 0 ] || [ "$abs" -gt "$babs" ]; then
             if [ "$v" -lt 0 ]; then best=$((-abs)); else best=$abs; fi

@@ -533,7 +533,8 @@ sd_umount_module_mounts() {
     ' /proc/self/mountinfo 2>/dev/null |
     while IFS="$(printf '\t')" read -r _mp _root; do
         case "$_root" in
-            "$MODDIR"/*|"$SD_BACKUP"/*)
+            # 变量为空时模式会退化成 /*，所有挂载都命中——那等于把全系统的 bind mount 卸掉。
+            "${MODDIR:-/nonexistent}"/*|"${SD_BACKUP:-/nonexistent}"/*)
                 umount "$_mp" 2>/dev/null || umount -l "$_mp" 2>/dev/null
                 ;;
         esac

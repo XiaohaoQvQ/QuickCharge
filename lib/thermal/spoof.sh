@@ -40,7 +40,7 @@ sd_spoof_unlink() {
 }
 
 sd_spoof_apply() {
-    local scope="$1" celsius="$2" sentinel ms e z t n=0 fail=0 spd tf
+    local scope="$1" celsius="$2" sentinel ms e z t n=0 fail=0 spd tf lf
     case "$celsius" in
         ''|*[!0-9]*) sd_err thermal "伪温度参数非法: $celsius"; return 1 ;;
     esac
@@ -85,6 +85,11 @@ sd_spoof_apply() {
         done
         [ "$_sd_cand" = 1 ] || _sd_spoof_fallback=1
     fi
+
+    # 这一轮实际挂过哪些节点：撤销时按清单走。
+    # 只看 scope 会漏掉 fallback 放行的那批（它们本来就在 scope 之外），关掉后温度还是假的。
+    lf="$SD_RUN/spoof.$scope.list"
+    : >"$lf" 2>/dev/null
 
     for e in $_sd_zones; do
         z=${e%%:*}
@@ -140,6 +145,7 @@ sd_spoof_apply() {
         if mount -o bind "$tf" "$z/temp" 2>/dev/null \
            || mount --bind "$tf" "$z/temp" 2>/dev/null; then
             n=$((n + 1))
+            printf '%s\n' "$z" >>"$lf" 2>/dev/null
             sd_dbg thermal "  ok $(basename "$z") ($t) → ${celsius}℃（编码 $_sd_tu）"
         else
             fail=$((fail + 1))
@@ -153,7 +159,17 @@ sd_spoof_apply() {
 }
 
 sd_spoof_clear_scope() {
-    local e z t n=0
+    local e z t n=0 lf="$SD_RUN/spoof.$1.list"
+    # 先按清单收：scope 命中的和 fallback 放行的都在里面，漏一个就关不干净。
+    if [ -s "$lf" ]; then
+        while IFS= read -r z; do
+            [ -n "$z" ] || continue
+            { umount "$z/temp" 2>/dev/null || umount -l "$z/temp" 2>/dev/null; } && n=$((n + 1))
+            sd_spoof_unlink "$z"
+        done <"$lf"
+        : >"$lf" 2>/dev/null
+    fi
+    # 清单可能是旧版本写的（没有这个文件），再按 scope 扫一遍兜底
     _sd_zones_ready
     for e in $_sd_zones; do
         z=${e%%:*}
@@ -162,6 +178,7 @@ sd_spoof_clear_scope() {
         { umount "$z/temp" 2>/dev/null || umount -l "$z/temp" 2>/dev/null; } && n=$((n + 1))
         sd_spoof_unlink "$z"
     done
+    rm -f "$lf" 2>/dev/null
     sd_info thermal "撤销 $1 伪装，解除 $n 个节点"
 }
 
@@ -172,7 +189,7 @@ sd_spoof_clear() {
         { umount "${e%%:*}/temp" 2>/dev/null || umount -l "${e%%:*}/temp" 2>/dev/null; } \
             && n=$((n + 1))
     done
-    rm -f "$SD_RUN"/*.temp "$SD_RUN"/*.real 2>/dev/null
+    rm -f "$SD_RUN"/*.temp "$SD_RUN"/*.real "$SD_RUN"/spoof.*.list 2>/dev/null
     rm -f "$SD_SPOOF_DEF"/*.temp 2>/dev/null
     [ -n "$SD_SPOOF_DIR" ] && rm -f "$SD_SPOOF_DIR"/*.temp 2>/dev/null
     rmdir "$SD_SPOOF_DEF" 2>/dev/null

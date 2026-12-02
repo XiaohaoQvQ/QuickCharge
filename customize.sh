@@ -15,7 +15,6 @@ fi
 
 SD_VERBOSE=
 
-SD_QQ_URL="https://qun.qq.com/universal-share/share?ac=1&authKey=sxretTuuUbT6DSq6WUsRcAhqpzEtEmLdUgjcJW5EFkih769NPI7mFOtBWBsiLb56&busi_data=eyJncm91cENvZGUiOiIxMDAzNDgxNjYwIiwidG9rZW4iOiJnaGZRMVVNSCtOZFNyWUV4cEk2bU9Jd05neVpwUmVkOTIxV3VpcVRwS2Iram1rNC81TmtnNUJ3MjRxYm9JcGJEIiwidWluIjoiMjExMTgzNTIyMCJ9&data=Gr9CwynFwy41T0Lgv3epv7_E3bgXVe1lKsqwWOnF338a3I7veanebrcFNu2aJI8_5AZAHr7NXTdhgkf2iFtq-g&svctype=4&tempid=h5_group_info"
 
 ui_print "*******************************"
 ui_print "  Quick Charge  v$(sd_prop_get version)"
@@ -92,7 +91,7 @@ cells_mode=auto
 off_manual=0
 overrides_off=0
 overrides_manual=0
-log_level=1
+log_level=2
 tick=15"
 
 [ -f "$SD_STATE" ] || : >"$SD_STATE"
@@ -211,12 +210,4 @@ else
     ui_print "- 覆盖  $n 个配置（bind mount）"
 fi
 ui_print "- 温控  $tm_text"
-ui_print "- 反馈  QQ 群（浏览器自动打开）"
 ui_print "- 完成，重启后生效"
-sd_dbg install "QQ群 $SD_QQ_URL"
-
-if command -v am >/dev/null 2>&1; then
-    ( am start -a android.intent.action.VIEW \
-        -d "$SD_QQ_URL" >/dev/null 2>&1 ) &
-    sleep 1
-fi

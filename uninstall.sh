@@ -61,6 +61,20 @@ for z in /sys/class/thermal/thermal_zone*; do
     unmount_one "$z/temp"
 done
 
+# 守护活着时 TERM 会走 trap 里的 sd_uf_release；守护已经死了（崩溃/被系统杀）
+# 就没人撤票了，force_active 会一直留在 1。这里兜一层，不依赖守护是否还活着。
+_up=""; _orig=""
+[ -s "$SD_RUN/ufcs.lease" ] && read -r _up _orig <"$SD_RUN/ufcs.lease" 2>/dev/null
+for d in /proc/oplus-votable/UFCS_CURR /proc/oplus-votable/PPS_CURR \
+         /proc/oplus-votable/UFCS /proc/oplus-votable/PPS; do
+    [ -e "$d/force_active" ] || continue
+    printf '0\n' 2>/dev/null >"$d/force_active"
+done
+case "$_up" in ufcs) _vd=/proc/oplus-votable/UFCS_CURR ;; pps) _vd=/proc/oplus-votable/PPS_CURR ;; *) _vd="" ;; esac
+if [ -n "$_vd" ] && [ -n "$_orig" ] && [ -e "$_vd/force_val" ]; then
+    printf '%s\n' "$_orig" 2>/dev/null >"$_vd/force_val"
+fi
+
 for d in /dev/qc "${SD_SPOOF_DIR:-}"; do
     [ -n "$d" ] && [ -d "$d" ] || continue
     for f in "$d"/*.temp; do

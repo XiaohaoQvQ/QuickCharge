@@ -250,12 +250,10 @@ MODPATH=/opt/qc sh -c '. /usr/local/bin/ui_print 2>/dev/null; MODPATH=/opt/qc . 
 eq "$?" "0" "customize.sh 退出码 0"
 grep -q "Quick Charge  v" /tmp/install.log && ok "横幅含模块名与版本" || ng "横幅缺模块名/版本"
 grep -q "by Xiaohao" /tmp/install.log && ok "横幅含作者" || ng "缺作者"
-grep -q "反馈  QQ 群" /tmp/install.log && ok "安装末尾显示反馈入口" || ng "缺反馈入口"
 case "$(cat /tmp/install.log)" in *coolapk*) ng "安装输出仍有酷安链接" ;; *) ok "安装输出已无酷安链接" ;; esac
 sleep 1
-# 链接含 & 与 +，必须整串传给 am；被截断就说明少加了引号
-grep -q 'qun.qq.com/universal-share/share?ac=1&authKey=' /tmp/am.args 2>/dev/null && ok "刷写后调用 am 跳转加群页" || ng "未触发加群跳转"
-grep -q 'svctype=4&tempid=h5_group_info' /tmp/am.args 2>/dev/null && ok "加群链接完整未被 & 截断" || ng "加群链接被截断"
+# 安装完不该自己弹浏览器：突兀，而且链接里的 authKey 会落到日志和系统记录里
+[ -f /tmp/am.args ] && ng "安装后仍自动跳转外部链接" || ok "安装不自动打开浏览器"
 grep -q "覆盖  8 个配置" /tmp/install.log && ok "安装日志有覆盖计数" || ng "安装日志缺覆盖计数"
 
 OV=/opt/qc/files
@@ -1468,6 +1466,13 @@ eq "$(cat /sys/class/thermal/thermal_zone1/temp)" "26000" "电池温区不被 co
 mtk sh -c '. /opt/qc/lib/qc.sh; sd_zone_scan; sd_spoof_apply noncore 55' >/dev/null 2>&1
 eq "$(cat /sys/class/thermal/thermal_zone1/temp)" "26000" "noncore 伪装不碰电池"
 eq "$(cat /sys/class/thermal/thermal_zone3/temp)" "38000" "PMIC 温区不被 noncore 覆盖"
+
+# 撤销要按「实际挂过的清单」收：只看 scope 会漏掉 fallback 放行的节点
+N=$(mtk sh -c '. /opt/qc/lib/qc.sh; cat "$SD_RUN/spoof.core.list" 2>/dev/null | grep -c .')
+[ "${N:-0}" -ge 1 ] && ok "core 挂载清单落盘（$N 个）" || ng "清单为空"
+mtk sh -c '. /opt/qc/lib/qc.sh; sd_zone_scan; sd_spoof_clear_scope core' >/dev/null 2>&1
+[ -s "$MTKD/run/spoof.core.list" ] && ng "撤销后清单没清" || ok "撤销后清单清空"
+case "$(cat /sys/class/thermal/thermal_zone2/temp)" in 50000) ng "撤销后仍钉在伪装值" ;; *) ok "撤销后不再被钉住" ;; esac
 
 # 限流节点：MTK 的 power_supply 节点进表，开关接口绝不进表
 N=$(mtk sh -c '. /opt/qc/lib/qc.sh; sd_curr_nodes' | grep -c 'input_current_limit')

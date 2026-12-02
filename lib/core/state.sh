@@ -27,7 +27,7 @@ sd_state_load() {
         qc_log_level 2
         return 0
     fi
-    local k v _unknown=""
+    local k v _unknown="" _uk
     while IFS='=' read -r k v; do
         case "$k" in
             ''|*[!a-z_]*) continue ;;
@@ -43,7 +43,16 @@ sd_state_load() {
                 fi ;;
         esac
     done 2>/dev/null <"$SD_STATE"
-    [ -n "$_unknown" ] && sd_warn state "state.conf 有未知键:$_unknown（保留但不会被读取）"
+    # 每 tick 都会走这里：同一条未知键不能每次都刷一条，否则 15 秒一条把现场挤掉。
+    if [ -n "$_unknown" ]; then
+        _uk="$SD_RUN/.unknown.keys"
+        if [ "$(cat "$_uk" 2>/dev/null)" != "$_unknown" ]; then
+            printf '%s\n' "$_unknown" >"$_uk" 2>/dev/null
+            sd_warn state "state.conf 有未知键:$_unknown（保留但不会被读取）"
+        fi
+    elif [ -f "$SD_RUN/.unknown.keys" ]; then
+        rm -f "$SD_RUN/.unknown.keys" 2>/dev/null
+    fi
     # 只有 0（关）和 2（开）两档；旧版本的 1/3/4 都算「开着」，统一归到 2。
     case "$_st_log_level" in
         0) _st_log_level=0 ;;
@@ -97,15 +106,24 @@ sd_state_set() {
     _qc_key_known "$k" || sd_warn state "写入未知键 $k=$v（该键不会被读取，检查拼写）"
     [ -f "$SD_STATE" ] || : >"$SD_STATE"
 
-    local _lk="$SD_DATA/.state.lock" _i=0 _tmp
-    while ! mkdir "$_lk" 2>/dev/null; do
-        _i=$((_i + 1))
-        if [ "$_i" -gt 100 ]; then
-            rmdir "$_lk" 2>/dev/null
-            break
+    # 锁里记 pid：超时只清「持有者已经不在」的锁。原来无条件 rmdir，
+    # 撞上别人正写的时候会把锁删掉，于是一起进临界区、后写的把先写的盖掉。
+    local _lk="$SD_DATA/.state.lock" _i=0 _tmp _h="" _got=0
+    while [ "$_i" -lt 100 ]; do
+        if mkdir "$_lk" 2>/dev/null; then _got=1; break; fi
+        _h=""
+        read -r _h 2>/dev/null <"$_lk/pid"
+        case "$_h" in ''|*[!0-9]*) _h=0 ;; esac
+        if [ "$_h" -gt 1 ] && kill -0 "$_h" 2>/dev/null; then
+            # 别人活着在写：本次放弃，调用方读到的还是旧值，但不会写坏
+            return 0
         fi
-        [ $((_i % 10)) -eq 0 ] && sleep 0.01 2>/dev/null
+        rm -rf "$_lk" 2>/dev/null
+        _i=$((_i + 1))
+        sleep 0.01 2>/dev/null
     done
+    [ "$_got" = 1 ] || return 0
+    printf '%s\n' "$$" >"$_lk/pid" 2>/dev/null
 
     if grep -q "^$k=" "$SD_STATE" 2>/dev/null; then
         _tmp="$SD_STATE.t.$$"
@@ -117,7 +135,9 @@ sd_state_set() {
     else
         printf '%s=%s\n' "$k" "$v" >>"$SD_STATE"
     fi
-    rmdir "$_lk" 2>/dev/null
+    # 只删自己建的锁
+    _h=""; read -r _h 2>/dev/null <"$_lk/pid"
+    [ "$_h" = "$$" ] && rm -rf "$_lk" 2>/dev/null
     return 0
 }
 
