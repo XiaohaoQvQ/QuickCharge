@@ -153,6 +153,19 @@ if [ -f "$ST" ]; then
     fi
 fi
 
+# 亮屏降流：只在值仍是我们写的 0 时写回原档位；驱动已经自己改过就不动它
+if [ -f "$SD_RUN/cool.orig" ]; then
+    while IFS='|' read -r p o at; do
+        [ -n "$p" ] && [ -e "$p" ] || continue
+        case "$o" in ''|*[!0-9]*) continue ;; esac
+        cur=$(cat "$p" 2>/dev/null)
+        [ "$cur" = 0 ] || continue
+        printf '%s\n' "$o" 2>/dev/null >"$p"
+    done <"$SD_RUN/cool.orig"
+    rm -f "$SD_RUN/cool.orig"
+fi
+rm -f "$SD_RUN/cool.bad" 2>/dev/null
+
 # 阶梯解锁：把 HAL 限流节点写回原值，别让它们停在 0
 if [ -f "$SD_RUN/unlock.orig" ]; then
     while IFS='|' read -r p o; do

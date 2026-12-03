@@ -6,7 +6,7 @@ _qc_key_known() {
     case "$1" in
         schema|temp_mode|off_manual|shell_temp|shell_temp_manual|core_temp|noncore_temp|\
 curve_offset|defrev|log_level|tick|hz|hz_prev_peak|hz_prev_min|hz_hard|hz_prev_mcfr|\
-power_scale|cells_mode|batt_spoof|chg_unlock|overrides_off|overrides_manual|\
+power_scale|cells_mode|batt_spoof|chg_unlock|cool_unlock|overrides_off|overrides_manual|\
 vote_mode|ufcs_auto|ufcs_mv|ufcs_t)
             return 0 ;;
     esac
@@ -21,7 +21,7 @@ sd_state_load() {
     _st_hz=""; _st_hz_prev_peak=""; _st_hz_prev_min=""; _st_hz_hard=""; _st_hz_prev_mcfr=""; _st_power_scale=""
     _st_cells_mode=""; _st_batt_spoof=""
     _st_schema=""
-    _st_shell_temp_manual=""; _st_chg_unlock=""
+    _st_shell_temp_manual=""; _st_chg_unlock=""; _st_cool_unlock=""
     _st_overrides_off=""; _st_overrides_manual=""
     _st_ufcs_auto=""; _st_ufcs_mv=""; _st_ufcs_t=""
     if [ ! -f "$SD_STATE" ]; then
@@ -86,6 +86,7 @@ sd_state_get() {
         cells_mode)     printf '%s' "${_st_cells_mode:-${2:-auto}}" ;;
         batt_spoof)     printf '%s' "${_st_batt_spoof:-${2:-off}}" ;;
         chg_unlock)     printf '%s' "${_st_chg_unlock:-${2:-0}}" ;;
+        cool_unlock)    printf '%s' "${_st_cool_unlock:-${2:-1}}" ;;
         shell_temp_manual) printf '%s' "${_st_shell_temp_manual:-${2:-0}}" ;;
         overrides_off)  printf '%s' "${_st_overrides_off:-${2:-0}}" ;;
         overrides_manual) printf '%s' "${_st_overrides_manual:-${2:-0}}" ;;

@@ -443,6 +443,39 @@ pkill -f "service.sh --daemon" 2>/dev/null
 sleep 1
 [ -d "$SDD" ] && ng "数据目录残留(守护轮)" || ok "数据目录已删除(守护轮)"
 
+echo "===== T5d 全量还原：写过的节点都要回原值 ====="
+MODPATH=/opt/qc sh -c 'MODPATH=/opt/qc . /opt/qc/customize.sh' >/dev/null 2>&1
+MODDIR=/opt/qc; . /opt/qc/lib/qc.sh
+mkdir -p "$SDD/run" /sys/class/oplus_chg/battery
+HAL=/sys/class/power_supply/battery/charge_control_limit
+FCCN=/sys/class/oplus_chg/battery/bcc_current
+COOLD=/sys/class/oplus_chg/battery/cool_down
+# 阶梯解锁：原值 3，模块压成 0
+printf '0\n' >"$HAL"
+printf '%s|3\n' "$HAL" >"$SDD/run/unlock.orig"
+# 亮屏快充：原值 2600，模块写到 4000
+printf '4000\n' >"$FCCN"
+printf '%s|2600\n' "$FCCN" >"$SDD/run/scr.orig"
+# 降流解锁：原值 2，模块写 0
+printf '0\n' >"$COOLD"
+printf '%s|2|1796300000|5\n' "$COOLD" >"$SDD/run/cool.orig"
+printf '30000\n' >/sys/class/thermal/thermal_zone0/emul_temp
+SD_DATA=$SDD sh /opt/qc/uninstall.sh >/dev/null 2>&1
+eq "$(cat "$HAL")" "3" "阶梯解锁节点回原值"
+eq "$(cat "$FCCN")" "2600" "亮屏 FCC 回原值"
+eq "$(cat "$COOLD")" "2" "cool_down 回原值"
+eq "$(cat /sys/class/thermal/thermal_zone0/emul_temp)" "0" "emul_temp 归零"
+[ -f "$SDD/run/cool.orig" ] && ng "cool.orig 残留" || ok "cool.orig 已清"
+[ -f "$SDD/run/cool.bad" ] && ng "cool.bad 残留" || ok "cool.bad 已清"
+[ -d "$SDD" ] && ng "数据目录残留(全量还原轮)" || ok "数据目录已删除(全量还原轮)"
+
+# 驱动自己已经改过 cool_down（1 档）时，卸载不该按旧原值覆盖回去
+mkdir -p "$SDD/run"
+printf '1\n' >"$COOLD"
+printf '%s|2|1796300000|5\n' "$COOLD" >"$SDD/run/cool.orig"
+SD_DATA=$SDD sh /opt/qc/uninstall.sh >/dev/null 2>&1
+eq "$(cat "$COOLD")" "1" "驱动已改过 cool_down → 卸载不覆盖"
+
 echo "===== T6 安全边界 ====="
 MODPATH=/opt/qc sh -c 'MODPATH=/opt/qc . /opt/qc/customize.sh' >/dev/null 2>&1
 SD_MODDIR=/opt/qc sh /opt/qc/post-fs-data.sh >/dev/null 2>&1
@@ -2444,7 +2477,7 @@ t47c sh -c '. /opt/qc/lib/qc.sh; _sd_screen_on=1; sd_scr_tick' >/dev/null 2>&1
 eq "$(cat /sys/module/oplus_chg/parameters/ignore_screen_state)" "1" "降温后恢复接管（内核参数）"
 rm -rf /sys/module/oplus_chg
 
-# T47d cool_down 只读
+# T47d cool_down 降流解锁：只在确实被降流时写，原值落盘
 D47d=/tmp/qc47d; rm -rf "$D47d"; mkdir -p "$D47d/bl" "$D47d/run"
 printf '200\n' >"$D47d/bl/brightness"
 mkdir -p /sys/class/power_supply/battery /sys/class/oplus_chg/battery
@@ -2460,11 +2493,13 @@ t47d sh -c '. /opt/qc/lib/qc.sh; sd_state_load; sd_cool_tick' >/dev/null 2>&1
 eq "$(cat /sys/class/oplus_chg/battery/cool_down)" "2" "电流 4A：不写 cool_down"
 printf '1000000\n' >/sys/class/power_supply/battery/current_now
 t47d sh -c '. /opt/qc/lib/qc.sh; sd_state_load; sd_cool_tick' >/dev/null 2>&1
-eq "$(cat /sys/class/oplus_chg/battery/cool_down)" "2" "电流 1A：仍然不写（只读）"
+eq "$(cat /sys/class/oplus_chg/battery/cool_down)" "0" "电流 1A：写 0 解锁"
+eq "$(cut -d'|' -f2 "$D47d/run/cool.orig" 2>/dev/null)" "2" "原值 2 已备份"
 printf '300000\n' >/sys/class/power_supply/battery/current_now
 printf '7\n'     >/sys/class/oplus_chg/battery/cool_down
+rm -f "$D47d/run/cool.orig"
 t47d sh -c '. /opt/qc/lib/qc.sh; sd_state_load; sd_cool_tick' >/dev/null 2>&1
-eq "$(cat /sys/class/oplus_chg/battery/cool_down)" "7" "亮屏 7 档 + 368mA：不写"
+eq "$(cat /sys/class/oplus_chg/battery/cool_down)" "0" "亮屏 7 档 + 368mA：写 0（用户那台 7W 的现场）"
 rm -rf /sys/class/oplus_chg
 
 # T48 节点读取
