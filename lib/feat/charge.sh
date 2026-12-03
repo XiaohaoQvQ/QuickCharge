@@ -118,8 +118,49 @@ sd_pwr_brief() {
         "${real:-?}" "${_sd_batt_sp_last:-off}"
 }
 
+# 亮屏降流（cool_down）
+# 这个档位是「结果」不是开关：驱动只在屏幕状态这类事件时重算，被压在 2 档时不会自己
+# 回到 0，亮屏充电就停在 6~9W。3.0.x 直接写 0，多数机器立刻满速；3.1.13 实测到反例
+# （PKB110 18W→9.7W、PJD110 33.6W→2.2W，且只能拔插线恢复）就改成了只读，代价是
+# 这类机器一直卡在 7W。
+# 这一版重新写，但补齐三件事：只在确实被降流时写、写完复查功率、反噬就回退并本次
+# 开机拉黑。原值落盘，关闭开关与卸载都会还原。
+SD_COOL_ORIG="$SD_RUN/cool.orig"
+SD_COOL_BAD="$SD_RUN/cool.bad"
+_sd_cool_bad=""
+_sd_cool_prev_p=0
+
+# 电池侧功率（W，取绝对值）。读不到返回 1。
+sd_cool_pwr_v() {
+    local v="" i=""
+    sd_ps_attr_v voltage_now && v=$_sd_rv
+    sd_chg_current_v && i=$_sd_rv
+    case "$v" in ''|*[!0-9]*) return 1 ;; esac
+    case "$i" in ''|*[!0-9-]*) return 1 ;; esac
+    sd_uv_norm "$v" || return 1
+    v=$_sd_rv
+    [ "$i" -lt 0 ] && i=$((-i))
+    _sd_rv=$((i * v / 1000000000000))
+}
+
+# 把我们写的 0 还原成原值；没有备份就什么都不做。
+sd_cool_restore() {
+    local p o at
+    [ -f "$SD_COOL_ORIG" ] || return 0
+    IFS='|' read -r p o at <"$SD_COOL_ORIG" 2>/dev/null
+    if [ -n "$p" ] && [ -e "$p" ]; then
+        case "$o" in
+            ''|*[!0-9]*) ;;
+            *) printf '%s\n' "$o" >"$p" 2>/dev/null ;;
+        esac
+    fi
+    rm -f "$SD_COOL_ORIG"
+    _sd_cool_log=""
+    return 0
+}
+
 sd_cool_tick() {
-    local cur
+    local cur bt now on pwr p o at
 
     if ! sd_cool_node; then
         if [ "$_sd_cool_log" != none ]; then
@@ -142,26 +183,92 @@ sd_cool_tick() {
     cur=$_sd_rv
     case "$cur" in ''|*[!0-9]*) return 0 ;; esac
 
+    on=$(sd_state_get cool_unlock 1)
+    [ -f "$SD_COOL_BAD" ] && _sd_cool_bad=1
+
+    # 复查上一轮写入：20 秒后功率没起来（或更差）就回退，并把节点拉黑到下次开机。
+    if [ -f "$SD_COOL_ORIG" ] && [ "$_sd_cool_bad" != 1 ]; then
+        IFS='|' read -r p o at _sd_cool_prev_p <"$SD_COOL_ORIG" 2>/dev/null
+        case "$_sd_cool_prev_p" in ''|*[!0-9]*) _sd_cool_prev_p=0 ;; esac
+        now=$(_sd_now)
+        case "$at" in ''|*[!0-9]*) at=0 ;; esac
+        if [ "$now" -lt "$at" ]; then
+            # 重启过，uptime 归零：这次写入的结果已经无从判断，直接还原。
+            sd_cool_restore
+            sd_info charge "降流解锁：重启前进过 cool_down，已还原原值 ${o:-?}"
+            return 0
+        elif [ $((now - at)) -ge 20 ]; then
+            pwr=0
+            sd_cool_pwr_v && pwr=$_sd_rv
+            if [ "$pwr" -lt $((_sd_cool_prev_p + 2)) ]; then
+                sd_cool_restore
+                printf '%s\n' "$now" >"$SD_COOL_BAD" 2>/dev/null
+                _sd_cool_bad=1
+                sd_warn charge "降流解锁：写入后功率没起来（${_sd_cool_prev_p}W→${pwr}W），已还原 cool_down=${o:-?}，本次开机不再尝试"
+                return 0
+            fi
+            rm -f "$SD_COOL_ORIG"
+            sd_info charge "降流解锁生效：${_sd_cool_prev_p}W→${pwr}W"
+        fi
+    fi
+
     sd_pwr_cause "$cur"
     # 档位没变、归因也没变：不重复记
-    [ "$cur" = "$_sd_cool_log" ] && [ "$_sd_pwr_cause" = "$_sd_pwr_log" ] && return 0
-    _sd_cool_log=$cur
-    _sd_pwr_log=$_sd_pwr_cause
-
-    if [ "$cur" = 0 ]; then
-        sd_info charge "$(sd_pwr_brief "$cur")（当前没被降流）"
+    if [ "$cur" = "$_sd_cool_log" ] && [ "$_sd_pwr_cause" = "$_sd_pwr_log" ]; then
+        :
     else
-        sd_info charge "$(sd_pwr_brief "$cur")（亮屏降流档位，只记录不写入）"
+        _sd_cool_log=$cur
+        _sd_pwr_log=$_sd_pwr_cause
+        if [ "$cur" = 0 ]; then
+            sd_info charge "$(sd_pwr_brief "$cur")（当前没被降流）"
+        else
+            sd_info charge "$(sd_pwr_brief "$cur")"
+        fi
+        case "$_sd_pwr_cause" in
+            thermal)
+                # 壳温压住了还在降流：把另一个可能的触发源摆到明面上。
+                sd_info charge "壳温已压住，降流来源不在壳温：电池温度 ${_sd_batt_sp_real:-?}℃（电池温区伪装=${_sd_batt_sp_last:-off}）" ;;
+            spoof_failed)
+                sd_warn charge "壳温没压住，降流是它触发的：target=$(sd_state_get shell_temp 30)℃ 实测=${_sd_sh_st_max:-?}℃ reason=${_sd_sh_st_why:-?}" ;;
+            low_power)
+                sd_warn charge "cool_down=1 = ColorOS 的「仅 10W 充电」开关被打开，与温度无关；关掉它才会恢复" ;;
+        esac
     fi
-    case "$_sd_pwr_cause" in
-        thermal)
-            # 壳温压住了还在降流：把另一个可能的触发源摆到明面上。
-            sd_info charge "壳温已压住，降流来源不在壳温：电池温度 ${_sd_batt_sp_real:-?}℃（电池温区伪装=${_sd_batt_sp_last:-off}）" ;;
-        spoof_failed)
-            sd_warn charge "壳温没压住，降流是它触发的：target=$(sd_state_get shell_temp 30)℃ 实测=${_sd_sh_st_max:-?}℃ reason=${_sd_sh_st_why:-?}" ;;
-        low_power)
-            sd_warn charge "cool_down=1 = ColorOS 的「仅 10W 充电」开关被打开，与温度无关；关掉它才会恢复" ;;
-    esac
+
+    [ "$cur" = 0 ] && return 0
+    [ "$on" = 1 ] || return 0
+    [ "$_sd_cool_bad" = 1 ] && return 0
+    [ -f "$SD_COOL_ORIG" ] && return 0
+
+    # 电池真到 45℃ 以上就不动它：降流是对的，替它解降流只会更热。
+    bt=""
+    sd_batt_temp_v && bt=$_sd_rv
+    case "$bt" in ''|*[!0-9]*) bt=0 ;; esac
+    [ "$bt" -ge 45 ] && return 0
+
+    # 只在确实被降流时写：电流已经 2.5A 以上说明没被压，写它反而触发重选档。
+    local iab=0
+    sd_chg_current_v && iab=$_sd_rv
+    case "$iab" in ''|*[!0-9-]*) iab=0 ;; esac
+    [ "$iab" -lt 0 ] && iab=$((-iab))
+    [ "$iab" -ge 2500000 ] && return 0
+
+    # 功率已经在 15W 以上同理。
+    pwr=0
+    sd_cool_pwr_v && pwr=$_sd_rv
+    [ "$pwr" -ge 15 ] && return 0
+
+    p=$SD_COOL_NODE
+    if printf '0\n' >"$p" 2>/dev/null; then
+        _sd_cool_prev_p=$pwr
+        printf '%s|%s|%s|%s\n' "$p" "$cur" "$(_sd_now)" "$pwr" >"$SD_COOL_ORIG" 2>/dev/null
+        # 刚写下去的就是 0，下一轮别再当成「档位变化」记一条
+        _sd_cool_log=0
+        sd_info charge "降流解锁：cool_down ${cur} → 0（电池 ${bt:-?}℃ 电流 $((iab / 1000))mA 功率 ${pwr}W），20 秒后复查"
+    elif [ "$_sd_cool_log" != fail ]; then
+        _sd_cool_log=fail
+        sd_warn charge "降流解锁失败：$p 写不进去"
+    fi
     return 0
 }
 

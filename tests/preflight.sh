@@ -85,13 +85,13 @@ for f in src/qcmon.c lib/qc.sh; do
     nhas "$A/$f" "熔断" "$f 无熔断残留"
 done
 nhas "$A/src/qcmon.c" "g_curr_orig" "src/qcmon.c 无 curr.orig 死代码"
-# cool_down 只读：写回路径（反噬复查、写 0、冷却计时）删干净了才发版
-for f in src/qcmon.c lib/qc.sh; do
-    nhas "$A/$f" "降流解除反噬" "$f 无反噬复查（只读后没有写回）"
-done
-nhasq "$A/lib" "降流解除：cool_down" "lib/qc.sh 不写 cool_down"
-hasq "$A/lib" "只记录不写入" "lib/qc.sh 记录文案在"
-nhasq "$A/lib" "_sd_cool_prev" "lib/qc.sh 无写回用的档位备份"
+# cool_down：shell 版 3.2.23 起带条件地写 0（解锁），必须同时有复查、回退与拉黑；
+# C 版仍是只读，两边不一致是已知的，等 C 仓跟进。
+nhas "$A/src/qcmon.c" "降流解除反噬" "src/qcmon.c 仍是只读（无双份写回实现）"
+hasq "$A/lib" "降流解锁：cool_down" "lib/qc.sh 写 cool_down 时打解锁日志"
+hasq "$A/lib" "SD_COOL_BAD" "lib/qc.sh 有反噬拉黑"
+hasq "$A/lib" "sd_cool_restore" "lib/qc.sh 有原值还原函数"
+nhasq "$A/lib" "只记录不写入" "lib/qc.sh 不再声称只读"
 nhas "$A/service.sh" '_ws=3' "service.sh 充电时不再压到 3s"
 
 # 3.1.14：日志里得有功率。

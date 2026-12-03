@@ -31,6 +31,7 @@ Quick Charge (QC) 控制入口。
   pscale <50-200>              电流校准百分比，读数偏低/偏高时微调（默认 100）
   cells <auto|1|2>             电芯数：自动判断 / 强制单芯 / 强制双芯
   unlock <on|off>              取消充电阶梯限流（写 thermal HAL 的限流节点，不按温度撤销）
+  cool <on|off>                亮屏降流解锁（默认开；写 cool_down=0，没效果自动回退）
   tiers                        充电阶梯诊断：列出所有能限流的节点与当前值
   level <on|off>               诊断日志开关（默认开，开启即详细级；off 完全静默）
   logs [e|w|i|d|boot|daemon|N] 查看日志
@@ -101,6 +102,15 @@ sd_do_status() {
         printf '阶梯解锁  已开启（写 0 解除 HAL 限流，不按温度撤销）\n'
     else
         printf '阶梯解锁  关闭（系统按温度分档；unlock on 可解除）\n'
+    fi
+    if [ "$(sd_state_get cool_unlock 1)" = 1 ]; then
+        if [ -f "$SD_COOL_BAD" ]; then
+            printf '降流解锁  已开启 · 本机写着有反噬，本次开机已停手\n'
+        else
+            printf '降流解锁  已开启（cool_down>0 时写 0，20 秒复查，没效果自动还原）\n'
+        fi
+    else
+        printf '降流解锁  关闭（亮屏被降流时只记录）\n'
     fi
     printf '温度哨兵  %s %s℃  [%s]\n' "$sz" "${real:--}" "${src:-未读到}"
     [ "$_sd_screen_ticks" -gt 0 ] || sd_screen_tick
@@ -551,6 +561,19 @@ case "$1" in
                      sd_unlock_restore
                      echo "阶梯解锁 -> 关闭（已还原原值）" ;;
                  *)  echo "用法: unlock on|off"; exit 1 ;;
+             esac ;;
+    cool)    shift
+             case "${1:-}" in
+                 on|1)
+                     sd_state_set cool_unlock 1
+                     rm -f "$SD_COOL_BAD" 2>/dev/null
+                     echo "降流解锁 -> 开启（cool_down>0 时写 0，20 秒复查，没效果自动回退）"
+                     echo "原值备份在 $SD_COOL_ORIG；cool off 还原" ;;
+                 off|0)
+                     sd_state_set cool_unlock 0
+                     sd_cool_restore
+                     echo "降流解锁 -> 关闭（已还原原值）" ;;
+                 *)  echo "用法: cool on|off"; exit 1 ;;
              esac ;;
     tiers)   sd_tier_report ;;
     cells)    shift

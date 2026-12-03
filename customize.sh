@@ -85,6 +85,7 @@ shell_temp=30
 core_temp=off
 noncore_temp=off
 chg_unlock=0
+cool_unlock=1
 curve_offset=120
 hz=off
 power_scale=100

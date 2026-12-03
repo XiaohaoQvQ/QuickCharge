@@ -117,6 +117,7 @@ A=/data/adb/modules/quickcharge/action.sh
 | `hz <60-185\|off> [soft\|hard]` | 刷新率 |
 | `unlock <on\|off>` | 解除充电阶梯限流 |
 | `ufcs <on\|off>` / `ufcs mv` / `ufcs t` | 公有快充提流 |
+| `cool <on|off>` | 亮屏降流解锁（默认开；写 0 后复查，没效果自动还原） |
 | `level <on|off>` / `logs` | 诊断日志开关与查看 |
 | `mount` / `umount` / `rebuild` | 覆盖层 |
 | `restart` / `reset` / `menu` | 重启守护、恢复初值、交互菜单 |
@@ -125,7 +126,9 @@ A=/data/adb/modules/quickcharge/action.sh
 
 ## 7. 已知限制
 
-- **`cool_down` 只读不写**：写它会让驱动重选档、重走协商，实测 33W 直接掉到 2W。
+- **`cool_down` 默认解锁**：写 0 能让被压在 6~9W 的机器立刻满速，但个别机型写入会触发重选档、
+  重走协商。所以只在「确实被降流」（电流 <2.5A、功率 <15W、电池 <45℃）时才写，20 秒后功率没
+  起来就还原原值并在本次开机内停手；`cool off` 可关闭。
 - **VOOC / PD 不参与提流**：投票节点只在 UFCS / PPS 握手后存在，私有协议没有这个入口。
 - **配置改写依赖机型**：XML 结构没适配的机器退化为「只做温度伪装」，`check` 会写 B / C。
 - **覆盖层可能挂不上**：Hybrid Mount / NoMount 下偶发，守护退避重试，日志里有记录。
@@ -137,9 +140,9 @@ A=/data/adb/modules/quickcharge/action.sh
 ```
 quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
-├── action.sh             控制入口：CLI 与交互菜单，650 行
+├── action.sh             控制入口：CLI 与交互菜单，673 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 5904 行
+├── lib/                  合计 6012 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell

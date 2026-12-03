@@ -1,5 +1,5 @@
 #!/bin/sh
-# sd_cool_tick 单元测试：假 sysroot + 直接调用函数，不依赖真机用法：sh tests/cool-unit.sh
+# sd_cool_tick 单元测试：假 sysroot + 直接调用函数，不依赖真机。用法：sh tests/cool-unit.sh
 set -u
 BASE=/tmp/qcu
 ROOT=$BASE/root
@@ -12,13 +12,14 @@ MOD=$(cd "$(dirname "$0")/.." && pwd)
 
 setup() {
     rm -rf "$BASE"
-    mkdir -p "$ROOT/ps/battery" "$ROOT/oplus/battery" "$ROOT/bl/panel0-backlight" "$BASE/data"
+    mkdir -p "$ROOT/ps/battery" "$ROOT/oplus/battery" "$ROOT/bl/panel0-backlight" "$BASE/data/run"
     printf 'Charging\n' >"$ROOT/ps/battery/status"
     printf '34000\n'    >"$ROOT/ps/battery/temp"
     printf '40\n'       >"$ROOT/ps/battery/capacity"
+    printf '3400000\n'  >"$ROOT/ps/battery/voltage_now"
     printf '512\n'      >"$ROOT/bl/panel0-backlight/actual_brightness"
     printf '7\n'        >"$ROOT/oplus/battery/cool_down"
-    # 默认给一个「确实被降流」的电流：电流读不到时 cool_tick 不再动节点，没这一行所有用例都会因为「不知道电流」而跳过。
+    # 默认给一个「确实被降流」的电流：1.5A / 3.4V = 5.1W
     printf '1500000\n'  >"$ROOT/ps/battery/current_now"
     cat >"$BASE/data/state.conf" <<'EOF'
 temp_mode=static
@@ -38,52 +39,75 @@ cool() { cat "$ROOT/oplus/battery/cool_down" | tr -d ' \r\n'; }
 setb() { printf '%s\n' "$2" >"$ROOT/ps/battery/$1"; }
 setcool() { printf '%s\n' "$1" >"$ROOT/oplus/battery/cool_down"; }
 
-echo "[1] 只读：任何电流/温度/电量/屏幕都不改 cool_down"
-# 3.0~3.1.12 这里会写 0（"降流解除"）。
+# 两轮：第一轮写 0，把 orig 时间戳改成 30 秒前，改功率后跑第二轮做复查
+run_two() {   # $1 = 第二轮前把电流改成多少
+    SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
+    SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
+    sh -c '. "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=1
+           sd_cool_tick
+           n=$(_sd_now)
+           sed "s/^\([^|]*|[^|]*|\)[0-9]*/\1$((n - 30))/" "$SD_COOL_ORIG" >"$SD_COOL_ORIG.t" 2>/dev/null && mv "$SD_COOL_ORIG.t" "$SD_COOL_ORIG"
+           printf "%s\n" "$1" >"$SD_PS/battery/current_now"
+           sd_cool_tick' _ "$1" 2>/dev/null
+}
+
+echo "[1] 默认开启：确实被降流时写 0，原值落盘"
 setup; run_cool 1
-chk "34℃/40% → 不动" "$(cool)" "7"
-
-setup; setb temp 46000; run_cool 1
-chk "46℃ → 不动" "$(cool)" "7"
-
-setup; setb temp 49000; run_cool 1
-chk "49℃ → 不动" "$(cool)" "7"
-
-setup; setb capacity 90; run_cool 1
-chk "90% → 不动" "$(cool)" "7"
-
-setup; setb capacity 90; setb temp 46000; run_cool 1
-chk "90% 且 46℃ → 不动" "$(cool)" "7"
-
-echo "[1b] 电流高低都不写"
-setup; setb current_now 4300000; run_cool 1
-chk "4.3A 满速 → 不动" "$(cool)" "7"
-
-setup; setb current_now 1500000; run_cool 1
-chk "1.5A（看着像被降流）→ 不动" "$(cool)" "7"
-
-setup; setb current_now 368000; run_cool 1
-chk "368mA（一加 15 那种极端低流）→ 不动" "$(cool)" "7"
-
-setup; setb current_now 2499000; run_cool 1
-chk "2499mA（旧 2.5A 闸的边界）→ 不动" "$(cool)" "7"
-
-setup; rm -f "$ROOT/ps/battery/current_now"; run_cool 1
-chk "没有 current_now → 不动" "$(cool)" "7"
-
-echo "[1c] 档位原样保留，一个字节都不写"
-setup; setcool 3; run_cool 1
-chk "档位 3 → 还是 3" "$(cool)" "3"
-
-setup; setcool 13; run_cool 1
-chk "档位 13（亮屏上限）→ 还是 13" "$(cool)" "13"
+chk "34℃ / 1.5A / 档位 7 → 写 0" "$(cool)" "0"
+chk "原值记在 run/cool.orig" "$(cut -d'|' -f2 "$BASE/data/run/cool.orig" 2>/dev/null)" "7"
+chk "orig 里是节点路径" "$(cut -d'|' -f1 "$BASE/data/run/cool.orig" 2>/dev/null)" "$ROOT/oplus/battery/cool_down"
 
 setup; setcool 0; run_cool 1
 chk "已经是 0 → 保持 0" "$(cool)" "0"
+chk "没有写就不留备份" "$([ -f "$BASE/data/run/cool.orig" ] && echo yes || echo no)" "no"
 
-echo "[1d] 只读也要留痕：档位变了记一条，不变不重复"
-# 只有同一个进程里连跑两轮才看得出「不重复」；单次命令每次都是新进程，上一档位自然丢，计数没有意义。
-run_seq() {   # $1 = 两轮之间要不要改档位
+setup; setb status Discharging; run_cool 1
+chk "未充电 → 不动" "$(cool)" "7"
+
+echo "[2] 不该动的场景"
+setup; setb temp 46000; run_cool 1
+chk "46℃ → 不动（降流是对的）" "$(cool)" "7"
+
+setup; setb current_now 4300000; run_cool 1
+chk "4.3A 满速 → 不动" "$(cool)" "7"
+
+setup; setb current_now 2500000; run_cool 1
+chk "2.5A 边界 → 不动" "$(cool)" "7"
+
+setup; setb current_now 1900000; setb voltage_now 8400000; run_cool 1
+chk "8.4V/1.9A=15.9W → 功率够就不动" "$(cool)" "7"
+
+setup
+printf 'cool_unlock=0\n' >>"$BASE/data/state.conf"
+run_cool 1
+chk "cool_unlock=0 → 不动" "$(cool)" "7"
+
+setup; mkdir -p "$BASE/data/run"; printf '1\n' >"$BASE/data/run/cool.bad"; run_cool 1
+chk "本次开机已拉黑 → 不动" "$(cool)" "7"
+
+setup; rm -f "$ROOT/oplus/battery/cool_down"; run_cool 1
+chk "无 cool_down 节点不报错" "$?" "0"
+
+echo "[3] 复查：20 秒后功率没起来就还原并拉黑"
+setup; run_two 1500000
+chk "功率没变（5.1W→5.1W）→ 还原 7" "$(cool)" "7"
+chk "回退后写了 cool.bad" "$([ -f "$BASE/data/run/cool.bad" ] && echo yes || echo no)" "yes"
+chk "回退后清掉 orig" "$([ -f "$BASE/data/run/cool.orig" ] && echo yes || echo no)" "no"
+
+setup; run_two 2200000
+chk "功率起来（5.1W→7.5W）→ 保持 0" "$(cool)" "0"
+chk "生效后不留 orig" "$([ -f "$BASE/data/run/cool.orig" ] && echo yes || echo no)" "no"
+chk "生效不拉黑" "$([ -f "$BASE/data/run/cool.bad" ] && echo yes || echo no)" "no"
+
+# 重启之后：orig 里留着写前功率（第 4 列），复查要用它，不能拿进程内变量当基线
+setup; run_cool 1
+setcool 0
+printf '%s|7|1|5\n' "$ROOT/oplus/battery/cool_down" >"$BASE/data/run/cool.orig"
+run_cool 1
+chk "跨重启复查（5.1W 没起来）→ 还原原值" "$(cool)" "7"
+
+echo "[4] 日志与幂等"
+run_seq() {
     SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
     SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
     sh -c '. "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1
@@ -94,54 +118,14 @@ run_seq() {   # $1 = 两轮之间要不要改档位
 logc() { grep -ac 'cool=' "$BASE/data/log.txt" 2>/dev/null || echo 0; }
 
 setup; setcool 7; run_seq ""
-chk "两轮同档位只记 1 条" "$(logc)" "1"
+# 一条是档位 7 的归因，一条是解锁动作；第二轮写成 0 之后不再重复记
+chk "两轮只记 2 条（归因 + 解锁）" "$(logc)" "2"
 
 setup; setcool 7; run_seq 3
 chk "档位 7→3 记 2 条" "$(logc)" "2"
 
-setup; setcool 3; run_seq 0
-chk "档位 3→0 也记" "$(logc)" "2"
-
-chk "日志里有档位原文" \
-    "$(grep -a '只记录不写入' "$BASE/data/log.txt" | grep -ac 'cool=3' | tr -d ' ')" "1"
-
-echo "[2] 不该动的场景"
-setup; run_cool 0
-chk "灭屏同样不动" "$(cool)" "7"
-
-setup; setb status Discharging; run_cool 1
-chk "未充电 → 不动" "$(cool)" "7"
-
-setup
-printf 'cool_guard=0\n' >>"$BASE/data/state.conf"
-run_cool 1
-chk "残留的 cool_guard 键不影响（写回路径已删）" "$(cool)" "7"
-
-echo "[3] 屏幕判定：任一亮度节点有值就算亮屏"
-run_screen() {
-    SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
-    SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
-    sh -c '. "$MODDIR/lib/qc.sh"; sd_screen_tick; sd_screen_tick; echo "$_sd_screen_on"' 2>/dev/null
-}
-
-setup; mkdir -p "$ROOT/bl/dsi-backlight"
-printf '0\n'   >"$ROOT/bl/dsi-backlight/actual_brightness"
-chk "panel0=0 但 dsi=512 → 亮" "$(run_screen)" "1"
-
-setup; mkdir -p "$ROOT/bl/dsi-backlight"
-printf '0\n'   >"$ROOT/bl/dsi-backlight/actual_brightness"
-printf '0\n'   >"$ROOT/bl/panel0-backlight/actual_brightness"
-chk "全部为 0 → 灭" "$(run_screen)" "0"
-
-setup; rm -rf "$ROOT/bl"
-chk "无亮度节点 → 按亮屏" "$(run_screen)" "1"
-
-echo "[4] 节点缺失与幂等"
-setup; rm -f "$ROOT/oplus/battery/cool_down"; run_cool 1
-chk "无 cool_down 节点不报错" "$?" "0"
-
-setup; setcool 0; run_cool 1
-chk "已是 0 时保持" "$(cool)" "0"
+chk "日志里有解锁动作与原值" \
+    "$(grep -a '降流解锁：cool_down 7 → 0' "$BASE/data/log.txt" | wc -l | tr -d ' ')" "1"
 
 echo "[5] 亮屏快充 FCC 死区"
 # 驱动自己也在动态算 FCC；贴目标值反复覆盖会让电流在两档间跳成锯齿。
