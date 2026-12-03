@@ -681,6 +681,60 @@ run log 1 >"$BASE/l.out" 2>&1
 chk "log 1 只取最后一行" "$(wc -l <"$BASE/l.out" | tr -d ' ')" "1"
 kill "$CLIPID" 2>/dev/null
 
+echo "[23] UFCS 接管：写票、按比例调流、退出交还"
+setup
+state static 30
+mkdir -p "$ROOT/proc/oplus-votable/UFCS_CURR"
+printf '3000000\n' >"$ROOT/proc/oplus-votable/UFCS_CURR/force_val"
+printf '0\n'        >"$ROOT/proc/oplus-votable/UFCS_CURR/force_active"
+screen_on
+daemon_start
+sleep 6
+chk "接管后 force_active=1" "$(val "$ROOT/proc/oplus-votable/UFCS_CURR/force_active")" "1"
+chk "lease 已落盘" "$([ -f "$BASE/data/run/ufcs.lease" ] && echo yes || echo no)" "yes"
+MV=$(val "$ROOT/proc/oplus-votable/UFCS_CURR/force_val")
+chk "票值按比例上调（3000~4000mA）" "$([ "$MV" -gt 3000 ] && [ "$MV" -lt 4000000 ] && echo yes || echo no)" "yes"
+has "接管日志" "UFCS 接管：协议=ufcs" "$BASE/data/log.txt"
+daemon_stop
+chk "退出后 force_active=0" "$(val "$ROOT/proc/oplus-votable/UFCS_CURR/force_active")" "0"
+chk "退出后票值回到原值" "$(val "$ROOT/proc/oplus-votable/UFCS_CURR/force_val")" "3000000"
+chk "退出后 lease 已清" "$([ -f "$BASE/data/run/ufcs.lease" ] && echo yes || echo no)" "no"
+
+echo "[23b] 掉功率取证：2 秒一采，日志带票值现场"
+setup
+state static 30
+mkdir -p "$ROOT/sys/class/oplus_chg/usb"
+printf '8850000\n'  >"$ROOT/sys/class/oplus_chg/usb/voltage_now"
+printf '2000000\n'  >"$ROOT/sys/class/oplus_chg/usb/current_max"
+printf -- '-3000000\n' >"$ROOT/sys/class/power_supply/battery/current_now"
+daemon_start
+sleep 6
+printf -- '-1000000\n' >"$ROOT/sys/class/power_supply/battery/current_now"
+sleep 6
+daemon_stop
+has "掉功率日志有前后功率" "掉功率 12W→4W" "$BASE/data/log.txt"
+has "现场带 vote=/fcc=/lease=" "vote=" "$BASE/data/log.txt"
+has "现场带 lease 标记" "lease=" "$BASE/data/log.txt"
+
+echo "[24] check / ufcs：适配检查与票值状态"
+setup
+state static 30
+mkdir -p "$ROOT/proc/oplus-votable/UFCS_CURR"
+printf '3000000\n' >"$ROOT/proc/oplus-votable/UFCS_CURR/force_val"
+printf '0\n'        >"$ROOT/proc/oplus-votable/UFCS_CURR/force_active"
+run check >"$BASE/ck.out" 2>&1
+has "check 温区行" "可读 8 个" "$BASE/ck.out"
+has "check 协议行" "UFCS 公有快充（votable:UFCS_CURR）" "$BASE/ck.out"
+has "check 电流行：mA 节点按 mA" "原始 -3000 → -3000mA（按 mA）" "$BASE/ck.out"
+printf -- '-3000000\n' >"$ROOT/sys/class/power_supply/battery/current_now"
+run check >"$BASE/ck.out" 2>&1
+has "check 电流行：µA 节点按 µA" "原始 -3000000 → -3000mA（按 µA）" "$BASE/ck.out"
+has "check 结论行带等级" "结论:" "$BASE/ck.out"
+
+run ufcs >"$BASE/uf.out" 2>&1
+has "ufcs 协议行" "协议      ufcs（votable:UFCS_CURR）" "$BASE/uf.out"
+has "ufcs 未接管时显示待协议" "票值      待协议" "$BASE/uf.out"
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]
