@@ -777,21 +777,30 @@ printf '<?xml version="1.0"?>\n<root><a protect="true">x</a><b>true</b></root>\n
 printf '<?xml version="1.0"?>\n<root a="true"><b>1</b></root>\n' >"$ROOT/odm/etc/sys_thermal_control_config.xml"
 printf '100,200,300\n150,250,350\n' >"$ROOT/vendor/etc/charging_9.txt"
 printf '{\n "a": [150,450]\n}\n' >"$ROOT/vendor/etc/devices_config.json"
+printf '<Thermal><Level fps="60" x="1"/><Level fps="90.0"/></Thermal>\n' >"$ROOT/vendor/etc/thermallevel_to_fps.xml"
+printf '  SkinTemperatureNode:   xo-therm\n100001\thok\t48000\t1200\t5\n0   adaptive 50000 1\n' >"$ROOT/vendor/etc/QEGA_Config.txt"
+printf '\357\273\277<?xml version="1.0"?>\n<root a="true"/>\n' >"$ROOT/vendor/etc/sys_high_temp_protect_bom.xml"
 
 run rebuild >"$BASE/rb.out" 2>&1
-chk "生成 4 个产物" "$(find "$BASE/mod/files" -type f | wc -l | tr -d ' ')" "4"
+chk "生成 7 个产物" "$(find "$BASE/mod/files" -type f | wc -l | tr -d ' ')" "7"
 chk "XML 属性 true → false" "$(grep -c 'protect="false"' "$BASE/mod/files/vendor/etc/sys_high_temp_protect_9.xml")" "1"
 chk "标签体 true → false" "$(grep -c '<b>false</b>' "$BASE/mod/files/vendor/etc/sys_high_temp_protect_9.xml")" "1"
 chk "另一份 XML 也改到" "$(grep -c 'a="false"' "$BASE/mod/files/odm/etc/sys_thermal_control_config.xml")" "1"
 chk "曲线按 offset 120 平移" "$(head -1 "$BASE/mod/files/vendor/etc/charging_9.txt")" "220,200,300"
 chk "JSON 上限 450 → 550" "$(grep -c '150,550' "$BASE/mod/files/vendor/etc/devices_config.json")" "1"
+chk "FPS 全改 144" "$(grep -o 'fps="144"' "$BASE/mod/files/vendor/etc/thermallevel_to_fps.xml" | wc -l | tr -d ' ')" "2"
+chk "QEGA 两处 55000" "$(grep -c '55000' "$BASE/mod/files/vendor/etc/QEGA_Config.txt")" "2"
+chk "QEGA 首列 100001 → 180001" "$(grep -c '^180001' "$BASE/mod/files/vendor/etc/QEGA_Config.txt")" "1"
+chk "未开电池伪装时节点保持 xo-therm" "$(grep -c 'xo-therm' "$BASE/mod/files/vendor/etc/QEGA_Config.txt")" "1"
+chk "BOM 保留" "$(head -c 3 "$BASE/mod/files/vendor/etc/sys_high_temp_protect_bom.xml" | od -An -tx1 | tr -d ' \n')" "efbbbf"
+chk "BOM 文件里的 true 也改掉" "$(grep -c 'a=\"false\"' "$BASE/mod/files/vendor/etc/sys_high_temp_protect_bom.xml")" "1"
 chk "备份留的是原件" "$(head -1 "$BASE/data/backup/vendor/etc/charging_9.txt")" "100,200,300"
-chk "挂载清单 4 条" "$(sort -u "$BASE/data/mounts.list" | wc -l | tr -d ' ')" "4"
+chk "挂载清单 7 条" "$(sort -u "$BASE/data/mounts.list" | wc -l | tr -d ' ')" "7"
 chk "cfg 报全部生效" "$(run cfg 2>/dev/null | grep -c '全部生效')" "1"
 chk "cfg 报 bind 模式" "$(run cfg 2>/dev/null | grep -c '没有（走 bind mount）')" "1"
 
 run rebuild >/dev/null 2>&1
-chk "重跑幂等（清单仍 4 条）" "$(sort -u "$BASE/data/mounts.list" | wc -l | tr -d ' ')" "4"
+chk "重跑幂等（清单仍 7 条）" "$(sort -u "$BASE/data/mounts.list" | wc -l | tr -d ' ')" "7"
 chk "重跑沿用指纹" "$(grep -c '配置已是最新' "$BASE/data/log.txt")" "1"
 
 run umount >/dev/null 2>&1
