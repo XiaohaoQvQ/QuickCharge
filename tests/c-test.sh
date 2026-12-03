@@ -22,6 +22,11 @@ mkz() { # name type temp
 }
 
 setup() {
+    # 上一节若停在挂载状态，rm -rf 会因 EBUSY 留下残骸；先按 mountinfo 卸干净
+    if [ -r /proc/self/mountinfo ]; then
+        awk -v b="$BASE/" 'index($4, b) == 1 { print $5 }' /proc/self/mountinfo 2>/dev/null |
+            while IFS= read -r _mp; do umount -l "$_mp" 2>/dev/null; done
+    fi
     rm -rf "$BASE" 2>/dev/null
     mkdir -p "$BASE/spoof"
     mkdir -p "$ROOT/sys/class/thermal"
@@ -361,7 +366,7 @@ case "$(grep '^description=' "$BASE/mod/module.prop")" in
     *) bad "disable 回退：$(grep '^description=' "$BASE/mod/module.prop")" ;;
 esac
 
-echo "[11] cool_down 只读"
+echo "[11] cool_down 降流解锁：确实被降流时写 0，复查不过就还原"
 setup
 state static 30
 screen_on
@@ -370,41 +375,49 @@ COOL=$ROOT/sys/class/oplus_chg/battery/cool_down
 BT=$ROOT/sys/class/power_supply/battery/temp
 CAP=$ROOT/sys/class/power_supply/battery/capacity
 CUR=$ROOT/sys/class/power_supply/battery/current_now
-
-# 3.0~3.1.12 这里会写 0（"降流解除"）。
+VLT=$ROOT/sys/class/power_supply/battery/voltage_now
+ORIG=$BASE/data/run/cool.orig
+BAD=$BASE/data/run/cool.bad
 
 printf '1500000\n' >"$CUR"
-printf '7\n'     >"$COOL"; printf '34000\n' >"$BT"; printf '40\n' >"$CAP"
+printf '7\n' >"$COOL"; printf '34000\n' >"$BT"; printf '40\n' >"$CAP"
 run sensor >/dev/null 2>&1
-chk "亮屏 34℃/40%/1.5A → 不写" "$(val "$COOL")" "7"
+chk "34℃/1.5A/7 档 → 写 0" "$(val "$COOL")" "0"
+chk "原值 7 已备份" "$(cut -d'|' -f2 "$ORIG" 2>/dev/null)" "7"
+has "解锁动作写进日志" "降流解锁：cool_down 7 → 0" "$BASE/data/log.txt"
+rm -f "$ORIG"
 
 printf '7\n' >"$COOL"; printf '46000\n' >"$BT"
 run sensor >/dev/null 2>&1
-chk "电池 46℃ → 不写" "$(val "$COOL")" "7"
+chk "电池 46℃ → 不写（降流是对的）" "$(val "$COOL")" "7"
+rm -f "$ORIG"
 
-printf '7\n' >"$COOL"; printf '34000\n' >"$BT"; printf '90\n' >"$CAP"
-run sensor >/dev/null 2>&1
-chk "电量 90% → 不写" "$(val "$COOL")" "7"
-
-printf '7\n' >"$COOL"; printf '34000\n' >"$BT"; printf '40\n' >"$CAP"
-screen_off
-run sensor >/dev/null 2>&1
-chk "灭屏 → 不写" "$(val "$COOL")" "7"
-
-printf '368000\n' >"$CUR"
-printf '7\n' >"$COOL"
-screen_on
-run sensor >/dev/null 2>&1
-chk "368mA（一加 15 那种极端低流）→ 不写" "$(val "$COOL")" "7"
-
-printf '4300000\n' >"$CUR"
-printf '7\n' >"$COOL"
+printf '7\n' >"$COOL"; printf '34000\n' >"$BT"; printf '4300000\n' >"$CUR"
 run sensor >/dev/null 2>&1
 chk "4.3A 满速 → 不写" "$(val "$COOL")" "7"
+rm -f "$ORIG"
 
-# 只读也要留痕：档位变了记一条，同档位不重复刷屏。
-printf '3000000\n' >"$CUR"
-printf '7\n' >"$COOL"
+printf '2500000\n' >"$CUR"
+run sensor >/dev/null 2>&1
+chk "2.5A 边界 → 不写" "$(val "$COOL")" "7"
+rm -f "$ORIG"
+
+printf '1900000\n' >"$CUR"; printf '8400000\n' >"$VLT"
+run sensor >/dev/null 2>&1
+chk "8.4V/1.9A=15.9W 功率够 → 不写" "$(val "$COOL")" "7"
+rm -f "$ORIG"
+printf '4219000\n' >"$VLT"
+
+printf '7\n' >"$COOL"; printf '1500000\n' >"$CUR"
+printf 'cool_unlock=0\n' >>"$BASE/data/state.conf"
+run sensor >/dev/null 2>&1
+chk "cool_unlock=0 → 不写" "$(val "$COOL")" "7"
+sed -i '/^cool_unlock=/d' "$BASE/data/state.conf"
+rm -f "$ORIG"
+
+# 档位变化要留痕；同档位不重复刷屏
+printf '3000000\n' >"$CUR"; printf '7\n' >"$COOL"
+rm -f "$ORIG" "$BAD"
 run sensor >/dev/null 2>&1
 n0=$(wc -l <"$BASE/data/log.txt")
 printf '3\n' >"$COOL"
@@ -414,13 +427,34 @@ has "档位变 3 记进日志" "cool_down=3" "$BASE/seg.txt"
 # 同档位重复刷屏只能用守护验：单次命令每次都是新进程，计数无从谈起
 printf '3\n' >"$COOL"
 printf '3000000\n' >"$CUR"
+rm -f "$ORIG" "$BAD"
 n1=$(wc -l <"$BASE/data/log.txt")
 daemon_start
 sleep 12
 daemon_stop
 tail -n +$((n1 + 1)) "$BASE/data/log.txt" >"$BASE/seg.txt"
-cnt=$(grep -ac 'cool_down=3（亮屏降流标记' "$BASE/seg.txt")
+cnt=$(grep -ac 'cool_down=3（亮屏降流档位' "$BASE/seg.txt")
 chk "守护跑两轮只记一次（同档位）" "$cnt" "1"
+
+# 复查：写入 20 秒后功率没起来就还原并本次开机拉黑
+rm -f "$ORIG" "$BAD"
+printf '7\n' >"$COOL"; printf '1500000\n' >"$CUR"
+run sensor >/dev/null 2>&1
+printf '%s|7|1|5\n' "$COOL" >"$ORIG"
+run sensor >/dev/null 2>&1
+chk "复查功率没起来 → 还原 7" "$(val "$COOL")" "7"
+chk "回退后拉黑" "$([ -f "$BAD" ] && echo yes || echo no)" "yes"
+chk "回退后清掉 orig" "$([ -f "$ORIG" ] && echo yes || echo no)" "no"
+
+# 复查：功率起来了就保留 0
+rm -f "$ORIG" "$BAD"
+printf '7\n' >"$COOL"; printf '1500000\n' >"$CUR"
+run sensor >/dev/null 2>&1
+printf '%s|7|1|5\n' "$COOL" >"$ORIG"
+printf '2200000\n' >"$CUR"
+run sensor >/dev/null 2>&1
+chk "复查功率起来 → 保持 0" "$(val "$COOL")" "0"
+chk "生效后不留 orig" "$([ -f "$ORIG" ] && echo yes || echo no)" "no"
 
 printf '3000000\n' >"$CUR"
 
@@ -734,6 +768,77 @@ has "check 结论行带等级" "结论:" "$BASE/ck.out"
 run ufcs >"$BASE/uf.out" 2>&1
 has "ufcs 协议行" "协议      ufcs（votable:UFCS_CURR）" "$BASE/uf.out"
 has "ufcs 未接管时显示待协议" "票值      待协议" "$BASE/uf.out"
+
+echo "[25] 配置改写与挂载：bind / NoMount / 开关"
+setup
+state static 30
+mkdir -p "$ROOT/vendor/etc" "$ROOT/odm/etc"
+printf '<?xml version="1.0"?>\n<root><a protect="true">x</a><b>true</b></root>\n' >"$ROOT/vendor/etc/sys_high_temp_protect_9.xml"
+printf '<?xml version="1.0"?>\n<root a="true"><b>1</b></root>\n' >"$ROOT/odm/etc/sys_thermal_control_config.xml"
+printf '100,200,300\n150,250,350\n' >"$ROOT/vendor/etc/charging_9.txt"
+printf '{\n "a": [150,450]\n}\n' >"$ROOT/vendor/etc/devices_config.json"
+
+run rebuild >"$BASE/rb.out" 2>&1
+chk "生成 4 个产物" "$(find "$BASE/mod/files" -type f | wc -l | tr -d ' ')" "4"
+chk "XML 属性 true → false" "$(grep -c 'protect="false"' "$BASE/mod/files/vendor/etc/sys_high_temp_protect_9.xml")" "1"
+chk "标签体 true → false" "$(grep -c '<b>false</b>' "$BASE/mod/files/vendor/etc/sys_high_temp_protect_9.xml")" "1"
+chk "另一份 XML 也改到" "$(grep -c 'a="false"' "$BASE/mod/files/odm/etc/sys_thermal_control_config.xml")" "1"
+chk "曲线按 offset 120 平移" "$(head -1 "$BASE/mod/files/vendor/etc/charging_9.txt")" "220,200,300"
+chk "JSON 上限 450 → 550" "$(grep -c '150,550' "$BASE/mod/files/vendor/etc/devices_config.json")" "1"
+chk "备份留的是原件" "$(head -1 "$BASE/data/backup/vendor/etc/charging_9.txt")" "100,200,300"
+chk "挂载清单 4 条" "$(sort -u "$BASE/data/mounts.list" | wc -l | tr -d ' ')" "4"
+chk "cfg 报全部生效" "$(run cfg 2>/dev/null | grep -c '全部生效')" "1"
+chk "cfg 报 bind 模式" "$(run cfg 2>/dev/null | grep -c '没有（走 bind mount）')" "1"
+
+run rebuild >/dev/null 2>&1
+chk "重跑幂等（清单仍 4 条）" "$(sort -u "$BASE/data/mounts.list" | wc -l | tr -d ' ')" "4"
+chk "重跑沿用指纹" "$(grep -c '配置已是最新' "$BASE/data/log.txt")" "1"
+
+run umount >/dev/null 2>&1
+chk "卸载后清单删除" "$([ -f "$BASE/data/mounts.list" ] && echo yes || echo no)" "no"
+chk "卸载后没有残留挂载" "$(grep -c "$BASE/mod/files" /proc/self/mountinfo)" "0"
+chk "卸载后备份还在" "$([ -f "$BASE/data/backup/vendor/etc/charging_9.txt" ] && echo yes || echo no)" "yes"
+
+run ovr off >/dev/null 2>&1
+chk "ovr off 落盘" "$(grep '^overrides_off=' "$BASE/data/state.conf")" "overrides_off=1"
+run rebuild >/dev/null 2>&1
+has "关闭后拒绝生成" "配置改写已关闭" "$BASE/data/log.txt"
+chk "关闭后没有挂载" "$([ -f "$BASE/data/mounts.list" ] && echo yes || echo no)" "no"
+run ovr on >/dev/null 2>&1
+chk "ovr on 落盘" "$(grep '^overrides_off=' "$BASE/data/state.conf")" "overrides_off=0"
+
+echo "[25b] NoMount 通道：镜像 + nm.list + 注入调用"
+setup
+state static 30
+mkdir -p "$BASE/adb/modules/meta-nomount/bin" "$ROOT/vendor/etc"
+cat >"$BASE/adb/modules/meta-nomount/bin/nm" <<'EOS'
+#!/bin/sh
+echo "$*" >>/tmp/qct/nm.args
+case "$1" in
+  ver) echo "2"; exit 0 ;;
+  add) [ -f "$3" ] && exit 0 || exit 1 ;;
+  del) exit 0 ;;
+  ls)  echo "/vendor/etc/charging_9.txt"; exit 0 ;;
+esac
+exit 0
+EOS
+chmod +x "$BASE/adb/modules/meta-nomount/bin/nm"
+printf '100,200,300\n150,250,350\n' >"$ROOT/vendor/etc/charging_9.txt"
+printf '<?xml version="1.0"?>\n<root a="true"/>\n' >"$ROOT/vendor/etc/sys_high_temp_protect_9.xml"
+: >"$BASE/nm.args" 2>/dev/null || true
+
+run rebuild >"$BASE/rb2.out" 2>&1
+chk "镜像写入 system/ 下" "$(find "$BASE/mod/system" -type f 2>/dev/null | wc -l | tr -d ' ')" "2"
+chk "nm.list 2 条" "$(wc -l <"$BASE/data/nm.list" | tr -d ' ')" "2"
+chk "没有 bind 挂载" "$([ -f "$BASE/data/mounts.list" ] && echo yes || echo no)" "no"
+has "注入日志" "已交给 NoMount 注入" "$BASE/data/log.txt"
+has "调用了 nm add" "add /vendor/etc/charging_9.txt" /tmp/qct/nm.args
+chk "cfg 报 NoMount 应答正常" "$(run cfg 2>/dev/null | grep -c '应答正常')" "1"
+chk "cfg 报元模块接管" "$(run cfg 2>/dev/null | grep -c '元模块接管')" "1"
+
+run umount >/dev/null 2>&1
+has "撤下时调 nm del" "del /vendor/etc/charging_9.txt" /tmp/qct/nm.args
+chk "撤下后 nm.list 清空" "$([ -s "$BASE/data/nm.list" ] && echo yes || echo no)" "no"
 
 echo
 echo "结果：通过 $PASS，失败 $FAIL"

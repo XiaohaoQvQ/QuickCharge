@@ -151,7 +151,7 @@ quickcharge/
 │   ├── daemon/ctl.sh     守护生命周期
 │   ├── thermal/spoof.sh  温度伪装
 │   └── ui/report.sh      读数与报装
-├── src/qcmon.c           C 版源码（4366 行，仅仓库内，不打包）
+├── src/qcmon.c           C 版源码（6231 行，仅仓库内，不打包）
 └── tests/                单测、回归、仿真、C 冒烟、preflight
 ```
 
