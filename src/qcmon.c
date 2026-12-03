@@ -55,6 +55,8 @@ typedef struct {
     int batt_spoof;      /* 0=off */
     int tick;
     int chg_unlock;       /* 1=压 0 解除 HAL 阶梯限流 */
+    int cool_unlock;      /* 1=亮屏降流时写 cool_down=0（带复查） */
+    int overrides_off;    /* 1=配置改写关闭，不挂覆盖层 */
     int log_level;
     char hz[8];          /* "off" 或数值 */
     int hz_hard;
@@ -290,6 +292,7 @@ static void conf_defaults(void)
     g_c.shell_temp = 30;   /* 与 shell 侧 sd_shell_target 的缺省一致 */
     g_c.tick = 15;
     g_c.chg_unlock = 0;
+    g_c.cool_unlock = 1;
     /* 默认事件级：0 只留 E，日志面板会空得没法排查 */
     g_c.log_level = 2;
 }
@@ -329,6 +332,8 @@ static void conf_load(void)
         else if (!strcmp(k, "batt_spoof")) g_c.batt_spoof = parse_i(v, 0);
         else if (!strcmp(k, "tick")) g_c.tick = parse_i(v, 15);
         else if (!strcmp(k, "chg_unlock")) g_c.chg_unlock = parse_i(v, 0);
+        else if (!strcmp(k, "cool_unlock")) g_c.cool_unlock = parse_i(v, 1);
+        else if (!strcmp(k, "overrides_off")) g_c.overrides_off = parse_i(v, 0);
         else if (!strcmp(k, "log_level")) g_c.log_level = parse_i(v, 2);
         else if (!strcmp(k, "hz")) snprintf(g_c.hz, sizeof g_c.hz, "%s", v);
         else if (!strcmp(k, "hz_hard")) g_c.hz_hard = parse_i(v, 0);
@@ -2709,6 +2714,458 @@ static void log_env(void)
     }
 }
 
+/* ------------------------------------------------------------------ CLI */
+
+/* 这一组 applet 是 action.sh 的 C 版。迁移期与 shell 并存，输出要与
+ * sd_do_status / sd_do_logs 逐字对齐，方便用 diff 做回归。 */
+
+static int f_exists(const char *p) { return p && *p && access(p, F_OK) == 0; }
+
+static long f_size(const char *p)
+{
+    struct stat st;
+    if (stat(p, &st) < 0) return -1;
+    return (long)st.st_size;
+}
+
+static long f_num(const char *p, long def)
+{
+    char b[64];
+    if (read_line(p, b, sizeof b) < 0) return def;
+    char *e = NULL;
+    long v = strtol(b, &e, 10);
+    if (e == b) return def;
+    return v;
+}
+
+static int pid_alive(long pid) { return pid > 1 && kill((pid_t)pid, 0) == 0; }
+
+static long daemon_pid(void)
+{
+    char p[MAXPATH + 32];
+    snprintf(p, sizeof p, "%s/daemon.pid", g_run);
+    long pid = f_num(p, 0);
+    return pid_alive(pid) ? pid : 0;
+}
+
+/* 心跳第一列是开机秒数：跨重启后 now-up 为负，按「还没写过心跳」处理 */
+static long hb_age(void)
+{
+    char b[64], p[MAXPATH + 32];
+    snprintf(p, sizeof p, "%s/hb", g_run);
+    FILE *f = fopen(p, "r");
+    if (!f) return -1;
+    if (!fgets(b, sizeof b, f)) { fclose(f); return -1; }
+    fclose(f);
+    long up = strtol(b, NULL, 10);
+    long age = up_ticks() - up;
+    return age >= 0 ? age : -1;
+}
+
+static int module_dir_ok(const char *d)
+{
+    char p[MAXPATH + 32];
+    if (!f_exists(d)) return 0;
+    snprintf(p, sizeof p, "%s/disable", d);
+    if (f_exists(p)) return 0;
+    snprintf(p, sizeof p, "%s/remove", d);
+    if (f_exists(p)) return 0;
+    return 1;
+}
+
+static int nm_active(void)
+{
+    static const char *N[] = { "meta-nomount", "nomount", NULL };
+    char d[MAXPATH];
+    for (int i = 0; N[i]; i++) {
+        snprintf(d, sizeof d, "%s/modules/%s", g_adb, N[i]);
+        if (module_dir_ok(d)) return 1;
+    }
+    return 0;
+}
+
+static const char *mm_dir(void)
+{
+    static const char *M[] = {
+        "meta-hybrid_mount", "hybrid_mount", "meta-magic_mount",
+        "meta-magic_mount-rs", "meta-mm", "magic_mount", "mountify", NULL
+    };
+    static char d[MAXPATH];
+    for (int i = 0; M[i]; i++) {
+        snprintf(d, sizeof d, "%s/modules/%s", g_adb, M[i]);
+        if (module_dir_ok(d)) return d;
+    }
+    return NULL;
+}
+
+static const char *mm_name(void)
+{
+    const char *d = mm_dir();
+    if (!d) return "";
+    const char *b = strrchr(d, '/');
+    b = b ? b + 1 : d;
+    if (strstr(b, "hybrid")) return "Hybrid Mount";
+    if (strstr(b, "mountify")) return "Mountify";
+    return "Magic Mount";
+}
+
+static int overrides_dir(char *out, size_t n)
+{
+    snprintf(out, n, "%s/files", g_moddir);
+    if (f_exists(out)) return 0;
+    snprintf(out, n, "%s/overrides", g_data);
+    if (f_exists(out)) return 0;
+    return -1;
+}
+
+/* 与 sd_mounts_alive 同义：mountinfo 里能看到覆盖层，才算真的挂上了 */
+static int mounts_alive(void)
+{
+    if (g_c.overrides_off) return 0;
+    char d[MAXPATH], line[1024];
+    if (overrides_dir(d, sizeof d) < 0) return 0;
+    FILE *f = fopen("/proc/self/mountinfo", "r");
+    if (!f) return 0;
+    int hit = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (strstr(line, d)) { hit = 1; break; }
+    }
+    fclose(f);
+    return hit;
+}
+
+static const char *mount_mode(char *nm_list, size_t n)
+{
+    snprintf(nm_list, n, "%s/nm.list", g_data);
+    if (nm_active()) return f_size(nm_list) > 0 ? "nomount" : "nomount-idle";
+    if (mm_dir()) return f_size(nm_list) > 0 ? "meta" : "meta-idle";
+    if (mounts_alive()) return "bind";
+    return "none";
+}
+
+/* 与 sd_scr_state 一致；返回静态缓冲，别在一条 printf 里同时调两次 */
+static const char *scr_state(void)
+{
+    static char w[32];
+    if (!strcmp(g_c.temp_mode, "off")) return "disabled";
+    if (f_exists(g_scr_fail)) {
+        char node[64];
+        if (scr_node(node, sizeof node) == 0 || scr_fcc_node(node, sizeof node) == 0)
+            unlink(g_scr_fail);
+        else
+            return "none";
+    }
+    if (f_exists(g_scr_way)) {
+        if (read_line(g_scr_way, w, sizeof w) >= 0) {
+            char *e = w + strlen(w);
+            while (e > w && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
+            if (*w) return w;
+        }
+    }
+    return "idle";
+}
+
+/* 真实温度：先用守护 330 秒内的遥测缓存，再现场读电池温区 */
+static void real_temp(int *real, char *zone, size_t zn, const char **src)
+{
+    char s[320], rs[24], ls[16], zs[64], os[16], ms[16], es[8];
+    long up = 0;
+
+    *real = -1000;
+    snprintf(zone, zn, "none");
+    *src = "未读到";
+
+    if (read_line(g_sensor, s, sizeof s) >= 0 &&
+        sscanf(s, "%ld %23s %15s %63s %15s %15s %7s", &up, rs, ls, zs, os, ms, es) == 7) {
+        long a = up_ticks() - up;
+        if (a >= 0 && a <= 330 && strcmp(rs, "-") && *rs) {
+            char *e = NULL;
+            long v = strtol(rs, &e, 10);
+            if (e != rs) {
+                *real = (int)v;
+                snprintf(zone, zn, "%s", strcmp(zs, "-") ? zs : "none");
+                *src = "cache";
+                return;
+            }
+        }
+    }
+
+    int zi;
+    if (pick_batt_zone(&zi) == 0) {
+        int v;
+        if (batt_best(zi, &v) == 0) {
+            const char *b = strrchr(g_z[zi].path, '/');
+            snprintf(zone, zn, "%s", b ? b + 1 : g_z[zi].path);
+            *real = v;
+            *src = "live";
+        }
+    }
+}
+
+static void app_help(void)
+{
+    printf("qcmon %s —— Quick Charge 单一入口（C 版）\n\n", VER);
+    printf("用法: qcmon <命令> [参数]\n\n");
+    printf("  status                    当前状态：模式/伪装/哨兵/接管/配置/守护\n");
+    printf("  set <键> <值>             写 state.conf，并通知守护重载\n");
+    printf("  get <键>                  读 state.conf 里的原始值\n");
+    printf("  log [e|w|boot|daemon|N]   看日志：级别过滤、段、最后 N 行\n");
+    printf("  zones                     温区清单（类型/分类/温度）\n");
+    printf("  chg                       充放电快照（单行）\n");
+    printf("  sensor                    传感器与屏幕状态快照\n");
+    printf("  once                      跑一轮决策，打印壳温链路\n");
+    printf("  bench [N]                 决策性能测量\n");
+    printf("  -v                        版本\n");
+    printf("  （无参数）                启动守护\n");
+}
+
+static void app_status(void)
+{
+    char core[16] = "off", nc[16] = "off", bs[16] = "off";
+    char zone[64], nm_list[MAXPATH + 32], mode[32];
+    char ml[MAXPATH + 32];
+    const char *src = "";
+    int real = -1000;
+
+    zones_scan();
+    /* 守护里靠连续两次读到暗确认息屏；单次命令没有历史，采两次 */
+    screen_tick();
+    screen_tick();
+    real_temp(&real, zone, sizeof zone, &src);
+
+    if (g_c.core_temp >= 20) snprintf(core, sizeof core, "%d", g_c.core_temp);
+    if (g_c.noncore_temp >= 20) snprintf(nc, sizeof nc, "%d", g_c.noncore_temp);
+
+    printf("模式      %s", g_c.temp_mode);
+    if (!strcmp(g_c.temp_mode, "static"))
+        printf(" · 恒定 %d℃", g_c.shell_temp);
+    else if (!strcmp(g_c.temp_mode, "charge"))
+        printf(" · 恒定 %d℃（插电即写，不设电量阈值）", g_c.shell_temp);
+    else
+        printf(" · 未启用（仅配置改写生效）");
+    printf("\n");
+
+    printf("固定伪装  核心 %s   非核心 %s\n", core, nc);
+
+    if (batt_spoof_on()) {
+        int bt = batt_temp_ps();
+        snprintf(bs, sizeof bs, "%d", g_c.batt_spoof);
+        if (bt > -100) printf("电池伪装  %s℃ · 真实 %d℃\n", bs, bt);
+        else           printf("电池伪装  %s℃ · 真实温度读不到\n", bs);
+    } else {
+        printf("电池伪装  关闭（电池 NTC 真实）\n");
+    }
+
+    if (g_c.chg_unlock)
+        printf("阶梯解锁  已开启（写 0 解除 HAL 限流，不按温度撤销）\n");
+    else
+        printf("阶梯解锁  关闭（系统按温度分档；unlock on 可解除）\n");
+
+    if (g_c.cool_unlock) {
+        char bad[MAXPATH + 32];
+        snprintf(bad, sizeof bad, "%s/cool.bad", g_run);
+        if (f_exists(bad))
+            printf("降流解锁  已开启 · 本机写着有反噬，本次开机已停手\n");
+        else
+            printf("降流解锁  已开启（cool_down>0 时写 0，20 秒复查，没效果自动还原）\n");
+    } else {
+        printf("降流解锁  关闭（亮屏被降流时只记录）\n");
+    }
+
+    if (real > -100) printf("温度哨兵  %s %d℃  [%s]\n", zone, real, src);
+    else             printf("温度哨兵  %s -℃  [%s]\n", zone, src);
+
+    const char *ss = scr_state();
+    if (!strcmp(ss, "kernel"))        printf("亮屏快充  已接管（内核 ignore_screen_state）\n");
+    else if (!strcmp(ss, "fcc"))      printf("亮屏快充  %s\n", g_screen_on ? "已接管（回写 FCC）" : "息屏交还驱动（下次亮屏再接管）");
+    else if (!strcmp(ss, "none"))     printf("亮屏快充  本机不支持（无屏幕状态参数，也没有可写的电池侧电流节点）\n");
+    else if (!strcmp(ss, "disabled")) printf("亮屏快充  当前「关闭」模式，不接管\n");
+    else {
+        long base = f_num(g_fcc_norm, 0);
+        if (!g_screen_on)  printf("亮屏快充  已记基准，等待接管\n");
+        else if (base > 0) printf("亮屏快充  等待充电（已有基准 %ldmA）\n", base);
+        else               printf("亮屏快充  等待充电（还没学到基准，息屏充一次即可）\n");
+    }
+
+    snprintf(mode, sizeof mode, "%s", mount_mode(nm_list, sizeof nm_list));
+    snprintf(ml, sizeof ml, "%s/mounts.list", g_data);
+    long nmn = f_exists(nm_list) ? count_lines(nm_list) : 0;
+    int mt = count_uniq(ml);
+    if (!strcmp(mode, "nomount"))
+        printf("配置      注入 %ld 个文件（NoMount 注入，无挂载）\n", nmn);
+    else if (!strcmp(mode, "nomount-idle"))
+        printf("配置      NoMount 在位，但没有注入文件（产物未生成或 nm.list 为空，执行 rebuild）\n");
+    else if (!strcmp(mode, "meta"))
+        printf("配置      %ld 个文件（%s 托管，开机挂载）\n", nmn, mm_name());
+    else if (!strcmp(mode, "meta-idle"))
+        printf("配置      %s 在位，但没有交付文件\n", mm_name());
+    else if (!strcmp(mode, "bind"))
+        printf("配置      挂载 %d 个文件\n", mt);
+    else if (mt > 0)
+        printf("配置      %d 条记录，一条也没挂上\n", mt);
+    else
+        printf("配置      无需覆盖系统文件\n");
+
+    long dp = daemon_pid();
+    long age = hb_age();
+    if (dp > 0) {
+        if (age >= 0) printf("守护      运行中 pid=%ld（%ld 秒前心跳）\n", dp, age);
+        else          printf("守护      运行中 pid=%ld（尚未写心跳）\n", dp);
+    } else {
+        printf("守护      未运行\n");
+    }
+
+    {
+        char p[MAXPATH + 32];
+        snprintf(p, sizeof p, "%s/boot.count", g_data);
+        long bc = f_num(p, 0);
+        if (bc > 3) printf("⚠ 安全模式：连续 %ld 次开机未完成，本次未挂载配置\n", bc);
+    }
+    printf("诊断日志  %s\n", g_c.log_level == 0 ? "关闭" : "开启（详细）");
+}
+
+/* 读 state.conf 里某个键的原始值；没有就返回 -1 */
+static int conf_key(const char *k, char *out, size_t n)
+{
+    FILE *f = fopen(g_state, "r");
+    if (!f) return -1;
+    char line[MAXLINE];
+    size_t kl = strlen(k);
+    int found = -1;
+    while (fgets(line, sizeof line, f)) {
+        if (strncmp(line, k, kl) || line[kl] != '=') continue;
+        char *v = line + kl + 1, *e = v + strlen(v);
+        while (e > v && (e[-1] == '\n' || e[-1] == '\r')) *--e = 0;
+        snprintf(out, n, "%s", v);
+        found = 0;
+        break;
+    }
+    fclose(f);
+    return found;
+}
+
+static void daemon_kick(void)
+{
+    long pid = daemon_pid();
+    if (pid > 0) kill((pid_t)pid, SIGHUP);
+}
+
+static int app_get(int argc, char **argv)
+{
+    if (argc < 3) { printf("用法: get <键>\n"); return 1; }
+    char v[256];
+    if (conf_key(argv[2], v, sizeof v) < 0) {
+        printf("\n");
+        return 1;
+    }
+    printf("%s\n", v);
+    return 0;
+}
+
+static int app_set(int argc, char **argv)
+{
+    if (argc < 4) { printf("用法: set <键> <值>\n"); return 1; }
+    const char *k = argv[2], *v = argv[3];
+    for (const char *p = k; *p; p++) {
+        if (!((*p >= 'a' && *p <= 'z') || *p == '_')) {
+            printf("键名只能是小写字母和下划线: %s\n", k);
+            return 1;
+        }
+    }
+    if (state_set(k, v) < 0) { printf("写入失败: %s=%s\n", k, v); return 1; }
+    conf_load();
+    daemon_kick();
+    printf("%s=%s\n", k, v);
+    return 0;
+}
+
+/* 与 sd_do_logs 的过滤规则一致 */
+static int log_line_match(const char *l, int mode)
+{
+    switch (mode) {
+        case 1: return strstr(l, " E [") != NULL;
+        case 2: return strstr(l, " E [") != NULL || strstr(l, " W [") != NULL;
+        case 0: return strstr(l, " E [") != NULL || strstr(l, " W [") != NULL ||
+                       strstr(l, " I [") != NULL;
+        default: return 1;
+    }
+}
+
+static int app_log(int argc, char **argv)
+{
+    const char *arg = argc > 2 ? argv[2] : "";
+    int mode = 0, n = 40, sect = 0;
+    if (!strcmp(arg, "e") || !strcmp(arg, "E")) mode = 1;
+    else if (!strcmp(arg, "w") || !strcmp(arg, "W")) mode = 2;
+    else if (!strcmp(arg, "boot")) { sect = 1; }
+    else if (!strcmp(arg, "daemon")) { sect = 2; }
+    else if (!strcmp(arg, "d") || !strcmp(arg, "D") || !*arg) mode = 3;
+    else {
+        char *e = NULL;
+        long v = strtol(arg, &e, 10);
+        if (e != arg && *e == 0) { n = (int)v; mode = 3; }  /* 纯数字：tail -n */
+        else { n = 60; mode = 3; }                          /* 其它参数：整段尾部 */
+    }
+    if (n < 1) n = 1;
+
+    int fd = open(g_log, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) { printf("（还没有日志）\n"); return 0; }
+    long sz = lseek(fd, 0, SEEK_END);
+    if (sz < 0) sz = 0;
+    if (sz > (1 << 20)) sz = 1 << 20;
+    lseek(fd, -sz, SEEK_END);
+    char *buf = malloc((size_t)sz + 1);
+    if (!buf) { close(fd); return 1; }
+    ssize_t r = read(fd, buf, (size_t)sz);
+    close(fd);
+    if (r < 0) r = 0;
+    buf[r] = 0;
+
+    /* 切行，只留指针 */
+    int cap = 256, cnt = 0;
+    char **ln = malloc(sizeof(char *) * (size_t)cap);
+    if (!ln) { free(buf); return 1; }
+    char *p = buf;
+    while (*p) {
+        char *nl = strchr(p, '\n');
+        if (cnt == cap) {
+            cap *= 2;
+            char **t = realloc(ln, sizeof(char *) * (size_t)cap);
+            if (!t) break;
+            ln = t;
+        }
+        ln[cnt++] = p;
+        if (!nl) break;
+        *nl = 0;
+        p = nl + 1;
+    }
+
+    int start = 0;
+    if (sect) {
+        /* 取最后一个段头，与 awk 'f=1' 每次匹配都重置起点一致 */
+        const char *tag = sect == 1 ? "| boot |" : "| daemon |";
+        start = 0;
+        for (int i = cnt - 1; i >= 0; i--) {
+            if (strstr(ln[i], tag)) { start = i; break; }
+        }
+        n = 120;
+    }
+
+    int *idx = malloc(sizeof(int) * (size_t)(cnt > 0 ? cnt : 1));
+    if (!idx) { free(ln); free(buf); return 1; }
+    int k = 0;
+    for (int i = start; i < cnt; i++) {
+        if (sect || log_line_match(ln[i], mode)) idx[k++] = i;
+    }
+    int f = k > n ? k - n : 0;
+    for (int i = f; i < k; i++) printf("%s\n", ln[idx[i]]);
+
+    free(idx);
+    free(ln);
+    free(buf);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *d = getenv("SD_DATA");
@@ -2734,6 +3191,14 @@ int main(int argc, char **argv)
             return 0;
         }
         conf_load();
+        if (!strcmp(argv[1], "help") || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
+            app_help();
+            return 0;
+        }
+        if (!strcmp(argv[1], "status")) { app_status(); return 0; }
+        if (!strcmp(argv[1], "get")) return app_get(argc, argv);
+        if (!strcmp(argv[1], "set")) return app_set(argc, argv);
+        if (!strcmp(argv[1], "log") || !strcmp(argv[1], "logs")) return app_log(argc, argv);
         if (!strcmp(argv[1], "zones")) {
             zones_scan();
             for (int i = 0; i < g_zn; i++)
