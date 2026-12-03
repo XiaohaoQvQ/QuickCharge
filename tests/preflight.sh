@@ -62,7 +62,7 @@ echo "[2] C 版二进制带得动本轮修复"
 BIN=$B/bin/qcmon
 if [ -f "$BIN" ]; then
     # 特征串是唯一骗不过的东西：版本号可以由构建脚本注入，功能串不行。
-    for t in /pc_port/ /wireless/ input_current_limit 只记录不写入; do
+    for t in /pc_port/ /wireless/ input_current_limit 降流解锁; do
         has "$BIN" "$t" "bin 含 $t"
     done
     # 3.1.5 之前的老实现，出现即说明编的是旧源码
@@ -85,9 +85,12 @@ for f in src/qcmon.c lib/qc.sh; do
     nhas "$A/$f" "熔断" "$f 无熔断残留"
 done
 nhas "$A/src/qcmon.c" "g_curr_orig" "src/qcmon.c 无 curr.orig 死代码"
-# cool_down：shell 版 3.2.23 起带条件地写 0（解锁），必须同时有复查、回退与拉黑；
-# C 版仍是只读，两边不一致是已知的，等 C 仓跟进。
-nhas "$A/src/qcmon.c" "降流解除反噬" "src/qcmon.c 仍是只读（无双份写回实现）"
+# cool_down：两侧 3.2.23 起都带条件地写 0（解锁），必须同时有复查、回退与拉黑
+nhas "$A/src/qcmon.c" "降流解除反噬" "src/qcmon.c 无 3.1.x 的「反噬」注释残留"
+has  "$A/src/qcmon.c" "降流解锁：cool_down" "src/qcmon.c 写 cool_down 时打解锁日志"
+has  "$A/src/qcmon.c" "cool.bad" "src/qcmon.c 有反噬拉黑"
+has  "$A/src/qcmon.c" "cool_restore" "src/qcmon.c 有原值还原函数"
+nhas "$A/src/qcmon.c" "只记录不写入" "src/qcmon.c 不再声称只读"
 hasq "$A/lib" "降流解锁：cool_down" "lib/qc.sh 写 cool_down 时打解锁日志"
 hasq "$A/lib" "SD_COOL_BAD" "lib/qc.sh 有反噬拉黑"
 hasq "$A/lib" "sd_cool_restore" "lib/qc.sh 有原值还原函数"

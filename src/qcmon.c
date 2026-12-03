@@ -16,6 +16,7 @@
 #include <sys/mount.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 
 /* 版本号由 build-qcmon.sh 从 module.prop 注入，手改源码不会再和包版本脱节 */
 #ifndef QC_VER
@@ -98,6 +99,10 @@ static char g_oplus_usb[MAXPATH];
 static char g_uf_lease[MAXPATH + 32], g_uf_hold[MAXPATH + 32];
 static char g_uf_cool[MAXPATH + 32], g_uf_soft[MAXPATH + 32];
 static char g_uf_state_f[MAXPATH + 32];
+/* 配置覆盖层路径（对应 sd 版的 SD_OVERRIDES / SD_BACKUP / SD_MOUNTS / SD_BUILT / SD_NM_*） */
+static char g_overrides[300], g_backup[300], g_mounts[320], g_built[300];
+static char g_nm_list[320], g_nm_root[300];
+static char g_cool_orig[320], g_cool_bad[320];
 
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_reload = 0;
@@ -151,10 +156,14 @@ static void on_usr1(int s) { (void)s; g_reload = 1; }
 static void sync_desc(void);
 static void uf_release(const char *why);
 static int overrides_dir(char *out, size_t n);
+static void mount_watch(void);
 /* 壳温写入带缓存，模式切换时要能重置 */
 static void shell_emul_reset(void);
-/* cool_down 记日志要读电池电流，定义在快照段 */
+/* cool_down 记日志要读电池电流与功率，定义在快照段 */
 static long chg_current(void);
+static int ps_num(const char *attr, long *out);
+static long uv_norm(long v);
+static int f_exists(const char *p);
 
 /* 静态二进制没有 tzdata，localtime_r 会落 UTC，启动时拼一次 POSIX TZ 串 */
 static void tz_init(void)
@@ -1356,6 +1365,46 @@ static int cool_node(char *out, size_t n)
     return -1;
 }
 
+/* 电池侧功率（W）。读不到返回 -1，调用方按 0 处理。 */
+static long cool_pwr_w(void)
+{
+    long v = 0;
+    if (ps_num("voltage_now", &v) != 0 || v <= 0) return -1;
+    long i = chg_current();
+    if (i == 0) return -1;
+    if (i < 0) i = -i;
+    v = uv_norm(v);
+    return i * v / 1000000000000LL;
+}
+
+/* 把写下去的 0 还原成原值；没有备份就什么都不做。 */
+static void cool_restore(void)
+{
+    if (!f_exists(g_cool_orig)) return;
+    char line[400] = "";
+    if (read_line(g_cool_orig, line, sizeof line) == 0) {
+        char *b1 = strchr(line, '|');
+        if (b1) {
+            *b1 = 0;
+            char *val = b1 + 1;
+            char *b2 = strchr(val, '|');
+            if (b2) *b2 = 0;
+            if (line[0] && val[0] && access(line, F_OK) == 0) {
+                char v[32];
+                snprintf(v, sizeof v, "%s\n", val);
+                write_str(line, v);
+            }
+        }
+    }
+    unlink(g_cool_orig);
+    g_cool_logged = 999;   /* 强制下一次重新记录 */
+}
+
+/* cool_down 是「结果」不是开关：驱动只在屏幕状态变化时重算，被压在 2 档后不会
+ * 自己回 0，亮屏充电就停在 6~9W。3.0.x 无条件写 0，多数机器立刻满速；3.1.13 实测
+ * 到反例（PKB110 18W→9.7W、PJD110 33.6W→2.2W，只能拔插线恢复）改成只读，代价是
+ * 这类机器一直卡在 7W。这里只在确实被降流时写，写完 20 秒复查功率，反噬就回退并
+ * 本次开机拉黑；原值落盘，cool off 与卸载都会还原。 */
 static void cool_tick(void)
 {
     char node[MAXPATH];
@@ -1381,13 +1430,100 @@ static void cool_tick(void)
         }
         return;
     }
-    if (cur == g_cool_logged) return;
 
-    if (cur > 0)
-        log_msg("I", "charge", "cool_down=%d（亮屏降流标记，只记录不写入）", cur);
-    else
+    int on = g_c.cool_unlock;
+    int bad = f_exists(g_cool_bad);
+
+    /* 复查上一轮写入：20 秒后功率没起来（或更差）就回退，并把节点拉黑到下次开机 */
+    if (f_exists(g_cool_orig) && !bad) {
+        char line[400] = "", *p = NULL, *o = NULL, *at = NULL, *pv = NULL;
+        long prevp = 0;
+        if (read_line(g_cool_orig, line, sizeof line) == 0) {
+            p = line;
+            char *b1 = strchr(p, '|');
+            if (b1) {
+                *b1 = 0;
+                o = b1 + 1;
+                char *b2 = strchr(o, '|');
+                if (b2) {
+                    *b2 = 0;
+                    at = b2 + 1;
+                    char *b3 = strchr(at, '|');
+                    if (b3) { *b3 = 0; pv = b3 + 1; }
+                }
+            }
+        }
+        long atn = at ? strtol(at, NULL, 10) : 0;
+        if (pv) prevp = strtol(pv, NULL, 10);
+        long now = up_ticks();
+
+        if (now < atn) {
+            /* 重启过，uptime 归零：这次写入的结果已经无从判断，直接还原 */
+            char keep[16] = "?";
+            if (o) snprintf(keep, sizeof keep, "%s", o);
+            cool_restore();
+            log_msg("I", "charge", "降流解锁：重启前进过 cool_down，已还原原值 %s", keep);
+            return;
+        } else if (now - atn >= 20) {
+            long pwr = cool_pwr_w();
+            if (pwr < 0) pwr = 0;
+            if (pwr < prevp + 2) {
+                char keep[16] = "?";
+                if (o) snprintf(keep, sizeof keep, "%s", o);
+                cool_restore();
+                char b[32];
+                snprintf(b, sizeof b, "%ld\n", now);
+                write_str(g_cool_bad, b);
+                bad = 1;
+                log_msg("W", "charge",
+                        "降流解锁：写入后功率没起来（%ldW→%ldW），已还原 cool_down=%s，本次开机不再尝试",
+                        prevp, pwr, keep);
+                return;
+            }
+            unlink(g_cool_orig);
+            log_msg("I", "charge", "降流解锁生效：%ldW→%ldW", prevp, pwr);
+        }
+    }
+
+    if (cur == g_cool_logged) return;
+    if (cur > 0) {
+        log_msg("I", "charge", "cool_down=%d（亮屏降流档位）", cur);
+    } else {
         log_msg("I", "charge", "cool_down=0（当前没被降流）");
+    }
     g_cool_logged = cur;
+
+    if (cur == 0 || !on || bad) return;
+    if (f_exists(g_cool_orig)) return;
+
+    /* 电池真到 45℃ 以上就不动它：降流是对的，替它解降流只会更热 */
+    int bt = batt_temp_ps();
+    if (bt < 0) bt = 0;
+    if (bt >= 45) return;
+
+    /* 只在确实被降流时写：电流已经 2.5A 以上说明没被压，写它反而触发重选档 */
+    long iab = chg_current();
+    if (iab < 0) iab = -iab;
+    if (iab >= 2500000) return;
+
+    long pwr = cool_pwr_w();
+    if (pwr < 0) pwr = 0;
+    if (pwr >= 15) return;
+
+    char b[32];
+    snprintf(b, sizeof b, "0\n");
+    if (write_str(node, b) == 0) {
+        char line[400];
+        snprintf(line, sizeof line, "%s|%d|%ld|%ld\n", node, cur, (long)up_ticks(), pwr);
+        write_str(g_cool_orig, line);
+        g_cool_logged = 0;   /* 刚写下去的就是 0，下一轮别再当成档位变化 */
+        log_msg("I", "charge",
+                "降流解锁：cool_down %d → 0（电池 %d℃ 电流 %ldmA 功率 %ldW），20 秒后复查",
+                cur, bt, iab / 1000, pwr);
+    } else if (g_cool_logged != -3) {
+        g_cool_logged = -3;
+        log_msg("W", "charge", "降流解锁失败：%s 写不进去", node);
+    }
 }
 
 /* ---------------------------------------------------------------- 阶梯解锁 */
@@ -2423,6 +2559,27 @@ static void paths_init(void)
     snprintf(g_uf_cool, sizeof g_uf_cool, "%s/ufcs.cool", g_run);
     snprintf(g_uf_soft, sizeof g_uf_soft, "%s/ufcs.soft", g_run);
     snprintf(g_uf_state_f, sizeof g_uf_state_f, "%s/ufcs.state", g_run);
+
+    /* $MODDIR/files 可写就用它（模块更新时随包替换），否则退到 /data 下 */
+    snprintf(g_overrides, sizeof g_overrides, "%s/files", g_moddir);
+    mkdir_p(g_overrides);
+    char wt[MAXPATH + 40];
+    snprintf(wt, sizeof wt, "%s/.wtest", g_overrides);
+    if (mkdir(wt, 0755) != 0) {
+        snprintf(g_overrides, sizeof g_overrides, "%s/overrides", g_data);
+        mkdir_p(g_overrides);
+    } else {
+        rmdir(wt);
+    }
+
+    snprintf(g_backup, sizeof g_backup, "%s/backup", g_data);
+    mkdir_p(g_backup);
+    snprintf(g_mounts, sizeof g_mounts, "%s/mounts.list", g_data);
+    snprintf(g_built, sizeof g_built, "%s/built.id", g_data);
+    snprintf(g_nm_list, sizeof g_nm_list, "%s/nm.list", g_data);
+    snprintf(g_nm_root, sizeof g_nm_root, "%s/system", g_moddir);
+    snprintf(g_cool_orig, sizeof g_cool_orig, "%s/cool.orig", g_run);
+    snprintf(g_cool_bad, sizeof g_cool_bad, "%s/cool.bad", g_run);
 }
 
 /* core / noncore 伪装：shell 版也只在启动与配置变化时应用，不做每轮重贴。
@@ -2565,6 +2722,9 @@ static int loop_once(int *mode_changed)
 
     hb_write();
     telemetry();
+
+    /* 覆盖层兜底：开机没挂上、元模块规则晚到、中途被清过都在这里补 */
+    if (g_tick_n % 8 == 1) mount_watch();
 
     switch (hz_guard()) {
         case 1:
@@ -3940,6 +4100,10 @@ static void app_help(void)
     printf("qcmon %s —— Quick Charge 单一入口（C 版）\n\n", VER);
     printf("用法: qcmon <命令> [参数]\n\n");
     printf("  check                     适配检查：温区/改写/限流/电芯/平台/协议/输入\n");
+    printf("  cfg                       配置覆盖层状态（产物/镜像/清单/指纹）\n");
+    printf("  mount | umount            挂载 / 卸载配置覆盖层（umount 连注入一起撤）\n");
+    printf("  rebuild                   重新生成并挂载配置覆盖层\n");
+    printf("  ovr <on|off>              配置改写总开关（off 只卸覆盖层，温度伪装照常）\n");
     printf("  ufcs                      协议与票值状态\n");
     printf("  status                    当前状态：模式/伪装/哨兵/接管/配置/守护\n");
     printf("  set <键> <值>             写 state.conf，并通知守护重载\n");
@@ -4201,6 +4365,1694 @@ static int app_log(int argc, char **argv)
     return 0;
 }
 
+/* ============================================================== 配置改写 */
+/* 对应 lib/cfg/transform.sh 与 lib/cfg/mount.sh。shell 版靠 sed/awk/find 拼，
+ * 这里全部内联：文本改写走内存逐行替换，挂载走 mount(2)/setxattr，
+ * NoMount / Magic Mount 走 fork+exec 调它们的 CLI。
+ *
+ * 目录约定与 shell 一致：
+ *   $MODDIR/files/<rel>      改写产物（不可写时退到 $DATA/overrides）
+ *   $DATA/backup/<rel>       原件备份（只给人手取，模块不自动回滚）
+ *   $MODDIR/system/<rel>     元模块镜像
+ *   $DATA/nm.list            注入清单
+ *   $DATA/built.id           生成指纹
+ *   $DATA/mounts.list        bind mount 清单
+ */
+enum { XF_NONE = 0, XF_HIGHTEMP, XF_CONTROL, XF_FPS, XF_LEGACY, XF_JSON, XF_QEGA, XF_CURVE };
+
+/* 定义在配置运行时辅助段，这里先用 */
+static int state_int(const char *k, int def, int lo, int hi);
+
+/* 与 SD_CFG_DIRS 同序；值是相对根的前缀，真机上拼上 g_sys（测试用临时根） */
+static const char *CFG_DIRS[] = {
+    "/vendor/etc", "/odm/etc", "/my_stock/etc", "/my_product/etc",
+    "/system/vendor/etc", "/system/system_ext/etc", "/vendor/qti/etc", NULL
+};
+
+static void dir_of(const char *path, char *out, size_t n)
+{
+    snprintf(out, n, "%s", path);
+    char *s = strrchr(out, '/');
+    if (s && s != out) *s = 0;
+    else snprintf(out, n, "/");
+}
+
+static void mkdir_for(const char *path)
+{
+    char d[MAXPATH + 64];
+    dir_of(path, d, sizeof d);
+    mkdir_p(d);
+}
+
+static int copy_file(const char *src, const char *dst)
+{
+    int in = open(src, O_RDONLY | O_CLOEXEC);
+    if (in < 0) return -1;
+    mkdir_for(dst);
+    int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (out < 0) { close(in); return -1; }
+    char buf[8192];
+    ssize_t n;
+    int rc = 0;
+    while ((n = read(in, buf, sizeof buf)) > 0) {
+        ssize_t off = 0;
+        while (off < n) {
+            ssize_t w = write(out, buf + off, (size_t)(n - off));
+            if (w <= 0) { rc = -1; break; }
+            off += w;
+        }
+        if (rc) break;
+    }
+    if (rc == 0 && n < 0) rc = -1;
+    close(in);
+    close(out);
+    return rc;
+}
+
+/* 逐字节比较；两边任意一边打不开都算「不同」 */
+static int same_file(const char *a, const char *b)
+{
+    int fa = open(a, O_RDONLY | O_CLOEXEC), fb = open(b, O_RDONLY | O_CLOEXEC);
+    if (fa < 0 || fb < 0) { if (fa >= 0) close(fa); if (fb >= 0) close(fb); return 0; }
+    char ba[8192], bb[8192];
+    int same = 1;
+    for (;;) {
+        ssize_t na = read(fa, ba, sizeof ba);
+        if (na < 0) { same = 0; break; }
+        ssize_t got = 0;
+        while (got < na) {
+            ssize_t r = read(fb, bb + got, (size_t)(na - got));
+            if (r <= 0) break;
+            got += r;
+        }
+        if (got != na) { same = 0; break; }
+        if (na == 0) break;
+        if (memcmp(ba, bb, (size_t)na)) { same = 0; break; }
+    }
+    close(fa);
+    close(fb);
+    return same;
+}
+
+static void rm_rf(const char *p)
+{
+    struct stat st;
+    if (lstat(p, &st) != 0) return;
+    if (!S_ISDIR(st.st_mode)) { unlink(p); return; }
+    DIR *d = opendir(p);
+    if (d) {
+        struct dirent *de;
+        char q[MAXPATH + 64];
+        while ((de = readdir(d))) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            snprintf(q, sizeof q, "%s/%s", p, de->d_name);
+            rm_rf(q);
+        }
+        closedir(d);
+    }
+    rmdir(p);
+}
+
+typedef int (*walk_cb)(const char *path, void *ud);
+
+static void walk_dir(const char *dir, int depth, int maxdepth, walk_cb cb, void *ud)
+{
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *de;
+    char q[MAXPATH + 96];
+    while ((de = readdir(d))) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        struct stat st;
+        snprintf(q, sizeof q, "%s/%s", dir, de->d_name);
+        if (lstat(q, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (depth + 1 < maxdepth) walk_dir(q, depth + 1, maxdepth, cb, ud);
+        } else if (S_ISREG(st.st_mode)) {
+            cb(q, ud);
+        }
+    }
+    closedir(d);
+}
+
+/* 把 s 里所有 pat 换成 rep；word_before 为真时要求命中点前一字符是 [A-Za-z_]，
+ * 与 sed 的 \([A-Za-z_]\{1,\}="\)true\("\) 等价（属性名首字符受限，末尾必须落在类内）。 */
+static char *str_repl(const char *s, const char *pat, const char *rep, int word_before)
+{
+    size_t n = strlen(s), pl = strlen(pat), rl = strlen(rep);
+    size_t cap = n + 64, len = 0;
+    char *out = malloc(cap);
+    if (!out) return NULL;
+    const char *p = s;
+    int guard = 0;
+    while (*p && guard++ < 4096) {
+        const char *hit = strstr(p, pat);
+        if (!hit) break;
+        if (word_before && (hit == s || !(isalpha((unsigned char)hit[-1]) || hit[-1] == '_'))) {
+            size_t seg = (size_t)(hit - p) + 1;
+            if (len + seg + 1 > cap) {
+                cap = (len + seg + 1) * 2;
+                char *t = realloc(out, cap);
+                if (!t) { free(out); return NULL; }
+                out = t;
+            }
+            memcpy(out + len, p, seg);
+            len += seg;
+            p += seg;
+            continue;
+        }
+        size_t seg = (size_t)(hit - p);
+        if (len + seg + rl + 1 > cap) {
+            cap = (len + seg + rl + 1) * 2;
+            char *t = realloc(out, cap);
+            if (!t) { free(out); return NULL; }
+            out = t;
+        }
+        memcpy(out + len, p, seg);
+        len += seg;
+        memcpy(out + len, rep, rl);
+        len += rl;
+        p = hit + pl;
+    }
+    size_t rest = strlen(p);
+    if (len + rest + 1 > cap) {
+        cap = len + rest + 1;
+        char *t = realloc(out, cap);
+        if (!t) { free(out); return NULL; }
+        out = t;
+    }
+    memcpy(out + len, p, rest);
+    len += rest;
+    out[len] = 0;
+    return out;
+}
+
+/* 反复替换到不再变化（一行里可能有多处 true）；失败返回原串 */
+static char *str_repl_g(char *s, const char *pat, const char *rep, int word_before)
+{
+    for (int i = 0; i < 64 && s; i++) {
+        char *t = str_repl(s, pat, rep, word_before);
+        if (!t) return s;
+        if (!strcmp(t, s)) { free(t); return s; }
+        free(s);
+        s = t;
+        if (!strstr(s, pat)) break;
+        /* 替换结果还可能含 pat（rep 包含 pat 时会死循环），交给上限 */
+        if (strstr(rep, pat)) break;
+    }
+    return s;
+}
+
+static char *xf_line(char *l, int kind, const char *sn)
+{
+    switch (kind) {
+    case XF_HIGHTEMP:
+        l = str_repl_g(l, "=\"true\"", "=\"false\"", 1);
+        l = str_repl_g(l, ">true<", ">false<", 0);
+        return l;
+    case XF_CONTROL:
+        return str_repl_g(l, "=\"true\"", "=\"false\"", 1);
+    case XF_LEGACY:
+        if (strchr(l, 'E') || strchr(l, 'e')) l = str_repl_g(l, ">1<", ">0<", 0);
+        return l;
+    case XF_JSON:
+        return str_repl_g(l, "150,450]", "150,550]", 0);
+    case XF_FPS: {
+        char *q = l;
+        while ((q = strstr(q, "fps=\""))) {
+            char *num = q + 5, *e = num;
+            while (*e >= '0' && *e <= '9') e++;
+            if (*e == '.' && e[1] >= '0' && e[1] <= '9') {
+                e++;
+                while (*e >= '0' && *e <= '9') e++;
+            }
+            if (*e != '"') { q = num; continue; }
+            size_t pre = (size_t)(num - l), suf = strlen(e);
+            char *nl = malloc(pre + 3 + suf + 1);
+            if (!nl) return l;
+            memcpy(nl, l, pre);
+            memcpy(nl + pre, "144", 3);
+            memcpy(nl + pre + 3, e, suf + 1);
+            free(l);
+            l = nl;
+            q = l + pre + 3;
+        }
+        return l;
+    }
+    case XF_QEGA: {
+        char *q = strstr(l, "SkinTemperatureNode:");
+        if (q) {
+            char *r = q + strlen("SkinTemperatureNode:");
+            while (*r == ' ' || *r == '\t') r++;
+            if (!strncmp(r, "xo-therm", 8)) {
+                size_t pre = (size_t)(r - l);
+                char *nl = malloc(pre + strlen(sn) + strlen(r + 8) + 1);
+                if (nl) {
+                    memcpy(nl, l, pre);
+                    strcpy(nl + pre, sn);
+                    strcat(nl, r + 8);
+                    free(l);
+                    l = nl;
+                }
+            }
+        }
+        /* 100001<TAB>hok<TAB>48000<TAB>1200 → 180001 同分隔 hok 55000 2000 */
+        if (!strncmp(l, "100001", 6) && (l[6] == ' ' || l[6] == '\t')) {
+            char *p = l + 6;
+            while (*p == ' ' || *p == '\t') p++;
+            if (!strncmp(p, "hok", 3)) {
+                char *q2 = p + 3;
+                while (*q2 == ' ' || *q2 == '\t') q2++;
+                if (!strncmp(q2, "48000", 5)) {
+                    char *r2 = q2 + 5;
+                    while (*r2 == ' ' || *r2 == '\t') r2++;
+                    if (!strncmp(r2, "1200", 4)) {
+                        memcpy(l, "180001", 6);
+                        memcpy(q2, "55000", 5);
+                        memcpy(r2, "2000", 4);
+                        /* 55000 比 48000 长 1 位、2000 比 1200 长 1 位，剩余部分右移：
+                         * 因为这里只覆盖前 4/5 字节而不增删字符，原有分隔空格会被吃掉，
+                         * 但那几位本来就是分隔符，语义（四列）不变。 */
+                    }
+                }
+            }
+        }
+        /* 0<TAB>adaptive 行里的 50000 提到 55000（只第一处） */
+        if (l[0] == '0' && (l[1] == ' ' || l[1] == '\t')) {
+            char *p = l + 1;
+            while (*p == ' ' || *p == '\t') p++;
+            if (!strncmp(p, "adaptive", 8)) {
+                char *f = strstr(l, "50000");
+                if (f) memcpy(f, "55000", 5);
+            }
+        }
+        return l;
+    }
+    default:
+        return l;
+    }
+}
+
+static int xf_kind(const char *name)
+{
+    size_t n = strlen(name);
+    if (!strncmp(name, "sys_high_temp_protect_", 22) && n > 4 && !strcmp(name + n - 4, ".xml"))
+        return XF_HIGHTEMP;
+    if (!strncmp(name, "sys_thermal_control_config", 26) && n > 4 && !strcmp(name + n - 4, ".xml"))
+        return XF_CONTROL;
+    if (!strcmp(name, "thermallevel_to_fps.xml")) return XF_FPS;
+    if (!strcmp(name, "sys_thermal_config.xml")) return XF_LEGACY;
+    if (!strcmp(name, "devices_config.json")) return XF_JSON;
+    if (!strcmp(name, "QEGA_Config.txt")) return XF_QEGA;
+    if (!strncmp(name, "charging_", 9) && n > 4 && !strcmp(name + n - 4, ".txt")) return XF_CURVE;
+    return XF_NONE;
+}
+
+/* XML 配平：开标签数（排除自闭合）与闭标签数相等 */
+static int xml_balanced(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return 1;
+    int o = 0, c = 0;
+    int ch;
+    while ((ch = fgetc(f)) != EOF) {
+        if (ch != '<') continue;
+        int nx = fgetc(f);
+        if (nx == '/') {
+            c++;
+            while ((ch = fgetc(f)) != EOF && ch != '>') { }
+            continue;
+        }
+        if (isalpha(nx) || nx == '_') {
+            int last = nx;
+            while ((ch = fgetc(f)) != EOF && ch != '>') last = ch;
+            if (last != '/') o++;
+            continue;
+        }
+    }
+    fclose(f);
+    return o == c;
+}
+
+/* 不少 ROM 的温控 XML 带 UTF-8 BOM（EF BB BF），这时首字节是 0xEF 而不是 '<' */
+static int xml_lead_ok(const char *path)
+{
+    unsigned char b[4] = { 0 };
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    size_t n = fread(b, 1, 4, f);
+    fclose(f);
+    if (n >= 1 && b[0] == '<') return 1;
+    if (n >= 4 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF && b[3] == '<') return 1;
+    return 0;
+}
+
+static long count_tags(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    long n = 0;
+    int ch;
+    while ((ch = fgetc(f)) != EOF) {
+        if (ch != '<') continue;
+        int nx = fgetc(f);
+        if (nx == '/') {
+            int nn = fgetc(f);
+            if (isalpha(nn) || nn == '_') n++;
+            continue;
+        }
+        if (isalpha(nx) || nx == '_') n++;
+    }
+    fclose(f);
+    return n;
+}
+
+static long count_braces(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    long n = 0;
+    int ch;
+    while ((ch = fgetc(f)) != EOF)
+        if (ch == '{' || ch == '}') n++;
+    fclose(f);
+    return n;
+}
+
+static int verify_xml(const char *src, const char *dst)
+{
+    struct stat st;
+    if (stat(dst, &st) != 0 || st.st_size == 0) {
+        log_msg("W", "override", "校验失败(空文件): %s", dst);
+        return 1;
+    }
+    if (!xml_lead_ok(dst)) {
+        log_msg("W", "override", "校验失败(非 XML): %s", dst);
+        return 1;
+    }
+    if (!xml_balanced(src)) {
+        log_msg("W", "override", "校验失败(原件不配平，拒绝): %s", src);
+        return 1;
+    }
+    if (!xml_balanced(dst)) {
+        log_msg("W", "override", "校验失败(产物不配平): %s", dst);
+        return 1;
+    }
+    long a = count_tags(src), b = count_tags(dst);
+    if (a != b) {
+        log_msg("W", "override", "校验失败(标签数 %ld → %ld): %s", a, b, dst);
+        return 1;
+    }
+    return 0;
+}
+
+static int verify_json(const char *src, const char *dst)
+{
+    struct stat st;
+    if (stat(dst, &st) != 0 || st.st_size == 0) return 1;
+    long a = count_braces(src), b = count_braces(dst);
+    if (a != b) {
+        log_msg("W", "override", "校验失败(括号数 %ld → %ld): %s", a, b, dst);
+        return 1;
+    }
+    return 0;
+}
+
+/* 温度曲线检测 + 平移。返回 0 已写；2 主动跳过；1 失败 */
+static int xf_curve(const char *src, const char *dst, int off)
+{
+    FILE *f = fopen(src, "r");
+    if (!f) return 1;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t n;
+    long rows = 0, nz = 0, mx = 0, prev = -1;
+    int dir = 0, ok = 1;
+
+    while ((n = getline(&line, &cap, f)) > 0) {
+        long a, b, c;
+        if (sscanf(line, "%ld,%ld,%ld", &a, &b, &c) != 3) continue;
+        char *p = line;
+        int cols = 1;
+        while (*p) {
+            if (*p == ',') cols++;
+            else if (*p != '\n' && *p != '\r' && (*p < '0' || *p > '9')) { cols = -1; break; }
+            p++;
+        }
+        if (cols != 3) continue;
+        rows++;
+        if (a > 600) { ok = 0; continue; }
+        if (a == 0) continue;
+        if (nz > 0) {
+            if (a > prev) { if (dir < 0) ok = 0; dir = 1; }
+            else if (a < prev) { if (dir > 0) ok = 0; dir = -1; }
+        }
+        prev = a;
+        nz++;
+        if (a > mx) mx = a;
+    }
+    free(line);
+    fclose(f);
+
+    if (rows == 0) return 2;
+    if (!ok || nz < 2 || mx < 100) return 2;
+
+    f = fopen(src, "r");
+    FILE *o = fopen(dst, "w");
+    if (!f || !o) { if (f) fclose(f); if (o) fclose(o); return 1; }
+    line = NULL;
+    cap = 0;
+    while ((n = getline(&line, &cap, f)) > 0) {
+        long a, b, c;
+        if (sscanf(line, "%ld,%ld,%ld", &a, &b, &c) == 3) {
+            char *p = line;
+            int cols = 1;
+            while (*p) {
+                if (*p == ',') cols++;
+                else if (*p != '\n' && *p != '\r' && (*p < '0' || *p > '9')) { cols = -1; break; }
+                p++;
+            }
+            if (cols == 3) {
+                long v = a + off;
+                if (v > 600) v = 600;
+                char nb[64];
+                int m = snprintf(nb, sizeof nb, "%ld,%ld,%ld\n", v, b, c);
+                fwrite(nb, 1, (size_t)m, o);
+                continue;
+            }
+        }
+        fputs(line, o);
+    }
+    free(line);
+    fclose(f);
+    if (fclose(o) != 0) return 1;
+    return 0;
+}
+
+/* 返回：0 成功；1 真失败；2 主动跳过；3 无差异 */
+static int transform_one(const char *src, const char *dst)
+{
+    if (access(src, R_OK) != 0) return 2;
+
+    const char *name = strrchr(src, '/');
+    name = name ? name + 1 : src;
+    int kind = xf_kind(name);
+    if (kind == XF_NONE) return 1;
+
+    char tmp[MAXPATH + 96];
+    snprintf(tmp, sizeof tmp, "%s.sdtmp", dst);
+    mkdir_for(tmp);
+
+    int rc = 0;
+    if (kind == XF_CURVE) {
+        rc = xf_curve(src, tmp, state_int("curve_offset", 120, 0, 300));
+    } else {
+        FILE *in = fopen(src, "r");
+        FILE *out = fopen(tmp, "w");
+        if (!in || !out) {
+            if (in) fclose(in);
+            if (out) fclose(out);
+            unlink(tmp);
+            return (in ? 2 : 1);
+        }
+        char sn[16] = "xo-therm";
+        if (g_c.batt_spoof > 0) snprintf(sn, sizeof sn, "battery");
+        char *raw = NULL, *line = NULL;
+        size_t cap = 0;
+        ssize_t n;
+        while ((n = getline(&raw, &cap, in)) > 0) {
+            /* xf_line 会就地扩容并 free 旧指针，所以每行都给一份独立副本，
+             * getline 的缓冲区始终归自己管 */
+            line = strdup(raw);
+            if (!line) break;
+            line = xf_line(line, kind, sn);
+            fputs(line, out);
+            free(line);
+        }
+        free(raw);
+        fclose(in);
+        if (fclose(out) != 0) rc = 1;
+    }
+
+    if (rc != 0) {
+        unlink(tmp);
+        if (rc == 2) {
+            log_msg("W", "override", "跳过改写(格式不符): %s", src);
+            return 2;
+        }
+        log_msg("E", "override", "改写失败: %s", src);
+        return 1;
+    }
+
+    if (kind == XF_JSON) {
+        if (verify_json(src, tmp)) { unlink(tmp); return 1; }
+    } else if (kind == XF_CURVE || kind == XF_QEGA) {
+        struct stat st;
+        if (stat(tmp, &st) != 0 || st.st_size == 0) { unlink(tmp); return 1; }
+    } else {
+        if (verify_xml(src, tmp)) { unlink(tmp); return 1; }
+    }
+
+    if (same_file(tmp, src)) {
+        unlink(tmp);
+        log_msg("W", "override", "改写无差异: %s（目标值已是期望值，或格式不匹配）", src);
+        return 3;
+    }
+    if (rename(tmp, dst) != 0) {
+        /* 跨分区/目录不可写：退回拷贝 */
+        if (copy_file(tmp, dst) != 0) { unlink(tmp); return 1; }
+        unlink(tmp);
+    }
+    return 0;
+}
+
+/* ---------------------------------------------------------- 配置运行时辅助 */
+
+/* sd_state_int：读 state.conf 的整数键，缺省/非法用 def，再夹到 [lo,hi] */
+static int state_int(const char *k, int def, int lo, int hi)
+{
+    int v = def;
+    FILE *f = fopen(g_state, "r");
+    if (f) {
+        char b[512];
+        size_t kl = strlen(k);
+        while (fgets(b, sizeof b, f)) {
+            if (!strncmp(b, k, kl) && b[kl] == '=') {
+                char *e = NULL;
+                long x = strtol(b + kl + 1, &e, 10);
+                if (e != b + kl + 1) v = (int)x;
+                break;
+            }
+        }
+        fclose(f);
+    }
+    if (v < lo) v = lo;
+    if (v > hi) v = hi;
+    return v;
+}
+
+static long ovr_count(void)
+{
+    int n = count_tree(g_overrides);
+    return n > 0 ? n : 0;
+}
+
+/* 与 sd_fingerprint 同构成：系统版本 + 版本号 + 曲线偏移 + 电池伪装 */
+static void cfg_fingerprint(char *out, size_t n)
+{
+    char id[96] = "", sp[32] = "", vc[16] = "", bs[16] = "off";
+    getprop_v("ro.build.display.id", id, sizeof id);
+    getprop_v("ro.build.version.security_patch", sp, sizeof sp);
+    if (prop_key("versionCode", vc, sizeof vc) != 0 && !vc[0])
+        prop_key("versioncode", vc, sizeof vc);
+    if (!vc[0]) snprintf(vc, sizeof vc, "0");
+    if (g_c.batt_spoof > 0) snprintf(bs, sizeof bs, "%d", g_c.batt_spoof);
+    snprintf(out, n, "%s-%s-%s-%d-%s", id, sp, vc,
+             state_int("curve_offset", 120, 0, 300), bs);
+}
+
+static int ovr_rebuild_guard(void)
+{
+    char p[MAXPATH + 32];
+    snprintf(p, sizeof p, "%s/ovr.try", g_run);
+    long last = f_num(p, 0);
+    long now = up_ticks();
+    if (now - last < 20) return 0;
+    char b[32];
+    snprintf(b, sizeof b, "%ld\n", now);
+    write_str(p, b);
+    return 1;
+}
+
+/* 产物自检：改写只是文本替换，语义可能被改坏 */
+struct selft_ud { int bad_true, bad_lines; };
+
+static int selft_hit(const char *path, void *ud)
+{
+    struct selft_ud *u = ud;
+    const char *name = strrchr(path, '/');
+    name = name ? name + 1 : path;
+
+    if (!strncmp(name, "sys_high_temp_protect_", 22)) {
+        FILE *f = fopen(path, "r");
+        if (!f) return 0;
+        char b[1024];
+        int n = 0;
+        while (fgets(b, sizeof b, f)) {
+            const char *p = b;
+            while ((p = strstr(p, "=\"true\""))) { n++; p += 7; }
+        }
+        fclose(f);
+        if (n) {
+            const char *rel = path + strlen(g_overrides);
+            log_msg("W", "override", "自检: %s 仍有 %d 处 true", rel, n);
+            u->bad_true += n;
+        }
+    } else if (!strncmp(name, "charging_", 9)) {
+        const char *rel = path + strlen(g_overrides);
+        char src[MAXPATH + 96];
+        snprintf(src, sizeof src, "%s%s", g_backup, rel);
+        if (!f_exists(src)) return 0;
+        int a = count_lines(src), b = count_lines(path);
+        if (a != b) {
+            log_msg("W", "override", "自检: %s 行数 %d → %d", rel, a, b);
+            u->bad_lines++;
+        }
+    }
+    return 0;
+}
+
+struct build_ud {
+    const char *base;
+    int ok, skip, same, fail;
+};
+
+static int build_hit(const char *path, void *ud)
+{
+    struct build_ud *u = ud;
+    const char *name = strrchr(path, '/');
+    name = name ? name + 1 : path;
+    if (xf_kind(name) == XF_NONE) return 0;
+
+    const char *rel = path;
+    size_t sl = strlen(g_sys);
+    if (sl && !strncmp(rel, g_sys, sl)) rel += sl;
+    if (*rel != '/') return 0;
+
+    /* 备份是给用户手取的存档，模块不自动回滚 */
+    char bk[MAXPATH + 96];
+    snprintf(bk, sizeof bk, "%s%s", g_backup, rel);
+    if (!f_exists(bk)) {
+        mkdir_for(bk);
+        if (copy_file(path, bk) != 0)
+            log_msg("W", "override", "备份失败: %s", path);
+    }
+
+    char dst[MAXPATH + 96];
+    snprintf(dst, sizeof dst, "%s%s", g_overrides, rel);
+    switch (transform_one(path, dst)) {
+    case 0:  u->ok++;   break;
+    case 2:  u->skip++; break;
+    case 3:  u->same++; break;
+    default: u->fail++; break;
+    }
+    return 0;
+}
+
+static int build_overrides(void)
+{
+    char fp[256];
+
+    if (g_c.overrides_off) {
+        log_msg("I", "override", "配置改写已关闭(overrides off)，跳过生成");
+        return 0;
+    }
+    if (!g_overrides[0] || !strcmp(g_overrides, "/") || !strcmp(g_overrides, "/files")) {
+        log_msg("E", "override", "覆盖层路径异常(%s)，中止", g_overrides);
+        return 1;
+    }
+
+    cfg_fingerprint(fp, sizeof fp);
+    long fc = ovr_count();
+
+    /* 指纹相同只是「同一份系统配置」，不代表覆盖层还在：模块更新会把 files 整个换掉 */
+    if (f_exists(g_built)) {
+        char old[256] = "";
+        read_line(g_built, old, sizeof old);
+        if (!strcmp(old, fp)) {
+            if (fc > 0) {
+                log_msg("I", "override", "配置已是最新(%s)，沿用 %ld 个文件", fp, fc);
+                return 0;
+            }
+            log_msg("W", "override", "指纹一致但覆盖层是空的（只有目录残骸），重建");
+        }
+    }
+
+    log_msg("I", "override", "开始生成，指纹=%s", fp);
+    rm_rf(g_overrides);
+    mkdir_p(g_overrides);
+    mkdir_p(g_run);
+
+    for (int i = 0; CFG_DIRS[i]; i++) {
+        char base[MAXPATH + 64];
+        snprintf(base, sizeof base, "%s%s", g_sys, CFG_DIRS[i]);
+        if (!f_exists(base)) continue;
+
+        struct build_ud u;
+        memset(&u, 0, sizeof u);
+        u.base = CFG_DIRS[i];
+        walk_dir(base, 0, 2, build_hit, &u);
+        if (u.ok + u.skip + u.same + u.fail > 0)
+            log_msg("I", "override", "%s: 改写 %d · 无差异 %d · 跳过 %d · 失败 %d",
+                    CFG_DIRS[i], u.ok, u.same, u.skip, u.fail);
+    }
+
+    struct selft_ud su;
+    memset(&su, 0, sizeof su);
+    walk_dir(g_overrides, 0, 32, selft_hit, &su);
+
+    write_str(g_built, fp);
+
+    /* 扫描清单：日志里列出来，才知道这一轮到底看了哪些目录 */
+    {
+        char list[512] = "";
+        for (int i = 0; CFG_DIRS[i]; i++) {
+            char base[MAXPATH + 64];
+            snprintf(base, sizeof base, "%s%s", g_sys, CFG_DIRS[i]);
+            if (!f_exists(base)) continue;
+            size_t l = strlen(list);
+            snprintf(list + l, sizeof list - l, "%s ", CFG_DIRS[i] + 1);
+        }
+        log_msg("I", "override", "扫描: %s", list);
+    }
+
+    fc = ovr_count();
+    if (fc == 0)
+        log_msg("W", "override", "生成结果为空：本机没有可改写的配置，或本轮源文件不可读");
+    else
+        log_msg("I", "override", "生成完成，文件数=%ld", fc);
+    return 0;
+}
+
+/* ------------------------------------------------------------ 外部命令调用 */
+
+/* fork+exec，超时硬杀；out 非空时收 stdout（最多 outn-1 字节，其余丢弃但不阻塞） */
+static int run_cmd(char *const av[], int secs, char *out, size_t outn)
+{
+    int pfd[2] = { -1, -1 };
+    if (out && outn) {
+        if (pipe(pfd) != 0) return -1;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        if (pfd[0] >= 0) { close(pfd[0]); close(pfd[1]); }
+        return -1;
+    }
+    if (pid == 0) {
+        if (pfd[0] >= 0) {
+            dup2(pfd[1], 1);
+            close(pfd[0]);
+            close(pfd[1]);
+        } else {
+            int fd = open("/dev/null", O_WRONLY);
+            if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
+        }
+        execv(av[0], av);
+        _exit(127);
+    }
+
+    if (pfd[0] >= 0) {
+        close(pfd[1]);
+        size_t o = 0;
+        char b[256];
+        ssize_t r;
+        while ((r = read(pfd[0], b, sizeof b)) > 0) {
+            for (ssize_t i = 0; i < r; i++)
+                if (o < outn - 1) out[o++] = b[i];
+        }
+        out[o] = 0;
+        close(pfd[0]);
+    }
+
+    int st = 0;
+    for (int i = 0; i < secs * 20; i++) {
+        pid_t w = waitpid(pid, &st, WNOHANG);
+        if (w == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        if (w < 0) return -1;
+        struct timespec ts = { 0, 50 * 1000 * 1000 };
+        nanosleep(&ts, NULL);
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &st, 0);
+    return -2;
+}
+
+/* ------------------------------------------------------------- NoMount 通道 */
+
+static char g_nm_path[MAXPATH + 96];
+static int g_nm_ok = 0, g_nm_bad = 0;
+static char g_nm_why[192];
+
+static int nm_bin(void)
+{
+    static const char *SUB[] = {
+        "/modules/meta-nomount/bin/arm64-v8a/nm",
+        "/modules/meta-nomount/bin/arm64/nm",
+        "/modules/meta-nomount/bin/nm",
+        "/modules/meta-nomount/bin/arm64-v8a/nomount",
+        "/modules/meta-nomount/bin/arm64/nomount",
+        "/modules/meta-nomount/bin/nomount",
+        "/modules/nomount/bin/arm64-v8a/nm",
+        "/modules/nomount/bin/arm64/nm",
+        "/modules/nomount/bin/nm",
+        "/modules/nomount/bin/arm64-v8a/nomount",
+        "/modules/nomount/bin/arm64/nomount",
+        "/modules/nomount/bin/nomount",
+        "/nomount/bin/nm",
+        "/nomount/bin/nomount",
+        "/ksu/bin/nm",
+        "/ap/bin/nm",
+        NULL
+    };
+    char p[MAXPATH + 96];
+    for (int i = 0; SUB[i]; i++) {
+        snprintf(p, sizeof p, "%s%s", g_adb, SUB[i]);
+        if (access(p, X_OK) == 0) {
+            snprintf(g_nm_path, sizeof g_nm_path, "%s", p);
+            return 0;
+        }
+    }
+    /* PATH 里的同名命令要认一下：`nm` 很可能是 binutils（部分 ROM 自带）。
+     * NoMount 的 `nm ver` 打印驱动协议版本并以 0 退出，用它区分。 */
+    static const char *CN[] = { "nm", "nomount", NULL };
+    for (int i = 0; CN[i]; i++) {
+        char cmd[64], got[MAXPATH + 96] = "";
+        snprintf(cmd, sizeof cmd, "command -v %s 2>/dev/null", CN[i]);
+        if (cmd_capture(cmd, got, sizeof got) != 0) continue;
+        got[strcspn(got, "\r\n")] = 0;
+        if (!got[0] || access(got, X_OK) != 0) continue;
+        char *av[] = { got, "ver", NULL };
+        if (run_cmd(av, 5, NULL, 0) == 0) {
+            snprintf(g_nm_path, sizeof g_nm_path, "%s", got);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int nm_health(void)
+{
+    if (nm_bin() != 0) {
+        snprintf(g_nm_why, sizeof g_nm_why, "找不到 nm 命令（NoMount 未安装或路径不同）");
+        return 0;
+    }
+    char *av[] = { g_nm_path, "ver", NULL };
+    if (run_cmd(av, 5, NULL, 0) != 0) {
+        snprintf(g_nm_why, sizeof g_nm_why, "NoMount 无响应（nm ver 超时）");
+        return 0;
+    }
+    return 1;
+}
+
+/* sd_nm_reload 的锁：同一时刻只允许一处注入 */
+static int nm_reload(void)
+{
+    char lock[MAXPATH + 32], at[MAXPATH + 40];
+    g_nm_ok = 0;
+    g_nm_bad = 0;
+    g_nm_why[0] = 0;
+
+    if (!nm_health()) return 1;
+    if (f_size(g_nm_list) <= 0) {
+        snprintf(g_nm_why, sizeof g_nm_why, "nm.list 为空");
+        return 1;
+    }
+
+    snprintf(lock, sizeof lock, "%s/nm.lock", g_run);
+    snprintf(at, sizeof at, "%s/at", lock);
+    mkdir_p(g_run);
+    if (mkdir(lock, 0755) != 0) {
+        long lt = f_num(at, 0);
+        if (up_ticks() - lt < 60) {
+            snprintf(g_nm_why, sizeof g_nm_why, "另一处正在注入，本轮跳过");
+            return 1;
+        }
+        rm_rf(lock);
+        if (mkdir(lock, 0755) != 0) {
+            snprintf(g_nm_why, sizeof g_nm_why, "另一处正在注入，本轮跳过");
+            return 1;
+        }
+    }
+    {
+        char b[32];
+        snprintf(b, sizeof b, "%d\n", up_ticks());
+        write_str(at, b);
+    }
+
+    int ok = 0, bad = 0;
+    char firstbad[300] = "";
+    FILE *f = fopen(g_nm_list, "r");
+    if (f) {
+        char rel[MAXPATH + 64];
+        while (fgets(rel, sizeof rel, f)) {
+            rel[strcspn(rel, "\r\n")] = 0;
+            if (!rel[0] || strstr(rel, "..")) continue;
+            char dst[MAXPATH + 96];
+            snprintf(dst, sizeof dst, "%s/%s", g_nm_root, rel);
+            if (!f_exists(dst)) {
+                bad++;
+                if (!firstbad[0]) snprintf(firstbad, sizeof firstbad, "/%s", rel);
+                continue;
+            }
+            char mrel[MAXPATH + 64], *adv[] = { g_nm_path, "del", mrel, NULL };
+            snprintf(mrel, sizeof mrel, "/%s", rel);
+            run_cmd(adv, 10, NULL, 0);
+            char *aav[] = { g_nm_path, "add", mrel, dst, NULL };
+            if (run_cmd(aav, 10, NULL, 0) == 0) {
+                ok++;
+            } else {
+                bad++;
+                if (!firstbad[0]) snprintf(firstbad, sizeof firstbad, "/%s", rel);
+            }
+        }
+        fclose(f);
+    }
+    rm_rf(lock);
+
+    g_nm_ok = ok;
+    g_nm_bad = bad;
+    if (ok > 0 && bad == 0) return 0;
+    if (bad > 0)
+        snprintf(g_nm_why, sizeof g_nm_why, "nm add 成功 %d 失败 %d（首个失败 %s）",
+                 ok, bad, firstbad[0] ? firstbad : "?");
+    else
+        snprintf(g_nm_why, sizeof g_nm_why, "nm.list 里没有可注入的文件");
+    return 1;
+}
+
+/* 把参考文件的 SELinux 上下文贴到 dst 上（ls -Z 那一套换成 getxattr/setxattr） */
+static int ctx_copy(const char *ref, const char *dst)
+{
+    char ctx[256];
+    ssize_t n = getxattr(ref, "security.selinux", ctx, sizeof ctx - 1);
+    if (n <= 0) return -1;
+    ctx[n] = 0;
+    return setxattr(dst, "security.selinux", ctx, (size_t)n + 1, 0);
+}
+
+static int perm_copy(const char *ref, const char *dst)
+{
+    struct stat st;
+    if (stat(ref, &st) != 0) return -1;
+    if (chmod(dst, st.st_mode & 07777) != 0) return -1;
+    if (chown(dst, st.st_uid, st.st_gid) != 0) return -1;
+    return 0;
+}
+
+/* 镜像到 $MODDIR/system；返回 2 没写到、1 无变化、0 有变化 */
+static int nm_mirror(void)
+{
+    if (!f_exists(g_overrides)) return 2;
+    mkdir_p(g_run);
+
+    char cur[MAXPATH + 32];
+    snprintf(cur, sizeof cur, "%s/nm.cur", g_run);
+    FILE *cl = fopen(cur, "w");
+    if (!cl) return 2;
+
+    /* 用显式栈遍历，避免在回调里再开文件句柄 */
+    char stack[64][MAXPATH];
+    int sp = 0;
+    snprintf(stack[sp++], MAXPATH, "%s", g_overrides);
+    int written = 0;
+    while (sp > 0) {
+        char dir[MAXPATH];
+        snprintf(dir, sizeof dir, "%s", stack[--sp]);
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *de;
+        while ((de = readdir(d))) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            char q[MAXPATH + 96];
+            snprintf(q, sizeof q, "%s/%s", dir, de->d_name);
+            struct stat st;
+            if (lstat(q, &st) != 0) continue;
+            if (S_ISDIR(st.st_mode)) {
+                if (sp < 64) snprintf(stack[sp++], MAXPATH, "%s", q);
+                continue;
+            }
+            const char *rel = q + strlen(g_overrides);
+            while (*rel == '/') rel++;
+            char dst[MAXPATH + 96];
+            snprintf(dst, sizeof dst, "%s/%s", g_nm_root, rel);
+            mkdir_for(dst);
+            /* 已存在时也按内容覆写：保住原有 inode 与已注入的规则 */
+            if (copy_file(q, dst) != 0 || !f_exists(dst)) continue;
+            char real[MAXPATH + 96];
+            snprintf(real, sizeof real, "%s/%s", g_sys, rel);
+            if (f_exists(real)) {
+                perm_copy(real, dst);
+                ctx_copy(real, dst);
+            }
+            fprintf(cl, "%s\n", rel);
+            written++;
+        }
+        closedir(d);
+    }
+    fclose(cl);
+
+    if (written == 0) {
+        /* 一个覆盖文件都没产出：把上一轮的镜像目录和清单一起清掉 */
+        int dirty = 0;
+        if (f_exists(g_nm_root)) {
+            int n = count_tree(g_nm_root);
+            if (n > 0) dirty = 1;
+        }
+        if (f_size(g_nm_list) > 0) dirty = 1;
+        if (dirty) {
+            rm_rf(g_nm_root);
+            unlink(g_nm_list);
+            log_msg("I", "mount", "无覆盖文件，已清空 NoMount 镜像与清单");
+        }
+        return 2;
+    }
+
+    /* 清单里多出来的条目：镜像文件删掉，清单要重写 */
+    int miss = 0;
+    if (f_size(g_nm_list) > 0) {
+        FILE *lf = fopen(g_nm_list, "r");
+        if (lf) {
+            char rel[MAXPATH + 64];
+            while (fgets(rel, sizeof rel, lf)) {
+                rel[strcspn(rel, "\r\n")] = 0;
+                if (!rel[0] || strstr(rel, "..")) continue;
+                int found = 0;
+                FILE *cf = fopen(cur, "r");
+                if (cf) {
+                    char x[MAXPATH + 64];
+                    while (fgets(x, sizeof x, cf)) {
+                        x[strcspn(x, "\r\n")] = 0;
+                        if (!strcmp(x, rel)) { found = 1; break; }
+                    }
+                    fclose(cf);
+                }
+                if (!found) {
+                    char p[MAXPATH + 96];
+                    snprintf(p, sizeof p, "%s/%s", g_nm_root, rel);
+                    unlink(p);
+                    miss = 1;
+                }
+            }
+            fclose(lf);
+        }
+    }
+
+    if (miss) {
+        copy_file(cur, g_nm_list);
+        return 0;
+    }
+    if (same_file(g_nm_list, cur)) return 1;
+    copy_file(cur, g_nm_list);
+    return 0;
+}
+
+/* 注入规则还在不在（内容没变 ≠ 规则还在） */
+static int nm_needs_inject(void)
+{
+    if (nm_bin() != 0) return 1;
+    if (f_size(g_nm_list) <= 0) return 1;
+    char rel[MAXPATH + 64] = "";
+    read_line(g_nm_list, rel, sizeof rel);
+    if (!rel[0] || strstr(rel, "..")) return 1;
+
+    char out[4096] = "";
+    char *av[] = { g_nm_path, "ls", NULL };
+    if (run_cmd(av, 10, out, sizeof out) != 0) return 1;
+    if (!out[0]) return 1;
+
+    char want[MAXPATH + 64];
+    snprintf(want, sizeof want, "/%s", rel);
+    if (strstr(out, want)) return 0;
+    return 1;
+}
+
+static void nm_purge(void)
+{
+    int alive = nm_health();
+    if (f_size(g_nm_list) > 0) {
+        FILE *f = fopen(g_nm_list, "r");
+        if (f) {
+            char rel[MAXPATH + 64];
+            while (fgets(rel, sizeof rel, f)) {
+                rel[strcspn(rel, "\r\n")] = 0;
+                if (!rel[0] || strstr(rel, "..")) continue;
+                /* 规则活在内核里，删源文件不会让它消失；必须逐条 nm del */
+                if (alive) {
+                    char mrel[MAXPATH + 64];
+                    snprintf(mrel, sizeof mrel, "/%s", rel);
+                    char *av[] = { g_nm_path, "del", mrel, NULL };
+                    run_cmd(av, 10, NULL, 0);
+                }
+                char p[MAXPATH + 96];
+                snprintf(p, sizeof p, "%s/%s", g_nm_root, rel);
+                unlink(p);
+            }
+            fclose(f);
+        }
+    }
+    unlink(g_nm_list);
+    log_msg("I", "mount", "已从 NoMount 撤下覆盖层");
+}
+
+/* nm.list 丢了但镜像目录还在：按镜像目录复原清单 */
+static int nm_adopt(void)
+{
+    if (!f_exists(g_nm_root)) return 0;
+    if (f_size(g_nm_list) > 0) return 0;
+
+    char cur[MAXPATH + 32];
+    snprintf(cur, sizeof cur, "%s/nm.cur", g_run);
+    mkdir_p(g_run);
+    FILE *o = fopen(cur, "w");
+    if (!o) return 0;
+
+    char stack[64][MAXPATH];
+    int sp = 0;
+    snprintf(stack[sp++], MAXPATH, "%s", g_nm_root);
+    int n = 0;
+    while (sp > 0) {
+        char dir[MAXPATH];
+        snprintf(dir, sizeof dir, "%s", stack[--sp]);
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *de;
+        while ((de = readdir(d))) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            char q[MAXPATH + 96];
+            snprintf(q, sizeof q, "%s/%s", dir, de->d_name);
+            struct stat st;
+            if (lstat(q, &st) != 0) continue;
+            if (S_ISDIR(st.st_mode)) {
+                if (sp < 64) snprintf(stack[sp++], MAXPATH, "%s", q);
+                continue;
+            }
+            const char *rel = q + strlen(g_nm_root);
+            while (*rel == '/') rel++;
+            if (!rel[0] || strstr(rel, "..")) continue;
+            fprintf(o, "%s\n", rel);
+            n++;
+        }
+        closedir(d);
+    }
+    fclose(o);
+    if (n == 0) return 0;
+    if (copy_file(cur, g_nm_list) != 0) return 0;
+    g_nm_ok = n;
+    log_msg("W", "mount", "nm.list 丢失，已按镜像目录复原 %d 条", n);
+    return 1;
+}
+
+/* --------------------------------------------------------------- 挂载状态 */
+
+static int mounts_root_ok(void)
+{
+    if (!f_exists(g_overrides)) return 0;
+    FILE *f = fopen("/proc/self/mountinfo", "r");
+    if (!f) return 0;
+    char line[1600];
+    size_t bl = strlen(g_overrides);
+    int hit = 0;
+    while (fgets(line, sizeof line, f)) {
+        /* 1 id 2 parent 3 maj:min 4 root 5 mountpoint */
+        char *p = line;
+        int col = 1;
+        while (*p && col < 4) {
+            while (*p && *p != ' ') p++;
+            while (*p == ' ') p++;
+            col++;
+        }
+        if (col == 4 && !strncmp(p, g_overrides, bl)) { hit = 1; break; }
+    }
+    fclose(f);
+    return hit;
+}
+
+static int mounted_mp(const char *mp)
+{
+    FILE *f = fopen("/proc/mounts", "r");
+    if (!f) return 0;
+    char line[1200];
+    int hit = 0;
+    while (fgets(line, sizeof line, f)) {
+        char *sp = strchr(line, ' ');
+        if (!sp) continue;
+        char *p = sp + 1;
+        char *e = strchr(p, ' ');
+        if (!e) continue;
+        *e = 0;
+        if (!strcmp(p, mp)) { hit = 1; break; }
+    }
+    fclose(f);
+    return hit;
+}
+
+/* 0=yes 1=partial 2=no */
+static int overrides_state(const char **why, int *hit, int *all)
+{
+    *why = "";
+    *hit = 0;
+    *all = 0;
+    if (g_c.overrides_off) { *why = "配置改写已关闭"; return 2; }
+
+    if (nm_active()) {
+        if (f_size(g_nm_list) > 0 && f_exists(g_nm_root)) {
+            *all = count_lines(g_nm_list);
+            *hit = *all;
+            *why = "元模块接管";
+            return 0;
+        }
+        int n = f_exists(g_nm_root) ? count_tree(g_nm_root) : -1;
+        *all = n > 0 ? n : 0;
+        if (!f_exists(g_nm_root))
+            *why = "NoMount 已启用，但镜像目录不存在（覆盖层没生成）";
+        else if (*all == 0)
+            *why = "NoMount 已启用，镜像目录为空且 nm.list 为空（覆盖层没生成）";
+        else
+            *why = "NoMount 已启用，镜像有文件但 nm.list 为空（清单丢了）";
+        return 2;
+    }
+
+    if (f_size(g_mounts) <= 0) { *why = "mounts.list 为空"; return 2; }
+    *all = count_lines(g_mounts);
+
+    FILE *f = fopen(g_mounts, "r");
+    if (f) {
+        char b[MAXPATH + 64];
+        while (fgets(b, sizeof b, f)) {
+            b[strcspn(b, "\r\n")] = 0;
+            if (!b[0]) continue;
+            if (mounted_mp(b)) (*hit)++;
+        }
+        fclose(f);
+    }
+    if (*all > 0 && *hit >= *all) { *why = "全部挂上"; return 0; }
+    if (*hit > 0) { *why = "部分挂载"; return 1; }
+    if (mounts_root_ok()) {
+        *why = "mounts.list 对不上，但 mountinfo 里有本模块的挂载源";
+        *hit = 1;
+        return 1;
+    }
+    *why = "没有本模块的挂载";
+    return 2;
+}
+
+/* --------------------------------------------------------------- 卸载覆盖层 */
+
+static void umount_module_mounts(void)
+{
+    FILE *f = fopen("/proc/self/mountinfo", "r");
+    if (!f) return;
+    char line[1600];
+    char mp[1024], root[1024];
+    while (fgets(line, sizeof line, f)) {
+        /* mountpoint 第 5 列，root 第 4 列 */
+        if (sscanf(line, "%*d %*d %*s %1023s %1023s", root, mp) != 2) continue;
+        const char *pre[2] = { g_moddir, g_backup };
+        for (int i = 0; i < 2; i++) {
+            if (!pre[i][0]) continue;
+            size_t l = strlen(pre[i]);
+            if (!strncmp(root, pre[i], l) && root[l] == '/') {
+                umount2(mp, MNT_DETACH);
+                break;
+            }
+        }
+    }
+    fclose(f);
+}
+
+static void umount_overrides(int purge)
+{
+    umount_module_mounts();
+
+    /* mounts.list 里的 + 覆盖层目录里每一个路径（只卸真的挂着的） */
+    char list[256][MAXPATH];
+    int n = 0;
+    FILE *f = fopen(g_mounts, "r");
+    if (f) {
+        char b[MAXPATH + 64];
+        while (fgets(b, sizeof b, f) && n < 256) {
+            b[strcspn(b, "\r\n")] = 0;
+            if (!b[0]) continue;
+            int dup = 0;
+            for (int i = 0; i < n; i++) if (!strcmp(list[i], b)) { dup = 1; break; }
+            if (!dup) snprintf(list[n++], MAXPATH, "%s", b);
+        }
+        fclose(f);
+    }
+    if (f_exists(g_overrides)) {
+        char stack[64][MAXPATH];
+        int sp = 0;
+        snprintf(stack[sp++], MAXPATH, "%s", g_overrides);
+        while (sp > 0) {
+            char dir[MAXPATH];
+            snprintf(dir, sizeof dir, "%s", stack[--sp]);
+            DIR *d = opendir(dir);
+            if (!d) continue;
+            struct dirent *de;
+            while ((de = readdir(d))) {
+                if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+                char q[MAXPATH + 96];
+                snprintf(q, sizeof q, "%s/%s", dir, de->d_name);
+                struct stat st;
+                if (lstat(q, &st) != 0) continue;
+                if (S_ISDIR(st.st_mode)) {
+                    if (sp < 64) snprintf(stack[sp++], MAXPATH, "%s", q);
+                    continue;
+                }
+                const char *rel = q + strlen(g_overrides);
+                while (*rel == '/') rel++;
+                char dst[MAXPATH + 160];
+                snprintf(dst, sizeof dst, "%s/%s", g_sys, rel);
+                if (mounted_mp(dst) && n < 256) {
+                    int dup = 0;
+                    for (int i = 0; i < n; i++) if (!strcmp(list[i], dst)) { dup = 1; break; }
+                    if (!dup) snprintf(list[n++], MAXPATH, "%s", dst);
+                }
+            }
+            closedir(d);
+        }
+    }
+
+    for (int i = 0; i < n; i++) {
+        if (!mounted_mp(list[i])) continue;
+        if (umount2(list[i], MNT_DETACH) != 0)
+            umount2(list[i], 0);
+    }
+
+    /* 复检：还挂着的写回清单，等下次重试 */
+    char left[4096] = "";
+    int ln = 0;
+    for (int i = 0; i < n; i++) {
+        if (!mounted_mp(list[i])) continue;
+        if (!ln) unlink(g_mounts);
+        FILE *o = fopen(g_mounts, "a");
+        if (o) { fprintf(o, "%s\n", list[i]); fclose(o); }
+        size_t l = strlen(left);
+        snprintf(left + l, sizeof left - l, "%s ", list[i]);
+        ln++;
+    }
+    if (ln) {
+        log_msg("W", "mount", "%d 条未卸净（%s），清单已保留待下次重试", ln, left);
+    } else {
+        unlink(g_mounts);
+        if (!nm_active()) log_msg("I", "mount", "配置覆盖已全部卸载");
+    }
+
+    if (purge) nm_purge();
+}
+
+/* --------------------------------------------------------------- 挂载 */
+
+static int mount_overrides(void)
+{
+    if (g_c.overrides_off) {
+        umount_overrides(0);
+        log_msg("I", "mount", "配置改写已关闭(overrides off)，不挂载");
+        return 0;
+    }
+    if (!f_exists(g_overrides)) return 1;
+
+    long total = ovr_count();
+
+    /* 产物为空时以前会一路落到 bind 分支，打一条「累计 0/0 条」——看起来像挂载成功 */
+    if (total == 0) {
+        unlink(g_mounts);
+        if (f_exists(g_built) || f_size(g_nm_list) > 0 || f_exists(g_nm_root)) {
+            if (ovr_rebuild_guard()) {
+                log_msg("W", "mount", "覆盖层产物为 0（%s 为空），重建覆盖层", g_overrides);
+                build_overrides();
+                total = ovr_count();
+            }
+        }
+        if (total == 0) {
+            if (nm_adopt()) {
+                if (nm_reload() == 0)
+                    log_msg("I", "mount", "覆盖层为空，沿用 NoMount 现有镜像 %d 个文件", g_nm_ok);
+                else
+                    log_msg("W", "mount", "沿用 NoMount 镜像失败（%s）", g_nm_why);
+                return 0;
+            }
+            log_msg("W", "mount", "没有可覆盖的配置（源文件缺失或本机无对应配置），温度伪装不受影响");
+            return 0;
+        }
+        log_msg("I", "mount", "覆盖层已重建，产物 %ld 个", total);
+    }
+
+    if (nm_active()) {
+        int r = nm_mirror();
+        if (r == 1) {
+            unlink(g_mounts);
+            if (nm_needs_inject()) {
+                if (nm_reload() == 0)
+                    log_msg("I", "mount", "NoMount 规则缺失，已补注入 %d 个文件，无挂载", g_nm_ok);
+                else
+                    log_msg("W", "mount", "NoMount 规则缺失且注入失败（%s）：面板能开就点一次「热加载」，面板卡住就重启手机", g_nm_why);
+            } else {
+                log_msg("I", "mount", "已交给 NoMount（内容原地更新，无挂载）");
+            }
+            return 0;
+        }
+        if (r == 0) {
+            unlink(g_mounts);
+            if (nm_reload() == 0)
+                log_msg("I", "mount", "已交给 NoMount 注入，%d 个文件，无挂载", g_nm_ok);
+            else
+                log_msg("W", "mount", "NoMount 注入失败（%s）：面板能开就点一次「热加载」，面板卡住就重启手机", g_nm_why);
+            return 0;
+        }
+        if (total > 0) log_msg("W", "mount", "NoMount 镜像写入失败，退回 bind mount");
+    }
+
+    if (mm_dir()) {
+        const char *mn = mm_name();
+        int r = nm_mirror();
+        if (r == 2) {
+            if (total > 0) log_msg("W", "mount", "%s 镜像写入失败，退回 bind mount", mn);
+        } else {
+            unlink(g_mounts);
+            log_msg("I", "mount", "已交给 %s，system/ 下 %d 个文件，开机挂载",
+                    mn, count_lines(g_nm_list));
+            return 0;
+        }
+    }
+
+    umount_overrides(0);
+    char chgfail[MAXPATH + 32];
+    snprintf(chgfail, sizeof chgfail, "%s/chcon.fail", g_run);
+    unlink(chgfail);
+
+    int nchg = 0, nmount = 0;
+    char stack[64][MAXPATH];
+    int sp = 0;
+    snprintf(stack[sp++], MAXPATH, "%s", g_overrides);
+    while (sp > 0) {
+        char dir[MAXPATH];
+        snprintf(dir, sizeof dir, "%s", stack[--sp]);
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *de;
+        while ((de = readdir(d))) {
+            if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+            char q[MAXPATH + 96];
+            snprintf(q, sizeof q, "%s/%s", dir, de->d_name);
+            struct stat st;
+            if (lstat(q, &st) != 0) continue;
+            if (S_ISDIR(st.st_mode)) {
+                if (sp < 64) snprintf(stack[sp++], MAXPATH, "%s", q);
+                continue;
+            }
+            const char *rel = q + strlen(g_overrides);
+            while (*rel == '/') rel++;
+            char dst[MAXPATH + 160];
+            snprintf(dst, sizeof dst, "%s/%s", g_sys, rel);
+            if (!f_exists(dst)) continue;
+            perm_copy(dst, q);
+            if (ctx_copy(dst, q) != 0) {
+                nchg++;
+                FILE *cf = fopen(chgfail, "a");
+                if (cf) { fprintf(cf, "%s\n", dst); fclose(cf); }
+            }
+            umount2(dst, MNT_DETACH);
+            if (mount(q, dst, NULL, MS_BIND, NULL) == 0) {
+                nmount++;
+                FILE *o = fopen(g_mounts, "a");
+                if (o) { fprintf(o, "%s\n", dst); fclose(o); }
+            } else {
+                log_msg("E", "mount", "挂载失败: %s", dst);
+            }
+        }
+        closedir(d);
+    }
+
+    int nu = count_uniq(g_mounts);
+    if (nchg > 0)
+        log_msg("W", "mount", "%d/%ld 个文件 chcon 失败（清单: %s）", nchg, total, chgfail);
+    log_msg("I", "mount", "配置覆盖已挂载，累计 %d/%ld 条", nu, total);
+    (void)nmount;
+    return 0;
+}
+
+/* 开机阶段没挂上时自动补一次，不必让用户去面板点「重挂」 */
+static void mount_watch(void)
+{
+    if (g_c.overrides_off) return;
+
+    /* 安全模式是 post-fs-data 的结论（连续开机没跑完，主动跳过挂载） */
+    char pf[MAXPATH + 32];
+    snprintf(pf, sizeof pf, "%s/phase.pfs", g_data);
+    FILE *f = fopen(pf, "r");
+    if (f) {
+        char b[256];
+        while (fgets(b, sizeof b, f)) {
+            if (strstr(b, "step=safe-mode")) { fclose(f); return; }
+        }
+        fclose(f);
+    }
+
+    char hold[MAXPATH + 32], stf[MAXPATH + 32];
+    snprintf(hold, sizeof hold, "%s/mw.hold", g_run);
+    if (f_exists(hold)) return;
+
+    const char *why = "";
+    int hit = 0, all = 0;
+    if (overrides_state(&why, &hit, &all) == 0) {
+        unlink(hold);
+        snprintf(stf, sizeof stf, "%s/mw.state", g_run);
+        unlink(stf);
+        return;
+    }
+
+    if (!f_exists(g_built) && f_size(g_nm_list) <= 0 && !f_exists(g_nm_root) &&
+        f_size(g_mounts) <= 0)
+        return;
+
+    snprintf(stf, sizeof stf, "%s/mw.state", g_run);
+    long last = 0, n = 0;
+    f = fopen(stf, "r");
+    if (f) {
+        if (fscanf(f, "%ld %ld", &last, &n) != 2) { last = 0; n = 0; }
+        fclose(f);
+    }
+    long now = up_ticks();
+    long gap;
+    switch (n) {
+    case 0: gap = 60; break;
+    case 1: gap = 180; break;
+    case 2: gap = 600; break;
+    default: return;
+    }
+    if (now - last < gap) return;
+
+    if (nm_active() && !nm_health()) {
+        /* 开机早期 NoMount 的 daemon 可能还没起来，一次不应答不能判死 */
+        if (now < 180) {
+            log_msg("I", "mount", "NoMount 尚未就绪（%s），稍后重试", g_nm_why);
+            return;
+        }
+        write_str(hold, "1\n");
+        log_msg("W", "mount", "NoMount 无响应（%s），已暂停自动补挂（本次开机不再重试）", g_nm_why);
+        return;
+    }
+
+    n++;
+    {
+        char b[64];
+        snprintf(b, sizeof b, "%ld %ld\n", now, n);
+        write_str(stf, b);
+    }
+    mount_overrides();
+    if (overrides_state(&why, &hit, &all) == 0) {
+        unlink(stf);
+        unlink(hold);
+        log_msg("I", "mount", "覆盖层已自动补挂（第 %ld 次尝试）", n);
+        sync_desc();
+    } else {
+        log_msg("W", "mount", "覆盖层仍未生效（%s），第 %ld 次尝试", why, n);
+    }
+}
+
+/* ------------------------------------------------------------ 覆盖层 applet */
+
+static int app_cfg(void)
+{
+    printf("生成目录  %s（%ld 个文件）\n", g_overrides, ovr_count());
+    printf("镜像目录  %s（%s）\n", g_nm_root, f_exists(g_nm_root) ? "存在" : "不存在");
+    printf("清单      nm.list %d 条 · mounts.list %d 条\n",
+           count_lines(g_nm_list), count_uniq(g_mounts));
+    if (f_exists(g_built)) {
+        char b[256] = "";
+        read_line(g_built, b, sizeof b);
+        printf("指纹      %s\n", b[0] ? b : "空");
+    } else {
+        printf("指纹      未生成\n");
+    }
+
+    const char *why = "";
+    int hit = 0, all = 0;
+    int st = overrides_state(&why, &hit, &all);
+    const char *name = st == 0 ? "全部生效" : st == 1 ? "部分生效" : "未生效";
+    printf("状态      %s（%s", name, why);
+    if (all > 0) printf("，%d/%d", hit, all);
+    printf("）\n");
+
+    if (nm_active()) {
+        if (nm_bin() == 0)
+            printf("NoMount   %s（%s）\n", g_nm_path, nm_health() ? "应答正常" : "无响应");
+        else
+            printf("NoMount   在位，但找不到 nm 命令\n");
+    } else if (mm_dir()) {
+        printf("元模块    %s\n", mm_name());
+    } else {
+        printf("元模块    没有（走 bind mount）\n");
+    }
+    printf("备份      %s\n", g_backup);
+    return 0;
+}
+
+static int app_mount_cmd(void)
+{
+    mount_overrides();
+    const char *why = "";
+    int hit = 0, all = 0;
+    int st = overrides_state(&why, &hit, &all);
+    printf("%s（%s）\n", st == 0 ? "已生效" : st == 1 ? "部分生效" : "未生效", why);
+    return st == 0 ? 0 : 1;
+}
+
+static int app_umount_cmd(void)
+{
+    umount_overrides(1);
+    printf("已卸载并撤下注入\n");
+    return 0;
+}
+
+static int app_rebuild_cmd(void)
+{
+    umount_overrides(0);
+    build_overrides();
+    mount_overrides();
+    const char *why = "";
+    int hit = 0, all = 0;
+    int st = overrides_state(&why, &hit, &all);
+    printf("%s（%s，产物 %ld 个）\n",
+           st == 0 ? "已生效" : st == 1 ? "部分生效" : "未生效", why, ovr_count());
+    return st == 0 ? 0 : 1;
+}
+
+static int app_ovr(int argc, char **argv)
+{
+    const char *v = argc > 2 ? argv[2] : "";
+    if (!strcmp(v, "on") || !strcmp(v, "1")) {
+        state_set("overrides_off", "0");
+        state_set("overrides_manual", "1");
+        g_c.overrides_off = 0;
+        build_overrides();
+        mount_overrides();
+        printf("配置改写 -> 开启（已重新生成并挂载）\n");
+        return 0;
+    }
+    if (!strcmp(v, "off") || !strcmp(v, "0")) {
+        state_set("overrides_off", "1");
+        state_set("overrides_manual", "1");
+        g_c.overrides_off = 1;
+        umount_overrides(0);
+        printf("配置改写 -> 关闭（覆盖层已卸下，温度伪装照常）\n");
+        return 0;
+    }
+    printf("用法: ovr on|off\n");
+    return 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *d = getenv("SD_DATA");
@@ -4231,6 +6083,11 @@ int main(int argc, char **argv)
             return 0;
         }
         if (!strcmp(argv[1], "check")) { app_check(); return 0; }
+        if (!strcmp(argv[1], "cfg")) return app_cfg();
+        if (!strcmp(argv[1], "mount")) return app_mount_cmd();
+        if (!strcmp(argv[1], "umount")) return app_umount_cmd();
+        if (!strcmp(argv[1], "rebuild")) return app_rebuild_cmd();
+        if (!strcmp(argv[1], "ovr")) return app_ovr(argc, argv);
         if (!strcmp(argv[1], "status")) { app_status(); return 0; }
         if (!strcmp(argv[1], "ufcs")) return app_ufcs();
         if (!strcmp(argv[1], "get")) return app_get(argc, argv);
@@ -4328,6 +6185,14 @@ int main(int argc, char **argv)
     curr_prepare();
     zones_scan();
     sync_desc();
+    /* 开机编排：全新安装（没有指纹、没有产物、也没有注入）时才生成，其余情况
+     * 只做挂载/补注入。避免守护重启把用户/元模块现有的覆盖层当成「过期」重建。 */
+    if (!g_c.overrides_off) {
+        if (!f_exists(g_built) && ovr_count() == 0 && f_size(g_nm_list) <= 0 &&
+            !f_exists(g_nm_root))
+            build_overrides();
+        mount_overrides();
+    }
     log_msg("I", "daemon", "qcmon %s 启动：tick=%ds mode=%s", VER, g_c.tick, g_c.temp_mode);
     if (g_c.log_level >= 1) log_env();
 
