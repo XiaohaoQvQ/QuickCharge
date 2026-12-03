@@ -649,6 +649,38 @@ has "MTK：候选数 15" "charge nodes=3/15" "$L"
 # 平台判定写在 [env] 里，日志能自己解释这 15 个是怎么来的
 has "MTK：平台判定有依据" "soc=?(mtk)" "$L"
 
+echo "[22] CLI：status / get / set / log（action.sh 的 C 版）"
+setup
+state static 25
+printf '%s %s\n' "$(cut -d' ' -f1 "$ROOT/proc/uptime" | cut -d. -f1)" "$$" >"$BASE/data/run/hb"
+sleep 60 & CLIPID=$!
+printf '%s\n' "$CLIPID" >"$BASE/data/run/daemon.pid"
+
+run status >"$BASE/st.out" 2>&1
+has "status 模式行" "模式      static · 恒定 25℃" "$BASE/st.out"
+has "status 固定伪装行" "固定伪装  核心 off   非核心 off" "$BASE/st.out"
+has "status 温度哨兵行" "温度哨兵  thermal_zone0 34℃  \[live\]" "$BASE/st.out"
+has "status 守护行" "运行中 pid=$CLIPID（0 秒前心跳）" "$BASE/st.out"
+has "status 诊断日志行" "诊断日志  开启（详细）" "$BASE/st.out"
+
+run get temp_mode >"$BASE/g.out" 2>&1
+chk "get 读回原值" "$(cat "$BASE/g.out")" "static"
+run set temp_mode charge >"$BASE/s.out" 2>&1
+chk "set 落盘" "$(grep '^temp_mode=' "$BASE/data/state.conf")" "temp_mode=charge"
+run get temp_mode >"$BASE/g.out" 2>&1
+chk "get 读到新值" "$(cat "$BASE/g.out")" "charge"
+run set Bad-Key 1 >"$BASE/s.out" 2>&1
+has "set 拒绝非法键名" "键名只能是小写字母和下划线" "$BASE/s.out"
+
+printf '======== 1 | boot |\n[2026-01-01 00:00:00] I [boot] a\n[2026-01-01 00:00:01] E [boot] b\n' >"$BASE/data/log.txt"
+run log e >"$BASE/l.out" 2>&1
+chk "log e 只留 E 行" "$(wc -l <"$BASE/l.out" | tr -d ' ')" "1"
+run log boot >"$BASE/l.out" 2>&1
+has "log boot 取段头之后" "I \[boot\] a" "$BASE/l.out"
+run log 1 >"$BASE/l.out" 2>&1
+chk "log 1 只取最后一行" "$(wc -l <"$BASE/l.out" | tr -d ' ')" "1"
+kill "$CLIPID" 2>/dev/null
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]
