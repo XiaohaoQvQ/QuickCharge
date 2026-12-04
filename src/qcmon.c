@@ -968,8 +968,25 @@ static void shell_emul(int celsius)
     }
 
     if (celsius == 0) g_emul_ok = 1;
-    else if (n > 0 || ps > 0) g_emul_ok = 1;
-    else {
+    else if (n > 0 || ps > 0) {
+        g_emul_ok = 1;
+        /* 写进去不等于生效：回读一次壳温，差超过 2℃ 说明被别的写者盖掉或
+         * 节点没接受。只记 D 级，不改 g_emul_ok —— 有的机型 temp 更新有延迟，
+         * 拿它当失败判据会误报「写入失败」。 */
+        int mx = -1000;
+        for (int i = 0; i < g_zn; i++) {
+            if (g_z[i].cls != C_SHELL) continue;
+            int t = zone_temp(&g_z[i]);
+            if (t > mx) mx = t;
+        }
+        if (mx > -100) {
+            int d = mx - celsius;
+            if (d < 0) d = -d;
+            if (d > 2)
+                log_msg("D", "thermal", "壳温回读 %d℃ 与目标 %d℃ 差 %d℃，模拟可能没生效",
+                        mx, celsius, d);
+        }
+    } else {
         g_emul_ok = 0;
         log_msg("W", "thermal", "壳温节点不可写（无 emul_temp 或权限被拒），目标 %d℃", celsius);
     }
