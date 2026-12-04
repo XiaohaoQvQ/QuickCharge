@@ -345,10 +345,12 @@ static int parse_i(const char *v, int def)
 /* 只读 state.conf 里仍在用的键，删掉的键（wall/aggr/curr_max 等）出现也不认 */
 static void conf_load(void)
 {
+    /* 先回到默认值，再按文件覆盖：state.conf 被删掉（卸载/换包）时不能留着
+     * 上一份配置，否则残留的守护会继续按旧值伪装。 */
+    conf_defaults();
     FILE *f = fopen(g_state, "r");
     if (!f) return;
     char line[MAXLINE];
-    conf_defaults();
     while (fgets(line, sizeof line, f)) {
         char *p = line;
         while (*p == ' ' || *p == '\t') p++;
@@ -396,11 +398,23 @@ static void conf_load(void)
 /* 只改一行，其余保留。用于 batt_spoof 自行关闭等场景 */
 static int state_set(const char *k, const char *v)
 {
-    char buf[8192], out[8192], tmp[340];
+    char tmp[340];
+    struct stat sb;
+    size_t cap = 8192;
+
+    /* 按现有文件大小分配：以前固定 8KB，state.conf 超过就静默截断丢行。
+     * 上限 256KB——再大说明文件已经坏了，读这么多也够把键找出来。 */
+    if (stat(g_state, &sb) == 0 && sb.st_size > 0) cap = (size_t)sb.st_size + 4096;
+    if (cap < 8192) cap = 8192;
+    if (cap > 262144) cap = 262144;
+
+    char *buf = malloc(cap), *out = malloc(cap);
+    if (!buf || !out) { free(buf); free(out); return -1; }
+
     int fd = open(g_state, O_RDONLY | O_CLOEXEC);
     ssize_t r = 0;
     if (fd >= 0) {
-        r = read(fd, buf, sizeof buf - 1);
+        r = read(fd, buf, cap - 1);
         close(fd);
         if (r < 0) r = 0;
     }
@@ -419,21 +433,24 @@ static int state_set(const char *k, const char *v)
         tmpk[kl] = 0;
         int w = (kl < len && !strcmp(tmpk, k));
         if (w) {
-            o += snprintf(out + o, sizeof out - o, "%s=%s\n", k, v);
+            o += snprintf(out + o, cap - o, "%s=%s\n", k, v);
             found = 1;
-        } else {
-            if (o + len < sizeof out) { memcpy(out + o, p, len); o += len; }
+        } else if (o + len < cap) {
+            memcpy(out + o, p, len);
+            o += len;
         }
         if (!nl) break;
         p = nl + 1;
     }
-    if (!found) o += snprintf(out + o, sizeof out - o, "%s=%s\n", k, v);
+    if (!found) o += snprintf(out + o, cap - o, "%s=%s\n", k, v);
     out[o] = 0;
 
+    int rc = -1;
     snprintf(tmp, sizeof tmp, "%s.t.%d", g_state, (int)getpid());
-    if (write_str(tmp, out) < 0) return -1;
-    if (rename(tmp, g_state) < 0) { unlink(tmp); return -1; }
-    return 0;
+    if (write_str(tmp, out) == 0 && rename(tmp, g_state) == 0) rc = 0;
+    else unlink(tmp);
+    free(buf); free(out);
+    return rc;
 }
 
 /* ------------------------------------------------------------------ 温区 */
@@ -893,6 +910,28 @@ static int g_emul_last = -1;
 
 static void shell_emul_reset(void) { g_emul_last = -1; }
 
+/* /proc/shell-temp 的格式：idx（0 1234）/ name（shell_front:1234）/ plain（1234）。
+ * 三种都是真机见过的；写错格式等于没写，而外壳只看「写成功」会报假绿。
+ * 探测一次后缓存；文件不存在时保留 -1，下次再试。 */
+static int g_shell_fmt = -1;
+static void shell_fmt_detect(void)
+{
+    if (g_shell_fmt >= 0) return;
+    FILE *f = fopen(g_shellproc, "r");
+    if (!f) return;
+    char b[128] = "";
+    if (!fgets(b, sizeof b, f)) { fclose(f); g_shell_fmt = 0; return; }
+    fclose(f);
+    if (strchr(b, ':')) { g_shell_fmt = 1; return; }
+    char *p = b;
+    while (*p && !isdigit((unsigned char)*p)) p++;
+    char *q = p;
+    while (isdigit((unsigned char)*q)) q++;
+    if (q > p && *q && isspace((unsigned char)*q)) g_shell_fmt = 0;
+    else if (q > p) g_shell_fmt = 2;
+    else g_shell_fmt = 0;
+}
+
 static void shell_emul(int celsius)
 {
     if (celsius == g_emul_last) return;
@@ -912,11 +951,20 @@ static void shell_emul(int celsius)
      * 写 0 会被读成 0℃，插电头几秒进低温保护（锁 5V/500mA）。关闭时干脆不写，
      * 交还驱动自己更新；写死 30℃ 又会让节点永久停在假值。 */
     if (celsius != 0 && access(g_shellproc, W_OK) == 0) {
-        for (int t = 0; t <= 9; t++) {
-            char b[32];
-            snprintf(b, sizeof b, "%d %d\n", t, ms);
-            if (write_str(g_shellproc, b) == 0) ps = 1;
+        shell_fmt_detect();
+        char b[256];
+        size_t o = 0;
+        if (g_shell_fmt == 1) {
+            snprintf(b, sizeof b, "shell_front:%d\nshell_frame:%d\nshell_back:%d\n",
+                     ms, ms, ms);
+        } else if (g_shell_fmt == 2) {
+            snprintf(b, sizeof b, "%d\n", ms);
+        } else {
+            /* 一次写完：逐条重定向到普通文件时后一条会截断前一条，只剩最后一行 */
+            for (int t = 0; t <= 9; t++)
+                o += snprintf(b + o, sizeof b - o, "%d %d\n", t, ms);
         }
+        if (write_str(g_shellproc, b) == 0) ps = 1;
     }
 
     if (celsius == 0) g_emul_ok = 1;
@@ -929,9 +977,9 @@ static void shell_emul(int celsius)
 
 /* ------------------------------------------------------------------ 电流墙 */
 
-/* 候选表：基础 8 个 + MTK 5 个 = 13。12 会静默截掉最后一个（mtk-battery），
- * 而 shell 侧是 10+5=15 —— 两边数量对不上时，日志没法互相印证。 */
-#define MAXCURR 16
+/* 候选表：MTK 5 + 电池侧 9 + oplus 5 + virtual 3 = 22（非 MTK 17）。
+ * 以前 16 够用，是因为漏了 bcc 系；补上之后必须扩容，否则静默截尾。 */
+#define MAXCURR 24
 static char g_curr_nodes[MAXCURR][MAXPATH];
 static int g_curr_n = 0;
 static int g_curr_ex = -1;      /* 上一次数到的存在个数，-1 = 还没数过 */
@@ -981,31 +1029,11 @@ static void curr_prepare(void)
         }
     }
     if (g_curr_n) return;
-    const char *base[] = {
-        "battery/constant_charge_current_max",
-        "battery/constant_charge_current",
-        "battery/current_max",
-        "main/constant_charge_current_max",
-        "bms/current_max",
-        "usb/current_max",
-        NULL
-    };
-    for (int i = 0; base[i] && g_curr_n < MAXCURR - 7; i++)
-        snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s/%s", g_ps, base[i]);
-    {
-        char p[MAXPATH];
-        snprintf(p, sizeof p, "%s/chg_current_max", g_oplus);
-        snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", p);
-        snprintf(p, sizeof p, "%s/current_max", g_oplus);
-        snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", p);
-        /* 与 shell 的候选表同序：oplus_chg 走 class 链接与 virtual 实名两条路径，
-         * 少这两条时 C 侧永远比 shell 少 2 个候选，两份日志的 x/y 对不上。 */
-        snprintf(g_curr_nodes[g_curr_n++], MAXPATH,
-                 "/sys/devices/virtual/oplus_chg/battery/chg_current_max");
-        snprintf(g_curr_nodes[g_curr_n++], MAXPATH,
-                 "/sys/devices/virtual/oplus_chg/battery/current_max");
-    }
     snprintf(g_curr_plat, sizeof g_curr_plat, "%s", g_plat);
+
+    /* 顺序即优先级，与 shell 的 _sd_curr_prepare 逐条对齐：MTK 输入侧在最前，
+     * 其次电池侧（含 bcc 系），最后 oplus_chg 的 class 链接与 virtual 实名。
+     * ColorOS 15/16 的 FCC 落在 bcc_max 上，漏了它亮屏快充会直接判「不支持」。 */
     if (!strcmp(g_plat, "mtk")) {
         const char *mtk[] = {
             "battery/input_current_limit",
@@ -1017,6 +1045,37 @@ static void curr_prepare(void)
         };
         for (int i = 0; mtk[i] && g_curr_n < MAXCURR; i++)
             snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s/%s", g_ps, mtk[i]);
+    }
+    const char *base[] = {
+        "battery/constant_charge_current_max",
+        "battery/constant_charge_current",
+        "battery/bcc_current",
+        "battery/bcc_max",
+        "battery/charge_control_limit",
+        "battery/current_max",
+        "main/constant_charge_current_max",
+        "bms/current_max",
+        "usb/current_max",
+        NULL
+    };
+    for (int i = 0; base[i] && g_curr_n < MAXCURR; i++)
+        snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s/%s", g_ps, base[i]);
+    {
+        const char *op[] = { "bcc_current", "bcc_max", "normal_current_now",
+                             "chg_current_max", "current_max", NULL };
+        char p[MAXPATH + 32];
+        for (int i = 0; op[i] && g_curr_n < MAXCURR; i++) {
+            snprintf(p, sizeof p, "%s/%s", g_oplus, op[i]);
+            snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", p);
+        }
+        const char *vir[] = {
+            "/sys/devices/virtual/oplus_chg/battery/bcc_current",
+            "/sys/devices/virtual/oplus_chg/battery/chg_current_max",
+            "/sys/devices/virtual/oplus_chg/battery/current_max",
+            NULL
+        };
+        for (int i = 0; vir[i] && g_curr_n < MAXCURR; i++)
+            snprintf(g_curr_nodes[g_curr_n++], MAXPATH, "%s", vir[i]);
     }
 }
 
@@ -1065,7 +1124,8 @@ static int scr_is_input(const char *p)
 static int scr_fcc_node(char *out, size_t n)
 {
     curr_prepare();
-    const char *pref[] = { "constant_charge_current_max", "battery/current_max",
+    const char *pref[] = { "constant_charge_current_max", "bcc_current", "bcc_max",
+                           "normal_current_now", "battery/current_max",
                            "chg_current_max", NULL };
     for (int p = 0; pref[p]; p++) {
         for (int i = 0; i < g_curr_n; i++) {
@@ -1104,7 +1164,9 @@ static void scr_learn(void)
     int v = 0;
     if (scr_fcc_node(fcc, sizeof fcc) < 0) return;
     if (scr_read_ma(fcc, &v) < 0) return;
-    if (v < 500) return;
+    /* 与 shell 的 sd_scr_learn 2500 对齐：低于 2.5A 多半是驱动已经压过流，
+     * 学成基准会让亮屏接管一路按低值写，越提越低。 */
+    if (v < 2500) return;
     if (v > 12000) v = 12000;
 
     int old = 0;
@@ -1502,7 +1564,9 @@ static void cool_tick(void)
 
     if (cur == g_cool_logged) return;
     if (cur > 0) {
-        log_msg("I", "charge", "cool_down=%d（亮屏降流档位）", cur);
+        int bt = batt_temp_ps();
+        log_msg("I", "charge", "cool_down=%d（亮屏降流档位，电池 %d℃ 壳温 %s）",
+                cur, bt >= 0 ? bt : -1, g_tl_out[0] ? g_tl_out : "-");
     } else {
         log_msg("I", "charge", "cool_down=0（当前没被降流）");
     }
@@ -1999,7 +2063,12 @@ static int screen_sample(void)
         if (x > max) max = x;
     }
     if (max >= 0) return max > 0 ? 1 : 0;
-    if (g_fb_blank >= 0) return g_fb_blank;   /* blank 文件里 0 才是亮 */
+    if (g_fb_blank >= 0 && g_fb[0]) {
+        /* 路径已定位，但值必须每拍重读：以前直接返回缓存，只有 fb_blank 的机型
+         * 第一次判暗之后就永远醒不过来。blank 文件里 0 才是亮。 */
+        if (read_int(g_fb, &v) == 0) { g_fb_blank = v == 0 ? 1 : 0; return g_fb_blank; }
+        return g_fb_blank;
+    }
     {
         static const char *fb_rel[] = {
             "/sys/class/graphics/fb0/blank",
@@ -2044,6 +2113,10 @@ static void batt_sp_off(void)
 
 static void batt_sp_guard(void)
 {
+    /* charge 模式由 charge_batt_spoof 自己管电池温区（真到 42℃ 交还原厂），
+     * 这里再插一手会把它写的目标覆盖成手动值。 */
+    if (!strcmp(g_c.temp_mode, "charge")) return;
+
     int want = g_c.batt_spoof;
     if (want <= 0) {
         if (g_batt_sp_on) batt_sp_off();
@@ -2057,6 +2130,49 @@ static void batt_sp_guard(void)
     if (spoof_apply(SC_BATT, want, 1) == 0) {
         g_batt_sp_last = want;
         g_batt_sp_on = 1;
+    }
+}
+
+/* 充电时的电池温区：压到 min(壳温目标, 34)。
+ * cool_down 的触发源是电池温区，驱动只在屏幕状态变化时重算档位；电池看起来
+ * 一直是 44℃，亮屏那一下必然被压。这里压住源头，比事后写 cool_down 更省事。
+ * 真到 42℃ 就交还原厂——那说明确实该降流，替它解降流只会更热。 */
+#define BATT_SPOOF_MAX  34
+#define BATT_SPOOF_STOP 42
+
+static void charge_batt_spoof(int shell_out)
+{
+    int real = batt_temp_ps();
+
+    if (real < 0) {
+        if (g_batt_sp_on) batt_sp_off();
+        return;
+    }
+    if (real >= BATT_SPOOF_STOP) {
+        if (g_batt_sp_on) {
+            batt_sp_off();
+            log_msg("W", "charge",
+                    "电池真实温度 %d℃ ≥ %d℃，撤销电池温区伪装（交还原厂）",
+                    real, BATT_SPOOF_STOP);
+        }
+        return;
+    }
+
+    int tgt = shell_out < BATT_SPOOF_MAX ? shell_out : BATT_SPOOF_MAX;
+    if (tgt < 20) tgt = 20;
+
+    /* 本来就比目标凉：不压，也别把值往上写（那会变成加热） */
+    if (real <= tgt) {
+        if (g_batt_sp_on) batt_sp_off();
+        return;
+    }
+    if (g_batt_sp_on && tgt == g_batt_sp_last) return;
+
+    if (spoof_apply(SC_BATT, tgt, 1) == 0) {
+        g_batt_sp_last = tgt;
+        g_batt_sp_on = 1;
+        log_msg("I", "charge", "电池温区伪装 %d℃ → %d℃（cool_down 的触发源）",
+                real, tgt);
     }
 }
 
@@ -2145,7 +2261,9 @@ static void charge_tick(void)
         return;
     }
     /* 不设电量阈值：插着电就一直伪装，充到 100% 也不再交还 */
-    shell_emul(shell_target());
+    int out = shell_target();
+    shell_emul(out);
+    charge_batt_spoof(out);
 }
 
 /* ------------------------------------------------------------------ 高刷 */
@@ -2706,6 +2824,7 @@ static int loop_once(int *mode_changed)
             apply_core_nc(g_tick_n % 40 == 0);
         } else {
             shell_emul(0);
+            if (g_batt_sp_on) batt_sp_off();
             if (g_spoof_ok[SC_CORE] || g_spoof_ok[SC_NONCORE]) {
                 spoof_clear_scope(SC_CORE);
                 spoof_clear_scope(SC_NONCORE);
@@ -3392,7 +3511,7 @@ static int uf_charging(void)
     batt_status(st, sizeof st);
     if (strstr(st, "Charging") || !strcmp(st, "Full")) return 1;
     long i = chg_current();
-    if (i <= -300) return 1;   /* chg_current 单位 mA */
+    if (i <= -300000) return 1;   /* chg_current 单位 µA，-300mA 才算在充 */
     return 0;
 }
 
@@ -3611,7 +3730,7 @@ static void pwr_drop_watch(void)
 
     batt_status(st, sizeof st);
     if (strstr(st, "Charging") || !strcmp(st, "Full")) chg = 1;
-    else if (ibat <= -300) chg = 1;   /* 插电头两秒 status 还没翻过来 */
+    else if (ibat <= -300000) chg = 1;   /* 插电头两秒 status 还没翻过来（µA） */
 
     if (!chg) {
         g_pwr_stmiss++;
@@ -3710,7 +3829,9 @@ static int ovp_mv(void)
     if (ps_num("voltage_now", &v) != 0 || v <= 0) return -1;
     v = uv_norm(v) / 1000;
     if (v < 3000) return -1;
-    if (v > 6000) {
+    /* 单芯不可能到 6V：>=6000 一定整包。以前写 >6000，双芯恰好报 6000 时
+     * 会按单芯比，直接误触红线。 */
+    if (v >= 6000) {
         int n = cells_count();
         if (n >= 2) v /= n;
     }
@@ -4019,6 +4140,16 @@ static long f_num(const char *p, long def)
 }
 
 static int pid_alive(long pid) { return pid > 1 && kill((pid_t)pid, 0) == 0; }
+
+/* 模块目录被移走（手动 rm -rf、管理器强删）时守护自己退出。
+ * 只看 module.prop：bin/qcmon 在升级瞬间可能短暂缺失，拿它当判据会误退。 */
+static int mod_present(void)
+{
+    char p[MAXPATH + 32];
+    if (!g_moddir[0] || !f_exists(g_moddir)) return 0;
+    snprintf(p, sizeof p, "%s/module.prop", g_moddir);
+    return f_exists(p);
+}
 
 static long daemon_pid(void)
 {
@@ -6523,6 +6654,29 @@ static void hz_apply_settings(int v)
     if (system(c) < 0) { /* settings 不存在 */ }
 }
 
+/* 系统会在开机/切换省电模式时把 peak/min 重置回默认值，只写一次不够。
+ * 与 shell 的 sd_hz_boot 对齐：目标没变就不动，变了补写并留痕。 */
+static void hz_boot(void)
+{
+    if (!g_c.hz[0] || !strcmp(g_c.hz, "off")) return;
+    char *e = NULL;
+    long want = strtol(g_c.hz, &e, 10);
+    if (e == g_c.hz || *e || want < 60 || want > 185) return;
+
+    char cur[64] = "";
+    if (cmd_capture("settings get system peak_refresh_rate 2>/dev/null", cur, sizeof cur) < 0)
+        return;
+    char *q = cur;
+    while (*q == ' ' || *q == '\n' || *q == '\r') q++;
+    if (atoi(q) == (int)want) {
+        if (g_c.hz_hard) hz_mcfr_on();
+        return;
+    }
+    hz_apply_settings((int)want);
+    if (g_c.hz_hard) hz_mcfr_on();
+    log_msg("I", "boot", "刷新率被系统重置，已补写 %ldHz", want);
+}
+
 static void hz_clear_settings(void)
 {
     if (system("settings delete system peak_refresh_rate 2>/dev/null") < 0) { }
@@ -8050,8 +8204,10 @@ int main(int argc, char **argv)
     sa.sa_handler = on_term;
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
-    sigaction(SIGHUP, &sa, NULL);
+    /* daemon_kick 用 SIGHUP 通知守卫重载；注册成 on_term 时，每次改设置都会
+     * 把守护杀掉并走 restore_all，用户看到的是「设完温度立刻变回真实值」。 */
     sa.sa_handler = on_usr1;
+    sigaction(SIGHUP, &sa, NULL);
     sigaction(SIGUSR1, &sa, NULL);   /* action.sh 每改一次配置都会发，不能让它退出 */
 
     conf_load();
@@ -8082,8 +8238,13 @@ int main(int argc, char **argv)
         log_msg("I", "daemon", "代码指纹 %s-%s", VER, fp);
     }
     if (g_c.log_level >= 1) log_env();
+    hz_boot();
 
     while (!g_stop) {
+        if (!mod_present()) {
+            log_msg("I", "daemon", "模块目录已移除，守护退出");
+            break;
+        }
         int changed = 0;
         int sec = loop_once(&changed);
         if (changed) sync_desc();

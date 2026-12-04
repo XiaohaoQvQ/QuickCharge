@@ -226,7 +226,7 @@
   <div class="switch" id="battSpHint" style="margin-top:2px">按此值上报；不按真实温度撤销</div>
 
   <div class="row" style="margin-top:22px"><label>CPU 伪装</label><span class="val" id="cpuNow">—</span></div>
-  <div class="rw"><input type="range" id="coreT" min="20" max="70" step="1" value="45"></div>
+  <div class="rw"><input type="range" id="coreT" min="20" max="100" step="1" value="45"></div>
   <div class="switch" style="margin-top:2px">
     <input type="checkbox" id="coreOff"><label for="coreOff">关闭伪装（交回真实温度）</label>
   </div>
@@ -304,6 +304,9 @@
   var pwr = [];
   var pwrTimer = null;
   var pwrBusy = false;
+  /* 伪装关掉之后再打开，滑块要回到上一次的值，不能弹回 30/45 */
+  var lastBatt = 30;
+  var lastCore = 45;
   var CAND = ["/data/adb/modules/quickcharge", "/data/adb/modules_update/quickcharge"];
   var QUN_URL = "https://qun.qq.com/universal-share/share?ac=1&authKey=sxretTuuUbT6DSq6WUsRcAhqpzEtEmLd" +
     "UgjcJW5EFkih769NPI7mFOtBWBsiLb56&busi_data=eyJncm91cENvZGUiOiIxMDAzNDgxNjYwIiwidG9rZW4" +
@@ -470,11 +473,11 @@
       });
       return;
     }
-    callName("echo qcprobe1", 1500, function (r1) {
+    callName("echo qcprobe1", 3000, function (r1) {
       if (r1.code === 0 && r1.out.indexOf("qcprobe1") >= 0) { CALL = "name"; cb(true); return; }
-      callFn("echo qcprobe2", 1500, function (r2) {
+      callFn("echo qcprobe2", 3000, function (r2) {
         if (r2.code === 0 && r2.out.indexOf("qcprobe2") >= 0) { CALL = "fn"; cb(true); return; }
-        callSync("echo qcprobe3", 1500, function (r3) {
+        callSync("echo qcprobe3", 3000, function (r3) {
           if (r3.code === 0 && r3.out.indexOf("qcprobe3") >= 0) { CALL = "sync"; cb(true); return; }
           CALL = ""; cb(false);
         });
@@ -596,16 +599,16 @@
   function summary(d) {
     var r = (d.real === null || d.real === undefined) ? null : d.real;
     if (!d.daemon) return "守护未运行";
-    if (d.mode === "off") return r === null ? "未改写" : "未改写 · 真实 <b>" + r + "℃</b>";
+    if (d.mode === "off") return r === null ? "未改写" : "未改写 · 真实 " + r + "℃";
     if (d.mode === "charge" && !d.charging) return "待机中 · 插电后接管";
     if (rewritten(d)) {
       if (d.emul_ok === 0) return "写入失败 · 系统仍读真实温度";
-      return "系统看到 <b>" + d.target + "℃</b>" +
+      return "系统看到 " + d.target + "℃" +
         (r === null ? "" : " · 真实 " + r + "℃");
     }
     if (r === null)
-      return "读不到真实温度" + (d.real_why ? " · <b>" + d.real_why + "</b>" : "");
-    return "未改写 · 真实 <b>" + r + "℃</b>";
+      return "读不到真实温度" + (d.real_why ? " · " + d.real_why : "");
+    return "未改写 · 真实 " + r + "℃";
   }
   function render(d) {
     $("ver").textContent = "v" + (d.version || "—");
@@ -647,7 +650,9 @@
     $("dmSrc").textContent = d.daemon
       ? (d.daemon_age >= 0 ? d.daemon_age + "s 前心跳" : "pid 存活")
       : "点下面重启";
-    $("sum").innerHTML = summary(d);
+    /* 纯文本：real_why 目前是后端静态串，但放进 innerHTML 等于给它留了个
+     * 后门——哪天后端拼进设备名或节点路径就是一个 XSS。 */
+    $("sum").textContent = summary(d);
     $("safety").style.display = d.safety ? "block" : "none";
     eachChild($("modeSeg"), function (b) {
       b.className = b.getAttribute("data-mode") === d.mode ? "on" : "";
@@ -681,7 +686,8 @@
               ? "已检测到 " + prName + "，握手中；接通后自动接管"
               : "当前协议 " + prName + "，不写入；换 UFCS / PPS 充电器才生效"));
     var bsp = (d.batt_spoof && d.batt_spoof !== "off") ? Number(d.batt_spoof) : 0;
-    if (rngPush("battSp", bsp > 0 ? bsp : 30)) {
+    if (bsp > 0) lastBatt = bsp;
+    if (rngPush("battSp", bsp > 0 ? bsp : lastBatt)) {
       $("battSpV").textContent = bsp > 0 ? bsp + "℃" : "关";
     }
     $("battSpOff").checked = !(bsp > 0);
@@ -705,7 +711,8 @@
     if (d.unlock === true) xp.push("阶梯已解锁");
     if (ct > 0) xp.push("CPU " + ct + "℃");
     $("sumExtreme").textContent = xp.length ? xp.join(" · ") : "安全边界未动";
-    rngPush("coreT", ct > 0 ? ct : 45);
+    if (ct > 0) lastCore = ct;
+    rngPush("coreT", ct > 0 ? ct : lastCore);
     $("coreOff").checked = !(ct > 0);
     $("coreT").disabled = !(ct > 0);
     $("cpuNow").textContent = ct > 0 ? "上报 " + ct + "℃" : "未伪装";
@@ -714,23 +721,39 @@
         + "设得越低，系统越不当回事，但真实发热不会跟着降。"
       : "未伪装：系统读到的是真实温度。";
     hzSup = hzParse(d.hz_list);
-    var hi = (!d.hz || d.hz === "off") ? 0 : HZ_STEPS.indexOf(Number(d.hz));
+    /* 后端允许 60~185 任意整数，滑块只有六档。设了 60/96 这类档位时
+     * indexOf 返回 -1，以前兜底成 0 → 面板显示「不调节」，实际锁着，
+     * 复选框还被禁用，用户没有任何纠正入口。这里把原值单独显示。 */
+    var hzVal = Number(d.hz) || 0;
+    var hi = (!d.hz || d.hz === "off") ? 0 : HZ_STEPS.indexOf(hzVal);
+    var hzCustom = hi < 0 ? hzVal : 0;
     if (hi < 0) hi = 0;
     var hzPushed = rngPush("hz", hi);
     if (hzPushed) {
-      $("hzV").textContent = hzLabel(hi);
+      $("hzV").textContent = hzCustom ? ("锁 " + hzCustom + "Hz") : hzLabel(hi);
       var nowHz = Number(d.hz_now) || 0;
       $("hzNow").textContent = (nowHz > 0 ? "当前 " + nowHz + "Hz" : "当前 —") +
-        (hi === 0 ? " · 未锁定" : " · 锁 " + HZ_STEPS[hi] + "Hz");
+        (hzCustom ? " · 锁 " + hzCustom + "Hz"
+                  : (hi === 0 ? " · 未锁定" : " · 锁 " + HZ_STEPS[hi] + "Hz"));
     }
     hzTick(hi, hzPushed);
     hzHard = d.hz_hard === 1;
     $("hzHard").checked = hzHard;
-    $("hzHard").disabled = (hi === 0);
-    var ht = hzText(d);
-    $("hzHint").textContent = ht;
-    $("hzHint").style.display = ht ? "" : "none";
-    $("sumMain").textContent = "恒定 " + d.shell_temp + "℃ · 不看真实温度";
+    $("hzHard").disabled = (hi === 0 && !hzCustom);
+    if (hzCustom) {
+      $("hz").disabled = true;
+      $("hzHint").textContent = "当前是自定义档 " + hzCustom +
+        "Hz，不在六档内。要调整先执行 hz off 解锁，或直接选六档之一。";
+      $("hzHint").style.display = "";
+    } else {
+      $("hz").disabled = false;
+      var ht = hzText(d);
+      $("hzHint").textContent = ht;
+      $("hzHint").style.display = ht ? "" : "none";
+    }
+    $("sumMain").textContent = d.mode === "off"
+      ? "未改写 · 系统读真实温度"
+      : "恒定 " + d.shell_temp + "℃ · 不看真实温度";
   }
   function hzParse(v) {
     var a = [], p = String(v || "").split(/[ ,]+/), i, n;
@@ -820,7 +843,11 @@
     run("power", function (r) {
       pwrBusy = false;
       var d = parseJSON(r.out);
-      if (!d) return;
+      if (!d) {
+        $("psrc").textContent = "读数失败 · 显示的是上次结果";
+        $("psrc").style.display = "";
+        return;
+      }
       var tag = [];
       if (d.cells === 2) tag.push("双电芯");
       if (d.plat === "mtk") tag.push("MTK");

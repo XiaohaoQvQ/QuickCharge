@@ -107,6 +107,23 @@ has  "$A/src/qcmon.c" "ovp_tick()" "src/qcmon.c 切片里跑了 ovp_tick"
 nhasq "$A/lib" "CHG_DISABLE/force_val" "电压红线不写 CHG_DISABLE（停充归原厂）"
 hasq "$A/lib" "电压红线" "lib 有电压红线"
 
+# SIGHUP 必须是重载信号：daemon_kick 用它通知守护刷新，注册成 on_term 时
+# 每改一次设置都会杀守护并走 restore_all，用户看到的是「设完温度立刻还原」。
+_prev=$(grep -B1 'sigaction(SIGHUP' "$A/src/qcmon.c" 2>/dev/null | head -1)
+case "$_prev" in
+    *on_usr1*) ok "SIGHUP 注册为重载（不是终止）" ;;
+    *) bad "SIGHUP 仍按终止处理：设置类命令会杀守护" ;;
+esac
+has "$A/src/qcmon.c" "charge_batt_spoof" "C 充电时压电池温区"
+has "$A/src/qcmon.c" "battery/bcc_max" "C 电流候选表含 bcc_max"
+# C 仓的 service.sh 是 trampoline，这段只在 shell 仓检查
+if grep -q '_sd_temp_fail' "$A/service.sh" 2>/dev/null; then
+    has "$A/service.sh" '_sd_temp_fail=$((_sd_temp_fail + 1))' "温度读不到会累计重扫"
+else
+    ok "service.sh 是 trampoline，跳过温度重扫断言"
+fi
+hasq "$A/uninstall.sh" "qcmon" "卸载白名单认 qcmon"
+
 # 3.1.14：日志里得有功率。
 hasq "$A/lib" "_sd_chg_emit" "lib/qc.sh 快照在 1 级降级为 I"
 nhasq "$A/lib" '${_sd_lv:-0}" -ge 2 ] || return 0' "快照门禁不再卡在 2 级"
