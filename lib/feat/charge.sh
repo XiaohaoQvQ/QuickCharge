@@ -162,6 +162,9 @@ sd_cool_restore() {
 sd_cool_tick() {
     local cur bt now on pwr p o at
 
+    # 电压红线锁存期间不碰 cool_down：此时要的是最少干预，再写一次可能把上限重新抬开
+    [ -f "$SD_RUN/ovp.hold" ] && return 0
+
     if ! sd_cool_node; then
         if [ "$_sd_cool_log" != none ]; then
             sd_warn charge "cool_down：本机没有这个节点，跳过"
@@ -329,6 +332,86 @@ sd_unlock_tick() {
         sd_info charge "阶梯解锁：$n 个节点写 0（原值备份在 run/unlock.orig）"
         _sd_unlock_at=$now
     fi
+    return 0
+}
+
+# 电压红线
+# 过压比过热更不可逆：原厂 CV 把单芯压在 4.45~4.50V，真看到 4.575V 说明上限被谁抬开了
+# （票值、阶梯末档、或我们自己）。这里不写 CHG_DISABLE——那是停充，归原厂管——只做一件事：
+# 撤掉本模块的全部干预，让原厂 CV 重新接管，并锁存到拔线为止。
+# 硬线 4610mV 单拍触发（已经越过电芯 4.60V 的绝对上限），软线按 ovp_mv 连两拍触发。
+SD_OVP_WARN_DEF=4575
+SD_OVP_HARD=4610
+SD_OVP_RELEASE=4200
+SD_OVP_HOLD="$SD_RUN/ovp.hold"
+_sd_ovp_n=0
+
+# 单芯电压（mV）。2S 整包按芯数折算，别把 8.4V 直接拿去比 4.575V。
+sd_ovp_mv() {
+    local v n=1
+    sd_ps_attr_v voltage_now || return 1
+    sd_uv_norm "$_sd_rv" || return 1
+    v=$(( _sd_rv / 1000 ))          # 内部统一 µV，这里换成 mV 比阈值
+    case "$v" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$v" -ge 3000 ] || return 1
+    if [ "$v" -ge 6000 ]; then
+        n=1
+        sd_cells_resolve "" "" >/dev/null 2>&1 && [ "$_sd_rv" -ge 2 ] && n=$_sd_rv
+        v=$((v / n))
+    fi
+    _sd_rv=$v
+    return 0
+}
+
+_sd_ovp_fire() {
+    local mv="$1" kind="$2" why
+    [ "$kind" = hard ] && why="硬线 4610mV 单拍" || why="连两拍超 ${SD_OVP_WARN_DEF}mV"
+    printf '%s|%s|%s\n' "$(_sd_now)" "$mv" "$kind" >"$SD_OVP_HOLD" 2>/dev/null
+    _sd_ovp_n=0
+    sd_uf_release "电压红线 ${mv}mV"
+    sd_cool_restore
+    sd_warn charge "电压红线：${mv}mV 触发（$why），已撤票并还原 cool_down，锁存到拔线"
+    return 0
+}
+
+sd_ovp_tick() {
+    local on mv warn
+
+    on=$(sd_state_get ovp_guard 1)
+    if [ "$on" != 1 ]; then
+        [ -f "$SD_OVP_HOLD" ] && rm -f "$SD_OVP_HOLD" 2>/dev/null
+        _sd_ovp_n=0
+        return 0
+    fi
+    warn=$(sd_state_int ovp_mv "$SD_OVP_WARN_DEF" 4300 4650)
+
+    # 拔线才解锁：插着线时 status 会在 Not charging / Full 之间跳，拿它当判据会误放。
+    if ! sd_usb_present; then
+        if [ -f "$SD_OVP_HOLD" ]; then
+            rm -f "$SD_OVP_HOLD" 2>/dev/null
+            _sd_ovp_n=0
+            sd_info charge "电压红线：已拔线，锁存解除"
+        fi
+        return 0
+    fi
+    [ -f "$SD_OVP_HOLD" ] && return 0
+
+    sd_ovp_mv || return 0
+    mv=$_sd_rv
+
+    # 只有回落得足够低才重新武装，否则会在阈值边上反复触发
+    [ "$mv" -le "$SD_OVP_RELEASE" ] && { _sd_ovp_n=0; return 0; }
+
+    if [ "$mv" -ge "$SD_OVP_HARD" ]; then
+        _sd_ovp_fire "$mv" hard
+        return 0
+    fi
+    if [ "$mv" -ge "$warn" ]; then
+        _sd_ovp_n=$((_sd_ovp_n + 1))
+        [ "$_sd_ovp_n" -ge 2 ] && _sd_ovp_fire "$mv" soft
+        return 0
+    fi
+    _sd_ovp_n=0
     return 0
 }
 

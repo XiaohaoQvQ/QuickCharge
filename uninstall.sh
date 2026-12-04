@@ -164,7 +164,7 @@ if [ -f "$SD_RUN/cool.orig" ]; then
     done <"$SD_RUN/cool.orig"
     rm -f "$SD_RUN/cool.orig"
 fi
-rm -f "$SD_RUN/cool.bad" 2>/dev/null
+rm -f "$SD_RUN/cool.bad" "$SD_RUN/ovp.hold" 2>/dev/null
 
 # 阶梯解锁：把 HAL 限流节点写回原值，别让它们停在 0
 if [ -f "$SD_RUN/unlock.orig" ]; then

@@ -272,6 +272,10 @@ sd_uf_charging() {
 # 一拍：先看要不要交还，再看要不要接管，最后才调电流
 sd_uf_tick() {
     local p rv
+
+    # 电压红线锁存期间不再接管：撤票后马上重夺，等于红线没拉
+    [ -f "$SD_RUN/ovp.hold" ] && return 0
+
     sd_proto_forget
     sd_proto_resolve
     p=$_sd_proto

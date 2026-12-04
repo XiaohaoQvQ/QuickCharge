@@ -47,6 +47,11 @@ static int g_zn = 0;
 static int g_scanned = 0;
 static int g_temp_fail = 0;
 
+/* 电压红线阈值：单芯 mV */
+#define OVP_WARN_DEF 4575
+#define OVP_HARD     4610
+#define OVP_RELEASE  4200
+
 /* 配置，键名与 state.conf 相同 */
 typedef struct {
     char temp_mode[16];
@@ -61,6 +66,8 @@ typedef struct {
     int ufcs_auto;        /* 1=识别到 UFCS/PPS 就接管票值 */
     int ufcs_mv;          /* 目标电池电压 mV */
     int ufcs_t;           /* 交还温度 ℃（超过就撤票） */
+    int ovp_guard;        /* 1=电压红线开着：超阈值就撤票交还原厂 */
+    int ovp_mv;           /* 软线阈值，单芯 mV */
     int overrides_off;    /* 1=配置改写关闭，不挂覆盖层 */
     int log_level;
     char hz[8];          /* "off" 或数值 */
@@ -90,6 +97,7 @@ static char g_shellproc[MAXPATH];
 /* 运行时状态文件，命名与 shell 版一致 */
 static char g_scr_orig[320], g_scr_way[320], g_scr_fail[320], g_fcc_norm[320];
 static char g_unlock_orig[320];
+static char g_ovp_hold[320];
 static char g_spoof_flag[320];
 static char g_sensor[320];
 static char g_hb[320];
@@ -318,6 +326,8 @@ static void conf_defaults(void)
     g_c.ufcs_auto = 1;
     g_c.ufcs_mv = 4400;
     g_c.ufcs_t = 42;
+    g_c.ovp_guard = 1;
+    g_c.ovp_mv = 4575;
     /* 默认事件级：0 只留 E，日志面板会空得没法排查 */
     g_c.log_level = 2;
 }
@@ -363,6 +373,8 @@ static void conf_load(void)
         else if (!strcmp(k, "ufcs_auto")) g_c.ufcs_auto = parse_i(v, 1);
         else if (!strcmp(k, "ufcs_mv")) g_c.ufcs_mv = parse_i(v, 4400);
         else if (!strcmp(k, "ufcs_t")) g_c.ufcs_t = parse_i(v, 42);
+        else if (!strcmp(k, "ovp_guard")) g_c.ovp_guard = parse_i(v, 1);
+        else if (!strcmp(k, "ovp_mv")) g_c.ovp_mv = parse_i(v, 4575);
         else if (!strcmp(k, "log_level")) g_c.log_level = parse_i(v, 2);
         else if (!strcmp(k, "hz")) snprintf(g_c.hz, sizeof g_c.hz, "%s", v);
         else if (!strcmp(k, "hz_hard")) g_c.hz_hard = parse_i(v, 0);
@@ -1408,6 +1420,9 @@ static void cool_restore(void)
 static void cool_tick(void)
 {
     char node[MAXPATH];
+
+    /* 电压红线锁存期间不碰 cool_down：此时要最少干预，再写一次可能把上限重新抬开 */
+    if (f_exists(g_ovp_hold)) return;
 
     if (cool_node(node, sizeof node) < 0) {
         if (g_cool_logged != -1) {
@@ -2538,6 +2553,7 @@ static void paths_init(void)
     snprintf(g_scr_fail, sizeof g_scr_fail, "%s/scr.fail", g_run);
     snprintf(g_fcc_norm, sizeof g_fcc_norm, "%s/fcc.norm", g_run);
     snprintf(g_unlock_orig, sizeof g_unlock_orig, "%s/unlock.orig", g_run);
+    snprintf(g_ovp_hold, sizeof g_ovp_hold, "%s/ovp.hold", g_run);
     snprintf(g_spoof_flag, sizeof g_spoof_flag, "%s/spoof.pending", g_run);
     snprintf(g_sensor, sizeof g_sensor, "%s/sensor", g_run);
     snprintf(g_hb, sizeof g_hb, "%s/hb", g_run);
@@ -3471,6 +3487,9 @@ static void pwr_detail(char *out, size_t n)
 
 static void uf_tick(void)
 {
+    /* 电压红线锁存期间不再接管：撤票后马上重夺，等于红线没拉 */
+    if (f_exists(g_ovp_hold)) return;
+
     proto_forget();
     proto_resolve();
     const char *p = g_proto;
@@ -3675,6 +3694,74 @@ static void pwr_drop_watch(void)
         g_pwr_low = 0;
         log_msg("I", "charge", "功率恢复 %dW", pb);
     }
+}
+
+/* ---------------- 电压红线 ----------------
+ * 过压比过热更不可逆：原厂 CV 把单芯压在 4.45~4.50V，真看到 4.575V 说明上限被谁抬开了
+ * （票值、阶梯末档、或我们自己）。这里不写 CHG_DISABLE——那是停充，归原厂管——只做一件事：
+ * 撤掉本模块的全部干预，让原厂 CV 重新接管，并锁存到拔线为止。
+ * 硬线 4610mV 单拍触发（已越过电芯 4.60V 绝对上限），软线按 ovp_mv 连两拍触发。 */
+static int g_ovp_n = 0;
+
+/* 单芯电压 mV。2S 整包按芯数折算，别把 8.4V 拿去比 4.575V。 */
+static int ovp_mv(void)
+{
+    long v = 0;
+    if (ps_num("voltage_now", &v) != 0 || v <= 0) return -1;
+    v = uv_norm(v) / 1000;
+    if (v < 3000) return -1;
+    if (v > 6000) {
+        int n = cells_count();
+        if (n >= 2) v /= n;
+    }
+    return (int)v;
+}
+
+static void ovp_fire(int mv, int hard)
+{
+    char b[128];
+    snprintf(b, sizeof b, "%ld|%d|%s\n", (long)time(NULL), mv, hard ? "hard" : "soft");
+    write_str(g_ovp_hold, b);
+    g_ovp_n = 0;
+    uf_release("电压红线");
+    cool_restore();
+    log_msg("W", "charge", "电压红线：%dmV 触发（%s），已撤票并还原 cool_down，锁存到拔线",
+            mv, hard ? "硬线 4610mV 单拍" : "连两拍");
+}
+
+static void ovp_tick(void)
+{
+    int warn;
+
+    if (!g_c.ovp_guard) {
+        if (f_exists(g_ovp_hold)) unlink(g_ovp_hold);
+        g_ovp_n = 0;
+        return;
+    }
+
+    /* 拔线才解锁：插着线时 status 会在 Not charging / Full 之间跳，拿它当判据会误放 */
+    if (!usb_present()) {
+        if (f_exists(g_ovp_hold)) {
+            unlink(g_ovp_hold);
+            g_ovp_n = 0;
+            log_msg("I", "charge", "电压红线：已拔线，锁存解除");
+        }
+        return;
+    }
+    if (f_exists(g_ovp_hold)) return;
+
+    int mv = ovp_mv();
+    if (mv < 0) return;
+    if (mv <= OVP_RELEASE) { g_ovp_n = 0; return; }
+    if (mv >= OVP_HARD) { ovp_fire(mv, 1); return; }
+
+    warn = g_c.ovp_mv;
+    if (warn < 4300 || warn > 4650) warn = OVP_WARN_DEF;
+    if (mv >= warn) {
+        if (++g_ovp_n >= 2) ovp_fire(mv, 0);
+        return;
+    }
+    g_ovp_n = 0;
 }
 
 static void uf_state_write_line(char *out, size_t n)
@@ -4117,6 +4204,7 @@ static void app_help(void)
     printf("  unlock <on|off>            取消充电阶梯限流（写 HAL 限流节点）\n");
     printf("  cool <on|off>              亮屏降流解锁（写 cool_down=0，没效果自动回退）\n");
     printf("  ufcs [on|off|mv N|t N]     UFCS / PPS 自动提流与目标电压/交还温度\n");
+    printf("  ovp [on|off|4300-4650]     电压红线：单芯超阈值就撤票交还原厂\n");
     printf("  hz <60-185|off> [soft|hard] 设置刷新率；hard 额外锁定内容帧率匹配\n");
     printf("  hzguard <on|off>           开关强制锁定（档位不变，只切换力度）\n");
     printf("  pscale <50-200>            电流校准百分比\n");
@@ -4191,6 +4279,17 @@ static void app_status(void)
             printf("降流解锁  已开启（cool_down>0 时写 0，20 秒复查，没效果自动还原）\n");
     } else {
         printf("降流解锁  关闭（亮屏被降流时只记录）\n");
+    }
+
+    if (g_c.ovp_guard) {
+        int w = g_c.ovp_mv;
+        if (w < 4300 || w > 4650) w = OVP_WARN_DEF;
+        if (f_exists(g_ovp_hold))
+            printf("电压红线  %dmV · 已触发，锁存到拔线（撤票并还原 cool_down）\n", w);
+        else
+            printf("电压红线  %dmV 连两拍 / 4610mV 单拍（撤票交还原厂，锁存到拔线）\n", w);
+    } else {
+        printf("电压红线  关闭\n");
     }
 
     if (real > -100) printf("温度哨兵  %s %d℃  [%s]\n", zone, real, src);
@@ -6075,6 +6174,46 @@ static int app_ovr(int argc, char **argv)
     return 1;
 }
 
+static int ovp_warn_mv(void)
+{
+    int v = g_c.ovp_mv;
+    if (v < 4300 || v > 4650) v = OVP_WARN_DEF;
+    return v;
+}
+
+static int app_ovp(int argc, char **argv)
+{
+    const char *v = argc > 2 ? argv[2] : "";
+    char *e = NULL;
+    long n;
+
+    if (!*v || !strcmp(v, "on") || !strcmp(v, "1")) {
+        state_set("ovp_guard", "1");
+        g_c.ovp_guard = 1;
+        unlink(g_ovp_hold);
+        printf("电压红线 -> 开启（%dmV 连两拍 / 4610mV 单拍）\n", ovp_warn_mv());
+        return 0;
+    }
+    if (!strcmp(v, "off") || !strcmp(v, "0")) {
+        state_set("ovp_guard", "0");
+        g_c.ovp_guard = 0;
+        unlink(g_ovp_hold);
+        printf("电压红线 -> 关闭\n");
+        return 0;
+    }
+    n = strtol(v, &e, 10);
+    if (e == v || *e || n < 4300 || n > 4650) {
+        printf("用法: ovp on|off|4300-4650\n");
+        return 1;
+    }
+    state_set("ovp_guard", "1");
+    g_c.ovp_guard = 1;
+    state_set("ovp_mv", v);
+    g_c.ovp_mv = (int)n;
+    printf("电压红线 -> %ldmV 连两拍（硬线固定 4610mV）\n", n);
+    return 0;
+}
+
 /* ======================================================= 设置类 applet */
 /* 对位 sd_set_temp / sd_set_scope / sd_set_batt / sd_set_pscale 等。
  * 输出与 shell 版逐字一致，WebUI 只看第一行，多行是给人看的提醒。 */
@@ -7792,6 +7931,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[1], "umount")) return app_umount_cmd();
         if (!strcmp(argv[1], "rebuild")) return app_rebuild_cmd();
         if (!strcmp(argv[1], "ovr") || !strcmp(argv[1], "overrides")) return app_ovr(argc, argv);
+        if (!strcmp(argv[1], "ovp")) return app_ovp(argc, argv);
         if (!strcmp(argv[1], "status")) { app_status(); return 0; }
         if (!strcmp(argv[1], "json")) { app_json(); return 0; }
         if (!strcmp(argv[1], "power")) return app_power();
@@ -7963,6 +8103,7 @@ int main(int argc, char **argv)
             if (g_stop || g_reload) break;
             uf_tick();
             pwr_drop_watch();
+            ovp_tick();
         }
         if (g_reload) {
             g_reload = 0;

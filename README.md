@@ -9,15 +9,18 @@ ColorOS / RealmeUI 的温控与充电策略改写模块。纯 shell，安装即�
 
 ---
 
-## 1. 它做三件事
+## 1. 它做四件事
 
 | 链路 | 做法 | 生效时机 | 恢复 |
 |---|---|---|---|
 | 配置改写 | 改写 `/vendor/etc` 下温控 XML、充电曲线的副本，bind mount 覆盖 | 开机早期，挂上即定 | `umount` |
 | 温度伪装 | 守护写 `thermal_zone*/emul_temp`、`/proc/shell-temp`；无节点的温区用假文件覆盖 `temp` | `boot_completed` 之后 | 卸载即还原 |
 | 公有快充提流 | 识别到 **UFCS / PPS** 就接管协议侧电流票，按电池电压闭环 | 亮屏充电时自动 | 拔线、换协议、超温 |
+| 电压红线 | 单芯 ≥4575mV 连两拍 / ≥4610mV 单拍，撤票并还原 `cool_down` | 充电中每 2 秒 | 拔线解锁 |
 
 前两条互不依赖。第三条只在 UFCS / PPS 下动作，VOOC、PD 一律不写。
+第四条不挑协议，只看电池电压：过压比过热更不可逆，所以它不做任何"再试一次"的优化，
+触发就退出全部干预、把控制权交还原厂，并锁存到拔线为止。宁可不快，不能过充。
 
 ---
 
@@ -98,6 +101,8 @@ sh $A ufcs t 42         # 熔断温度 ℃，36~60
 | `ufcs_auto` | `1` | 0 / 1 | UFCS / PPS 自动提流 |
 | `ufcs_mv` | `4400` | 4000 到 4600 | 目标电池电压 mV |
 | `ufcs_t` | `42` | 36 到 60 | 提流熔断温度 ℃ |
+| `ovp_guard` | `1` | 0 / 1 | 电压红线开关 |
+| `ovp_mv` | `4575` | 4300 到 4650 | 软线阈值，单芯 mV（硬线 4610 固定） |
 
 ---
 
@@ -118,6 +123,7 @@ A=/data/adb/modules/quickcharge/action.sh
 | `unlock <on\|off>` | 解除充电阶梯限流 |
 | `ufcs <on\|off>` / `ufcs mv` / `ufcs t` | 公有快充提流 |
 | `cool <on|off>` | 亮屏降流解锁（默认开；写 0 后复查，没效果自动还原） |
+| `ovp <on\|off\|4300-4650>` | 电压红线（默认开；超阈值撤票交还原厂，锁存到拔线） |
 | `level <on|off>` / `logs` | 诊断日志开关与查看 |
 | `mount` / `umount` / `rebuild` | 覆盖层 |
 | `restart` / `reset` / `menu` | 重启守护、恢复初值、交互菜单 |
@@ -140,9 +146,9 @@ A=/data/adb/modules/quickcharge/action.sh
 ```
 quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
-├── action.sh             控制入口：CLI 与交互菜单，673 行
+├── action.sh             控制入口：CLI 与交互菜单，703 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 6012 行
+├── lib/                  合计 6102 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell
@@ -151,7 +157,7 @@ quickcharge/
 │   ├── daemon/ctl.sh     守护生命周期
 │   ├── thermal/spoof.sh  温度伪装
 │   └── ui/report.sh      读数与报装
-├── src/qcmon.c           C 版源码（7978 行，仅仓库内，不打包）
+├── src/qcmon.c           C 版源码（8119 行，仅仓库内，不打包）
 └── tests/                单测、回归、仿真、C 冒烟、preflight
 ```
 

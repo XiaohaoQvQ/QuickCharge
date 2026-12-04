@@ -7,7 +7,7 @@ _qc_key_known() {
         schema|temp_mode|off_manual|shell_temp|shell_temp_manual|core_temp|noncore_temp|\
 curve_offset|defrev|log_level|tick|hz|hz_prev_peak|hz_prev_min|hz_hard|hz_prev_mcfr|\
 power_scale|cells_mode|batt_spoof|chg_unlock|cool_unlock|overrides_off|overrides_manual|\
-vote_mode|ufcs_auto|ufcs_mv|ufcs_t)
+vote_mode|ufcs_auto|ufcs_mv|ufcs_t|ovp_guard|ovp_mv)
             return 0 ;;
     esac
     return 1
@@ -24,6 +24,7 @@ sd_state_load() {
     _st_shell_temp_manual=""; _st_chg_unlock=""; _st_cool_unlock=""
     _st_overrides_off=""; _st_overrides_manual=""
     _st_ufcs_auto=""; _st_ufcs_mv=""; _st_ufcs_t=""
+    _st_ovp_guard=""; _st_ovp_mv=""
     if [ ! -f "$SD_STATE" ]; then
         _st_log_level=2
         qc_log_level 2
@@ -93,6 +94,8 @@ sd_state_get() {
         ufcs_auto)      printf '%s' "${_st_ufcs_auto:-${2:-1}}" ;;
         ufcs_mv)        printf '%s' "${_st_ufcs_mv:-${2:-4400}}" ;;
         ufcs_t)         printf '%s' "${_st_ufcs_t:-${2:-42}}" ;;
+        ovp_guard)      printf '%s' "${_st_ovp_guard:-${2:-1}}" ;;
+        ovp_mv)         printf '%s' "${_st_ovp_mv:-${2:-4575}}" ;;
         *)              printf '%s' "${2:-}" ;;
     esac
 }

@@ -158,6 +158,7 @@ sd_daemon() {
             [ "${_sd_reload:-0}" = 1 ] && break
             sd_uf_tick
             sd_pwr_drop_watch
+            sd_ovp_tick
         done
     }
 
@@ -251,6 +252,7 @@ sd_daemon() {
             fi
         fi
 
+        sd_ovp_tick
         sd_telemetry_sample
         sd_hb_write
         sd_telemetry_write
