@@ -214,10 +214,12 @@ setup
 state charge 30
 screen_on
 run sensor >/dev/null
-chk "插电写壳温到 shell-temp" "$(cat "$ROOT/proc/shell-temp")" "9 30000"
+chk "插电写壳温到 shell-temp（整表 10 行，不再只剩最后一行）" \
+    "$(sed -n '1p' "$ROOT/proc/shell-temp")|$(sed -n '10p' "$ROOT/proc/shell-temp")" "0 30000|9 30000"
 printf 'Discharging\n' >"$ROOT/sys/class/power_supply/battery/status"
 run sensor >/dev/null
-chk "拔电不动 shell-temp" "$(cat "$ROOT/proc/shell-temp")" "9 30000"
+chk "拔电不动 shell-temp" \
+    "$(sed -n '1p' "$ROOT/proc/shell-temp")|$(sed -n '10p' "$ROOT/proc/shell-temp")" "0 30000|9 30000"
 chk "拔电仍把 emul_temp 归零" "$(val "$(z thermal_zone1)/emul_temp")" "0"
 
 # 5. 高温继续伪装
@@ -626,7 +628,7 @@ sleep 4
 daemon_stop
 L="$BASE/data/log.txt"
 # 候选表与 shell 同序同数：基础 10（含 oplus_chg 的 class 链接与 virtual 实名两条） + MTK 5 = 15。
-has "存在/候选两个数都在" "charge nodes=3/10" "$L"
+has "存在/候选两个数都在" "charge nodes=3/17" "$L"
 _cn=$(sed -n 's/.*charge nodes=\([0-9][0-9]*\)\/\([0-9][0-9]*\).*/\1 \2/p' "$L" | head -1)
 case "${_cn#* }" in
     ''|0) bad "候选数恒 0（cn/ce 顺序错）：$_cn" ;;
@@ -679,7 +681,7 @@ sleep 4
 daemon_stop
 PATH=$_save_path
 L="$BASE/data/log.txt"
-has "MTK：候选数 15" "charge nodes=3/15" "$L"
+has "MTK：候选数 22" "charge nodes=3/22" "$L"
 # 平台判定写在 [env] 里，日志能自己解释这 15 个是怎么来的
 has "MTK：平台判定有依据" "soc=?(mtk)" "$L"
 
@@ -877,6 +879,46 @@ setup; state static 30; screen_on
 daemon_start; sleep 4; daemon_stop
 chk "4219mV 不触发" "$([ -f "$BASE/data/run/ovp.hold" ] && echo yes || echo no)" "no"
 chk "status 里有电压红线行" "$(run status 2>/dev/null | grep -c '电压红线')" "1"
+
+# 27. 设置类命令只重载，不杀守护（SIGHUP 曾被注册成 on_term）
+echo "[27] SIGHUP 是重载不是退出"
+setup; state static 25; screen_on
+daemon_start; sleep 3
+_pid=$(cat "$BASE/data/run/daemon.pid" 2>/dev/null)
+run set temp_mode static 25 >/dev/null 2>&1
+sleep 2
+if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then
+    ok "set 之后守护仍存活"
+else
+    bad "set 把守护杀了（pid=${_pid:-?}）"
+fi
+has  "留下重载痕迹" "收到重载信号" "$BASE/data/log.txt"
+nhas "没有走退出路径" "守护已停止" "$BASE/data/log.txt"
+daemon_stop
+
+# 28. 充电时把电池温区压到 min(壳温,34)，真值 42℃ 交还原厂
+echo "[28] 充电时电池温区伪装"
+setup; state charge 30; screen_on
+: >"$(z thermal_zone0)/emul_temp"; chmod 644 "$(z thermal_zone0)/emul_temp"
+printf '38000\n' >"$ROOT/sys/class/power_supply/battery/temp"
+daemon_start; sleep 4
+has "38℃ → 30℃" "电池温区伪装 38℃ → 30℃" "$BASE/data/log.txt"
+printf '43000\n' >"$ROOT/sys/class/power_supply/battery/temp"
+sleep 5
+has "43℃ 撤销伪装" "撤销电池温区伪装（交还原厂）" "$BASE/data/log.txt"
+daemon_stop
+
+# 29. bcc 系机型：FCC 落在 bcc_max，候选表必须有它
+echo "[29] bcc 机型选节点"
+setup; state static 25
+rm -f "$ROOT/sys/class/power_supply/battery/constant_charge_current_max" \
+      "$ROOT/sys/class/power_supply/battery/current_max"
+printf '3000000\n' >"$ROOT/sys/class/power_supply/battery/bcc_max"
+_out=$(run check 2>/dev/null | grep -m1 '限流')
+case "$_out" in
+    *bcc_max*) ok "限流找到 bcc_max" ;;
+    *)         bad "限流没找到 bcc_max：$_out" ;;
+esac
 
 echo
 echo "结果：通过 $PASS，失败 $FAIL"

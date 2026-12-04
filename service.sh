@@ -201,6 +201,14 @@ sd_daemon() {
         _sd_chg=0
         sd_batt_status_v
         case "$_sd_rv" in Charging|Full) _sd_chg=1 ;; esac
+        # 电池温度读不到连续两次就重扫温区：节点可能换名或掉线，不能等
+        # cnt%40（tick=15 时是 10 分钟）那一轮。这个计数以前只置 0 不递增，
+        # 「-ge 2 就重扫」的分支永远是假的。
+        sd_batt_temp_v
+        case "$_sd_rv" in
+            ''|*[!0-9]*) _sd_temp_fail=$((_sd_temp_fail + 1)) ;;
+            *)           _sd_temp_fail=0 ;;
+        esac
         sd_scr_tick
         sd_cool_tick
         sd_unlock_tick

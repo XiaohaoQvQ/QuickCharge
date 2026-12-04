@@ -18,7 +18,11 @@ case "$pid" in
     ''|*[!0-9]*) ;;
     *)
         if [ "$pid" -gt 1 ] && kill -0 "$pid" 2>/dev/null; then
-            if [ -r "/proc/$pid/cmdline" ] && ! grep -q "service\.sh" "/proc/$pid/cmdline" 2>/dev/null; then
+            # 两个通道都认：shell 守护的 cmdline 含 service.sh，C 守护是 bin/qcmon。
+            # 只认前者时，装过 C 版再刷回 shell 包的用户卸载后 qcmon 会活着。
+            # cmdline 是 NUL 分隔的，必须 -a，否则 grep 当二进制文件处理。
+            if [ -r "/proc/$pid/cmdline" ] && \
+               ! grep -qa -e "service\.sh" -e "qcmon" "/proc/$pid/cmdline" 2>/dev/null; then
                 :
             else
                 kill -TERM "$pid" 2>/dev/null
