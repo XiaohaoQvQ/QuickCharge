@@ -4099,23 +4099,45 @@ static void app_help(void)
 {
     printf("qcmon %s —— Quick Charge 单一入口（C 版）\n\n", VER);
     printf("用法: qcmon <命令> [参数]\n\n");
-    printf("  check                     适配检查：温区/改写/限流/电芯/平台/协议/输入\n");
-    printf("  cfg                       配置覆盖层状态（产物/镜像/清单/指纹）\n");
-    printf("  mount | umount            挂载 / 卸载配置覆盖层（umount 连注入一起撤）\n");
-    printf("  rebuild                   重新生成并挂载配置覆盖层\n");
-    printf("  ovr <on|off>              配置改写总开关（off 只卸覆盖层，温度伪装照常）\n");
-    printf("  ufcs                      协议与票值状态\n");
     printf("  status                    当前状态：模式/伪装/哨兵/接管/配置/守护\n");
-    printf("  set <键> <值>             写 state.conf，并通知守护重载\n");
-    printf("  get <键>                  读 state.conf 里的原始值\n");
-    printf("  log [e|w|boot|daemon|N]   看日志：级别过滤、段、最后 N 行\n");
+    printf("  json                      机器可读状态（JSON，供 WebUI 使用）\n");
+    printf("  power                     电流 / 电压 / 功率读数（JSON，供面板采样）\n");
+    printf("  check                     适配检查：温区/改写/限流/电芯/平台/协议/输入\n");
+    printf("  probe                     温度读取自检（温区/电池节点/决策现场）\n");
     printf("  zones                     温区清单（类型/分类/温度）\n");
-    printf("  chg                       充放电快照（单行）\n");
-    printf("  sensor                    传感器与屏幕状态快照\n");
-    printf("  once                      跑一轮决策，打印壳温链路\n");
-    printf("  bench [N]                 决策性能测量\n");
-    printf("  -v                        版本\n");
-    printf("  （无参数）                启动守护\n");
+    printf("  tiers                     充电阶梯诊断：列出所有能限流的节点与当前值\n");
+    printf("  diag [秒] [间隔]          现场诊断采样（默认 120s/2s）\n");
+    printf("  env                       环境概要：路径/平台/协议/节点可写性\n\n");
+    printf("  temp <off|static|charge> [℃] 温度模式（默认 charge 30℃）\n");
+    printf("  shell <℃|off>              等同 temp static\n");
+    printf("  base <20-33>               伪装温度（只改数值，不切换模式）\n");
+    printf("  core <off|20-100>          CPU/GPU/DDR 固定伪装\n");
+    printf("  noncore <off|20-100>       其它温区固定伪装\n");
+    printf("  batt <off|20-45>           电池 NTC 伪装（默认关）\n\n");
+    printf("  unlock <on|off>            取消充电阶梯限流（写 HAL 限流节点）\n");
+    printf("  cool <on|off>              亮屏降流解锁（写 cool_down=0，没效果自动回退）\n");
+    printf("  ufcs [on|off|mv N|t N]     UFCS / PPS 自动提流与目标电压/交还温度\n");
+    printf("  hz <60-185|off> [soft|hard] 设置刷新率；hard 额外锁定内容帧率匹配\n");
+    printf("  hzguard <on|off>           开关强制锁定（档位不变，只切换力度）\n");
+    printf("  pscale <50-200>            电流校准百分比\n");
+    printf("  cells <auto|1|2>           电芯数：自动判断 / 强制单芯 / 强制双芯\n");
+    printf("  level <on|off>             诊断日志开关\n\n");
+    printf("  mount | umount             挂载 / 卸载配置覆盖层（umount 连注入一起撤）\n");
+    printf("  rebuild                    重新生成并挂载配置覆盖层\n");
+    printf("  overrides <on|off>         配置改写总开关\n");
+    printf("  cfg                        配置覆盖层状态（产物/镜像/清单/指纹）\n");
+    printf("  restart                    重启守护进程（改完参数后强制立即生效）\n");
+    printf("  reboot-safe                退出安全模式并立即重挂\n");
+    printf("  reset                      恢复初始状态（清空全部参数）\n");
+    printf("  get <键> / set <键> <值>    直接读写 state.conf\n");
+    printf("  log [e|w|boot|daemon|N]    看日志：级别过滤、段、最后 N 行\n");
+    printf("  snap                       写一条充放电快照进日志\n");
+    printf("  chg                        充放电快照（单行）\n");
+    printf("  sensor                     传感器与屏幕状态快照\n");
+    printf("  menu                       交互菜单（仅限有终端的终端模拟器里使用）\n");
+    printf("  once / bench [N]           跑一轮决策 / 决策性能测量\n");
+    printf("  -v | ver                   版本\n");
+    printf("  （无参数）                 启动守护\n");
 }
 
 static void app_status(void)
@@ -4235,7 +4257,7 @@ static int conf_key(const char *k, char *out, size_t n)
         if (strncmp(line, k, kl) || line[kl] != '=') continue;
         char *v = line + kl + 1, *e = v + strlen(v);
         while (e > v && (e[-1] == '\n' || e[-1] == '\r')) *--e = 0;
-        snprintf(out, n, "%s", v);
+        if (out && n) snprintf(out, n, "%s", v);
         found = 0;
         break;
     }
@@ -6053,6 +6075,1681 @@ static int app_ovr(int argc, char **argv)
     return 1;
 }
 
+/* ======================================================= 设置类 applet */
+/* 对位 sd_set_temp / sd_set_scope / sd_set_batt / sd_set_pscale 等。
+ * 输出与 shell 版逐字一致，WebUI 只看第一行，多行是给人看的提醒。 */
+
+static void ensure_daemon(void)
+{
+    const char *nd = getenv("SD_NO_DAEMON");
+    if (nd && *nd) return;
+    if (daemon_pid() > 0) { daemon_kick(); return; }
+
+    pid_t p = fork();
+    if (p < 0) return;
+    if (p == 0) {
+        /* 命令行上下文没有终端：把三个标准流都接到 /dev/null，
+         * 否则守护的日志会混进命令输出，WebUI 解析 json 会失败。 */
+        int fd = open("/dev/null", O_RDWR);
+        if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+        execl("/proc/self/exe", "qcmon", (char *)NULL);
+        _exit(127);
+    }
+}
+
+static void daemon_stop(void)
+{
+    long pid = daemon_pid();
+    if (pid > 0) {
+        kill((pid_t)pid, SIGTERM);
+        for (int i = 0; i < 30 && pid_alive(pid); i++) usleep(100000);
+        if (pid_alive(pid)) kill((pid_t)pid, SIGKILL);
+    }
+    char p[MAXPATH + 32];
+    snprintf(p, sizeof p, "%s/daemon.lock", g_run);
+    rm_rf(p);
+    snprintf(p, sizeof p, "%s/daemon.pid", g_run);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/launch.pid", g_run);
+    unlink(p);
+}
+
+static int set_temp(const char *mode, const char *ts)
+{
+    int t;
+    if (ts && *ts) {
+        char *e = NULL;
+        long v = strtol(ts, &e, 10);
+        t = (e && *e == 0) ? (int)v : 30;
+    } else {
+        t = g_c.shell_temp >= 20 ? g_c.shell_temp : 30;
+    }
+    if (t < 20 || t > 33) {
+        printf("壳温需在 20~33℃ 之间，已改用 30℃\n");
+        t = 30;
+    }
+
+    if (!strcmp(mode, "off")) {
+        shell_emul(0);
+        state_set("temp_mode", "off");
+        state_set("off_manual", "1");
+        conf_load();
+        log_msg("I", "cmd", "温度模式 → off");
+        printf("温度模式 -> off\n");
+    } else if (!strcmp(mode, "static")) {
+        char b[8];
+        snprintf(b, sizeof b, "%d", t);
+        state_set("shell_temp", b);
+        if (ts && *ts) state_set("shell_temp_manual", "1");
+        state_set("temp_mode", "static");
+        state_set("off_manual", "0");
+        conf_load();
+        shell_emul_reset();
+        shell_emul(t);
+        log_msg("I", "cmd", "温度模式 → static %d℃", t);
+        printf("温度模式 -> static %d℃\n", t);
+    } else if (!strcmp(mode, "charge")) {
+        state_set("temp_mode", "charge");
+        state_set("off_manual", "0");
+        conf_load();
+        char st[24] = "";
+        batt_status(st, sizeof st);
+        if (!strcmp(st, "Charging") || !strcmp(st, "Full")) shell_emul(t);
+        else shell_emul(0);
+        log_msg("I", "cmd", "温度模式 → charge");
+        printf("温度模式 -> charge（插电即写，不设电量阈值）\n");
+    } else {
+        printf("未知模式: %s（可选 off|static|charge）\n", mode);
+        return 1;
+    }
+    ensure_daemon();
+    return 0;
+}
+
+static int set_scope(int scope, const char *v)
+{
+    const char *label = scope == SC_CORE ? "核心" : "非核心";
+    const char *key = scope == SC_CORE ? "core_temp" : "noncore_temp";
+    if (!v || !*v) v = "off";
+
+    if (!strcmp(v, "off") || !strcmp(v, "0")) {
+        spoof_clear_scope(scope);
+        state_set(key, "off");
+        conf_load();
+        unlink(g_spoof_flag);
+        log_msg("I", "cmd", "%s 伪装 → off", label);
+        printf("%s 伪装 -> 关闭\n", label);
+        return 0;
+    }
+
+    char *e = NULL;
+    long t = strtol(v, &e, 10);
+    if (!e || *e || t < 20 || t > 100) {
+        printf("温度需为 20~100 的整数，收到: %s\n", v);
+        return 1;
+    }
+    /* 先落盘：命令上下文读不到温区时，守护起来后要靠 state 恢复 */
+    state_set(key, v);
+    conf_load();
+
+    if (spoof_apply(scope, (int)t, 0) == 0) {
+        unlink(g_spoof_flag);
+        log_msg("I", "cmd", "%s 伪装 → %ld℃", label, t);
+        printf("%s 伪装 -> %ld℃\n", label, t);
+        if (scope == SC_CORE)
+            printf("  提醒：核心温区写得越高，整机越早降频；充电功率可能被一起压。\n");
+        return 0;
+    }
+
+    if (g_zn == 0) {
+        write_str(g_spoof_flag, "1\n");
+        log_msg("I", "cmd", "%s 伪装 → %ld℃（待守护应用，本通道读不到温度节点）", label, t);
+        printf("%s 伪装 -> %ld℃（当前通道读不到温度节点，已交给守护应用）\n", label, t);
+        return 0;
+    }
+    int zn = g_zn;
+    printf("全表判定: qcmon zones\n");
+    printf("%s 伪装失败：本机 %d 个温区里没有该类型，或内核禁止 bind mount\n", label, zn);
+    return 1;
+}
+
+/* batt_spoof 在覆盖层指纹里（决定 SkinTemperatureNode 指向谁），
+ * 只改 state 不重建的话要等下次开机配置才跟着变。 */
+static void rebuild_after_batt(void)
+{
+    if (g_c.overrides_off) return;
+    umount_overrides(0);
+    unlink(g_built);
+    build_overrides();
+    mount_overrides();
+}
+
+static int set_batt(const char *v)
+{
+    if (!v || !*v) v = "off";
+
+    if (!strcmp(v, "off") || !strcmp(v, "0")) {
+        state_set("batt_spoof", "off");
+        conf_load();
+        batt_sp_off();
+        rebuild_after_batt();
+        log_msg("I", "cmd", "电池 NTC 伪装 → 关闭");
+        printf("电池 NTC 伪装 -> 关闭（电池温度恢复真实）\n");
+        return 0;
+    }
+
+    char *e = NULL;
+    long t = strtol(v, &e, 10);
+    if (!e || *e) { printf("用法: batt off|20-45\n"); return 1; }
+    if (t < 20 || t > 45) {
+        printf("电池伪装只能设 20-45℃（超出范围拒绝写入）\n");
+        return 1;
+    }
+
+    int real = batt_temp_ps();
+    state_set("batt_spoof", v);
+    conf_load();
+    if (spoof_apply(SC_BATT, (int)t, 0) == 0) {
+        log_msg("I", "cmd", "电池 NTC 伪装 → %ld℃（真实 %d℃）", t, real);
+        if (real > -100) printf("电池 NTC 伪装 -> %ld℃（真实 %d℃；不按温度撤销）\n", t, real);
+        else             printf("电池 NTC 伪装 -> %ld℃（不按温度撤销）\n", t);
+        printf("  注意：系统读到的电池温度被钉在 %ld℃，与真实温度不一致；\n", t);
+        printf("        按温区判档的策略会据此重新算电流，功率可能跟着抖。\n");
+        rebuild_after_batt();
+        return 0;
+    }
+    printf("电池伪装写入失败：本机电池温区没有可挂载的 temp 节点\n");
+    state_set("batt_spoof", "off");
+    conf_load();
+    return 1;
+}
+
+static int set_pscale(const char *v)
+{
+    char *e = NULL;
+    long t = v ? strtol(v, &e, 10) : 0;
+    if (!v || !e || *e || t < 50 || t > 200) {
+        printf("校准值需为 50~200 的整数\n");
+        return 1;
+    }
+    state_set("power_scale", v);
+    conf_load();
+    log_msg("I", "cmd", "电流校准 → %ld%%", t);
+    printf("电流校准 -> %ld%%（100 为原始读数）\n", t);
+    return 0;
+}
+
+static int set_base(const char *v)
+{
+    char *e = NULL;
+    long t = v ? strtol(v, &e, 10) : 0;
+    if (!v || !e || *e || t < 20 || t > 33) {
+        printf("伪装温度需为 20~33 的整数\n");
+        return 1;
+    }
+    char b[8];
+    snprintf(b, sizeof b, "%ld", t);
+    state_set("shell_temp", b);
+    /* 手改标记：升级迁移只改「从没被用户动过」的值 */
+    state_set("shell_temp_manual", "1");
+    conf_load();
+    printf("伪装温度 -> %ld℃\n", t);
+    return 0;
+}
+
+static int set_unlock(const char *v)
+{
+    if (!v || !*v) v = "on";
+    if (!strcmp(v, "on") || !strcmp(v, "1")) {
+        state_set("chg_unlock", "1");
+        conf_load();
+        unlock_tick();
+        printf("阶梯解锁 -> 开启（写 0 解除 HAL 限流；不按温度撤销）\n");
+        printf("原值备份在 %s；unlock off 还原\n", g_unlock_orig);
+        return 0;
+    }
+    if (!strcmp(v, "off") || !strcmp(v, "0")) {
+        state_set("chg_unlock", "0");
+        conf_load();
+        unlock_restore();
+        printf("阶梯解锁 -> 关闭（已还原原值）\n");
+        return 0;
+    }
+    printf("用法: unlock on|off\n");
+    return 1;
+}
+
+static int set_cool(const char *v)
+{
+    if (!v || !*v) v = "on";
+    if (!strcmp(v, "on") || !strcmp(v, "1")) {
+        state_set("cool_unlock", "1");
+        conf_load();
+        unlink(g_cool_bad);
+        printf("降流解锁 -> 开启（cool_down>0 时写 0，20 秒复查，没效果自动回退）\n");
+        printf("原值备份在 %s；cool off 还原\n", g_cool_orig);
+        return 0;
+    }
+    if (!strcmp(v, "off") || !strcmp(v, "0")) {
+        state_set("cool_unlock", "0");
+        conf_load();
+        cool_restore();
+        printf("降流解锁 -> 关闭（已还原原值）\n");
+        return 0;
+    }
+    printf("用法: cool on|off\n");
+    return 1;
+}
+
+static int set_cells(const char *v)
+{
+    if (!v || !*v) v = "auto";
+    if (strcmp(v, "auto") && strcmp(v, "1") && strcmp(v, "2")) {
+        printf("用法: cells auto|1|2\n");
+        return 1;
+    }
+    state_set("cells_mode", v);
+    conf_load();
+    printf("电芯数: %s（auto=按 bcc_parms 自动判断）\n", v);
+    return 0;
+}
+
+static int set_level(const char *v)
+{
+    if (!v || !*v) v = "on";
+    if (!strcmp(v, "off") || !strcmp(v, "0")) {
+        state_set("log_level", "0");
+        conf_load();
+        printf("诊断日志 -> 关闭\n");
+        return 0;
+    }
+    if (!strcmp(v, "on") || !strcmp(v, "1") || !strcmp(v, "2")) {
+        state_set("log_level", "2");
+        conf_load();
+        printf("诊断日志 -> 开启（详细）\n");
+        return 0;
+    }
+    printf("用法: level on|off\n");
+    return 1;
+}
+
+/* ---------------- 刷新率 ---------------- */
+
+static void hz_apply_settings(int v)
+{
+    char c[256];
+    snprintf(c, sizeof c, "settings put system peak_refresh_rate %d 2>/dev/null", v);
+    if (system(c) < 0) { /* settings 不存在 */ }
+    snprintf(c, sizeof c, "settings put system min_refresh_rate %d 2>/dev/null", v);
+    if (system(c) < 0) { /* settings 不存在 */ }
+}
+
+static void hz_clear_settings(void)
+{
+    if (system("settings delete system peak_refresh_rate 2>/dev/null") < 0) { }
+    if (system("settings delete system min_refresh_rate 2>/dev/null") < 0) { }
+}
+
+static int set_hz(const char *v, const char *mode)
+{
+    int hard = (mode && !strcmp(mode, "hard"));
+    if (!v || !*v) v = "off";
+
+    if (!strcmp(v, "off")) {
+        state_set("hz", "off");
+        state_set("hz_hard", "0");
+        conf_load();
+        hz_clear_settings();
+        if (system("settings delete secure match_content_frame_rate 2>/dev/null") < 0) { }
+        if (system("cmd display set-match-content-frame-rate-policy 2 >/dev/null 2>&1") < 0) { }
+        printf("刷新率 -> 交回系统\n");
+        return 0;
+    }
+
+    char *e = NULL;
+    long t = strtol(v, &e, 10);
+    if (!e || *e || t < 60 || t > 185) {
+        printf("刷新率需为 60~185 的整数，或 off\n");
+        return 1;
+    }
+    state_set("hz", v);
+    state_set("hz_hard", hard ? "1" : "0");
+    conf_load();
+    hz_apply_settings((int)t);
+    if (hard) hz_mcfr_on();
+
+    int peak = -1, mn = -1;
+    hz_read_pair(&peak, &mn);
+    if (peak == (int)t) {
+        printf("刷新率 -> %ldHz%s\n", t, hard ? "（锁定，定时补写）" : "");
+        return 0;
+    }
+    state_set("hz_hard", "0");
+    conf_load();
+    printf("写入失败：系统拒绝修改刷新率（可能不支持该档位）\n");
+    return 1;
+}
+
+static int set_hzguard(const char *v)
+{
+    if (!v || !*v) v = "on";
+    if (!strcmp(v, "on") || !strcmp(v, "hard") || !strcmp(v, "1")) {
+        int w = hz_want();
+        if (!w) { printf("先选一个刷新率档位\n"); return 1; }
+        state_set("hz_hard", "1");
+        conf_load();
+        hz_apply_settings(w);
+        hz_mcfr_on();
+        int peak = -1, mn = -1;
+        hz_read_pair(&peak, &mn);
+        if (peak != w) {
+            state_set("hz_hard", "0");
+            conf_load();
+            printf("写入失败：系统拒绝修改刷新率\n");
+            return 1;
+        }
+        printf("强制锁定已开启（%dHz）\n", w);
+        return 0;
+    }
+    if (!strcmp(v, "off") || !strcmp(v, "soft") || !strcmp(v, "0")) {
+        state_set("hz_hard", "0");
+        conf_load();
+        if (system("settings put secure match_content_frame_rate 2 2>/dev/null") < 0) { }
+        if (system("cmd display set-match-content-frame-rate-policy 2 >/dev/null 2>&1") < 0) { }
+        printf("强制锁定已关闭，交回系统策略\n");
+        return 0;
+    }
+    printf("用法: hzguard on|off\n");
+    return 1;
+}
+
+/* ---------------- 生命周期 ---------------- */
+
+static int app_restart(void)
+{
+    daemon_stop();
+    ensure_daemon();
+    if (daemon_pid() > 0) { printf("守护已重启\n"); return 0; }
+    /* 守护要 1~2 秒才把 pid 写下来，别急着判失败 */
+    for (int i = 0; i < 20 && daemon_pid() <= 0; i++) usleep(100000);
+    if (daemon_pid() > 0) { printf("守护已重启\n"); return 0; }
+    sync_desc();
+    printf("守护启动失败（残留锁已清）。再执行一次 restart；仍失败用 qcmon log e 20 查看原因\n");
+    return 1;
+}
+
+static int app_reboot_safe(void)
+{
+    char p[MAXPATH + 32];
+    snprintf(p, sizeof p, "%s/boot.count", g_data);
+    write_str(p, "0\n");
+    snprintf(p, sizeof p, "%s/mw.hold", g_run); unlink(p);
+    snprintf(p, sizeof p, "%s/mw.state", g_run); unlink(p);
+    snprintf(p, sizeof p, "%s/phase.pfs", g_data);
+
+    long sz = f_size(p);
+    if (sz > 0 && sz < 4096) {
+        char *b = malloc((size_t)sz + 1);
+        if (b) {
+            FILE *f = fopen(p, "r");
+            size_t r = f ? fread(b, 1, (size_t)sz, f) : 0;
+            if (f) fclose(f);
+            b[r] = 0;
+            char *hit = strstr(b, "step=safe-mode");
+            if (hit) {
+                memcpy(hit, "step=done       ", 16);
+                write_str(p, b);
+            }
+            free(b);
+        }
+    }
+
+    umount_overrides(0);
+    build_overrides();
+    mount_overrides();
+    log_msg("I", "cmd", "已退出安全模式并重新挂载");
+    printf("已退出安全模式并重新挂载\n");
+    return 0;
+}
+
+static int app_reset(void)
+{
+    daemon_stop();
+    spoof_clear();
+    shell_emul(0);
+    umount_overrides(1);
+    char p[MAXPATH + 32];
+    snprintf(p, sizeof p, "%s/boot.count", g_data);
+    write_str(p, "0\n");
+    unlink(g_state);
+    log_msg("I", "cmd", "已恢复初始状态");
+    printf("已恢复初始状态，建议重启\n");
+    return 0;
+}
+
+static int app_snap(void)
+{
+    zones_scan();
+    screen_tick();
+    screen_tick();
+    char st[24] = "";
+    batt_status(st, sizeof st);
+    int chg = !strcmp(st, "Charging") || !strcmp(st, "Full");
+    chg_snapshot(chg);
+    char line[384];
+    chg_line(line, sizeof line, NULL, 0);
+    printf("已写入日志：%s\n", line);
+    return 0;
+}
+
+/* ------------------------------------------------------------- 面板数据 */
+
+static const char *module_state(const char **why)
+{
+    if (daemon_pid() > 0) { *why = ""; return "ok"; }
+    char p[MAXPATH + 32];
+    snprintf(p, sizeof p, "%s/need_reboot", g_data);
+    if (f_exists(p)) { *why = "刚安装，等重启"; return "reboot"; }
+    *why = "守护未运行";
+    return "down";
+}
+
+static long sensor_age(void)
+{
+    char b[320];
+    if (read_line(g_sensor, b, sizeof b) < 0) return -1;
+    long up = strtol(b, NULL, 10);
+    long a = up_ticks() - up;
+    return a >= 0 ? a : -1;
+}
+
+static void json_str(const char *s)
+{
+    putchar('"');
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        if (*p == '"' || *p == '\\') { putchar('\\'); putchar(*p); }
+        else if (*p == '\n') fputs("\\n", stdout);
+        else if (*p < 0x20) putchar(' ');
+        else putchar(*p);
+    }
+    putchar('"');
+}
+
+static int app_json(void)
+{
+    char zone[64] = "none", core[16] = "off", nc[16] = "off";
+    char hznow[24] = "off", hzstate[24] = "off";
+    const char *src = "";
+    int real = -1000;
+
+    zones_scan();
+    screen_tick();
+    screen_tick();
+    real_temp(&real, zone, sizeof zone, &src);
+
+    if (g_c.core_temp >= 20) snprintf(core, sizeof core, "%d", g_c.core_temp);
+    if (g_c.noncore_temp >= 20) snprintf(nc, sizeof nc, "%d", g_c.noncore_temp);
+
+    const char *mode = g_c.temp_mode;
+    if (!strcmp(mode, "dyn")) mode = "static";
+
+    /* 上报值：静态模式按设置值；仅充电模式插电才算 */
+    int target = 0;
+    char st[24] = "";
+    batt_status(st, sizeof st);
+    int chg = !strcmp(st, "Charging") || !strcmp(st, "Full");
+    if (!strcmp(mode, "static") || (!strcmp(mode, "charge") && chg)) {
+        if (shell_target() >= 20) target = atoi(g_tl_out);
+    }
+    int shv = g_c.shell_temp;
+    if (target > 0) shv = target;
+
+    /* 刷新率 */
+    int hz = hz_want();
+    if (hz) {
+        int peak = -1, mn = -1;
+        hz_read_pair(&peak, &mn);
+        snprintf(hznow, sizeof hznow, "%d", peak > 0 ? peak : 0);
+        if (peak != hz || mn != hz) snprintf(hzstate, sizeof hzstate, "drift");
+        else if (hz_lowpower()) snprintf(hzstate, sizeof hzstate, "low_power");
+        else snprintf(hzstate, sizeof hzstate, "ok");
+    }
+
+    char ver[32] = "";
+    if (prop_key("version", ver, sizeof ver) < 0) snprintf(ver, sizeof ver, "%s", VER);
+
+    char nm_list[MAXPATH + 32], mmn[64] = "";
+    const char *mmode = mount_mode(nm_list, sizeof nm_list);
+    long nmn = f_exists(nm_list) ? count_lines(nm_list) : 0;
+    if (strstr(mmode, "meta") && mm_dir()) snprintf(mmn, sizeof mmn, "%s", mm_name());
+
+    char hzlist[128] = "60 90 120 144 165 185";
+    {
+        char p[MAXPATH + 32];
+        snprintf(p, sizeof p, "%s/hz.list", g_run);
+        long z = f_size(p);
+        if (z > 0 && z < (long)sizeof hzlist) {
+            FILE *f = fopen(p, "r");
+            if (f) {
+                size_t r = fread(hzlist, 1, sizeof hzlist - 1, f);
+                hzlist[r] = 0;
+                fclose(f);
+                for (char *q = hzlist; *q; q++) if (*q == '\n' || *q == '\r') *q = ' ';
+            }
+        }
+    }
+
+    long dp = daemon_pid();
+    long dage = hb_age();
+    char bc_p[MAXPATH + 32];
+    snprintf(bc_p, sizeof bc_p, "%s/boot.count", g_data);
+    long bc = f_num(bc_p, 0);
+
+    proto_resolve();
+    long ufma = 0;
+    int ufmv = 0;
+    {
+        char p[16] = "";
+        FILE *f = fopen(g_uf_state_f, "r");
+        if (f) {
+            if (fscanf(f, "%15s %ld %d", p, &ufma, &ufmv) < 1) { ufma = 0; ufmv = 0; }
+            fclose(f);
+        }
+    }
+
+    const char *why = "";
+    const char *mst = module_state(&why);
+
+    printf("{\"version\":"); json_str(ver);
+    printf(",\"mode\":"); json_str(mode);
+    printf(",\"shell_temp\":%d,\"shell_set\":%d,\"target\":%d", shv, g_c.shell_temp, target);
+    printf(",\"core\":\"%s\",\"noncore\":\"%s\",\"level\":\"%d\"", core, nc, g_c.log_level);
+    printf(",\"sentinel\":"); json_str(zone);
+    if (real > -100) printf(",\"real\":%d", real);
+    else             printf(",\"real\":null");
+    printf(",\"real_src\":"); json_str(src);
+    printf(",\"real_age\":%ld", src && !strcmp(src, "cache") ? sensor_age() : -1);
+    printf(",\"real_why\":\"\",\"emul_ok\":%d", g_emul_ok);
+    printf(",\"screen\":%d,\"screen_mode\":", g_screen_on ? 1 : 0);
+    json_str(scr_state());
+    printf(",\"screen_base\":%ld", f_num(g_fcc_norm, 0));
+    if (g_c.batt_spoof > 0) printf(",\"batt_spoof\":\"%d\"", g_c.batt_spoof);
+    else                    printf(",\"batt_spoof\":\"off\"");
+    printf(",\"batt_real\":");
+    {
+        int bt = batt_temp_ps();
+        if (bt > -100) printf("%d", bt); else printf("null");
+    }
+    printf(",\"unlock\":%s", g_c.chg_unlock ? "true" : "false");
+    printf(",\"proto\":"); json_str(g_proto[0] ? g_proto : "unknown");
+    printf(",\"uf\":%s", access(g_uf_lease, F_OK) == 0 ? "\"on\"" : "\"off\"");
+    printf(",\"uf_auto\":%d,\"uf_ma\":%ld,\"uf_mv\":%d,\"uf_t\":%d,\"uf_tgt\":%d",
+           g_c.ufcs_auto, ufma, ufmv, g_c.ufcs_t, g_c.ufcs_mv);
+    printf(",\"log_level\":%d,\"tick\":%d,\"mounted\":%d", g_c.log_level, g_c.tick, mounts_count());
+    printf(",\"daemon\":%s,\"daemon_age\":%ld,\"boot_count\":%ld,\"safety\":%s",
+           dp > 0 ? "true" : "false", dage, bc, bc > 3 ? "true" : "false");
+    printf(",\"hz\":\"%s\",\"hz_now\":%s,\"hz_hard\":%d,\"hz_state\":\"%s\",\"hz_list\":",
+           hz ? g_c.hz : "off", hz ? hznow : "0", g_c.hz_hard, hzstate);
+    json_str(hzlist);
+    printf(",\"charging\":%s,\"zones\":%d", chg ? "true" : "false", g_zn);
+    printf(",\"mount_mode\":"); json_str(mmode);
+    printf(",\"mm_name\":"); json_str(mmn);
+    printf(",\"nm_files\":%ld", nmn);
+    printf(",\"module_state\":"); json_str(mst);
+    printf(",\"module_why\":"); json_str(why);
+    printf("}\n");
+    return 0;
+}
+
+static int app_power(void)
+{
+    zones_scan();
+    screen_tick();
+    screen_tick();
+
+    char st[32] = "Unknown";
+    batt_status(st, sizeof st);
+    int chg = !strcmp(st, "Charging") || !strcmp(st, "Full");
+
+    long cap = -1, vbat = -1;
+    ps_num("capacity", &cap);
+    ps_num("voltage_now", &vbat);
+    vbat = uv_norm(vbat);
+
+    long ibat = chg_current();
+    long ma = 0;
+    const char *src = "ps";
+    int cells = cells_count();
+
+    long bma = bcc_current();
+    if (bma != 0 && (bma < 0 ? -bma : bma) >= 50) {
+        ma = bma;
+        src = "bcc";
+    } else if (ibat != 0) {
+        ma = ibat / 1000;
+    }
+
+    /* 电流符号跟状态对齐：充电为正，其余为负 */
+    if (ma) {
+        if (chg && ma < 0) ma = -ma;
+        else if (!chg && ma > 0 && strstr(st, "Discharging")) ma = -ma;
+    }
+    long scale = 100;
+    {
+        char v[16];
+        if (conf_key("power_scale", v, sizeof v) == 0) {
+            long s = strtol(v, NULL, 10);
+            if (s >= 50 && s <= 200) scale = s;
+        }
+    }
+    long ma_raw = ma;
+    if (scale != 100 && ma) ma = ma * scale / 100;
+    long ma_med = ma ? pw_median(ma, chg ? 1 : 0) : 0;
+
+    int bt = batt_temp_ps();
+
+    /* 电压：voltage_now 归一后是 µV（也有机型直接报 mV），面板要 mV */
+    long mv;
+    if (vbat >= 300000) mv = vbat / 1000;
+    else if (vbat > 0)  mv = vbat;
+    else                mv = 0;
+    if (mv < 3000 || mv > 12000) {
+        char p[MAXPATH + 32];
+        long v = -1;
+        snprintf(p, sizeof p, "%s/bms/voltage_now", g_ps);
+        if (path_num(p, &v) == 0) {
+            v = uv_norm(v);
+            mv = v >= 300000 ? v / 1000 : v;
+        }
+    }
+    if (mv < 3000 || mv > 12000) mv = 0;
+
+    double w = mv && ma_med ? (double)(ma_med < 0 ? -ma_med : ma_med) * (double)mv / 1000000.0 : 0;
+    double wr = mv && ma_raw ? (double)(ma_raw < 0 ? -ma_raw : ma_raw) * (double)mv / 1000000.0 : 0;
+
+    printf("{\"ma\":%ld,\"mv\":%ld,\"w\":%.2f,\"wr\":%.2f,\"status\":",
+           ma_med ? ma_med : (ma ? ma : 0), mv, w, wr);
+    json_str(st);
+    printf(",\"cap\":%ld,\"temp\":", cap >= 0 ? cap : 0);
+    if (bt > -100) printf("%d", bt); else printf("null");
+    printf(",\"cells\":%d,\"cells_src\":\"%s\",\"src\":\"%s\",\"plat\":\"%s\"}\n",
+           cells, g_c.cells_mode == 0 ? "auto" : "manual", src, g_plat[0] ? g_plat : "unknown");
+    return 0;
+}
+
+/* ------------------------------------------------------------- 诊断输出 */
+
+static int app_env(void)
+{
+    char ver[32] = "";
+    if (prop_key("version", ver, sizeof ver) < 0) snprintf(ver, sizeof ver, "%s", VER);
+    char ch[16] = "";
+    prop_key("channel", ch, sizeof ch);
+
+    zones_scan();
+    plat_resolve();
+    proto_resolve();
+
+    printf("版本      %s（channel=%s）\n", ver, ch[0] ? ch : "?");
+    printf("模块      %s\n", g_moddir[0] ? g_moddir : "(未设置)");
+    printf("数据      %s\n", g_data);
+    printf("平台      %s  协议 %s  温区 %d 个\n", g_plat[0] ? g_plat : "?", g_proto[0] ? g_proto : "?", g_zn);
+    printf("节点      shell-temp=%s  emul=%d  votable=%s\n",
+           access(g_shellproc, W_OK) == 0 ? "可写" : "不可写", g_emul_ok, g_votable);
+    printf("覆盖层    %s（%ld 个产物，%d 条挂载）\n", g_overrides, ovr_count(), mounts_count());
+    printf("守护      %s\n", daemon_pid() > 0 ? "运行中" : "未运行");
+    return 0;
+}
+
+static int app_probe(void)
+{
+    zones_scan();
+    plat_resolve();
+    proto_resolve();
+
+    printf("温区自检\n");
+    printf("  节点根    %s\n", g_therm);
+    int nb = 0, nc2 = 0;
+    for (int i = 0; i < g_zn; i++) {
+        if (g_z[i].cls == C_BATTERY) nb++;
+        else if (g_z[i].cls == C_CORE) nc2++;
+    }
+    printf("  温区       %d 个（电池 %d · 核心 %d · 其它 %d）\n", g_zn, nb, nc2, g_zn - nb - nc2);
+
+    int bi = -1;
+    if (pick_batt_zone(&bi) == 0) {
+        const char *b = strrchr(g_z[bi].path, '/');
+        printf("  电池温区   %s = %d\n", b ? b + 1 : g_z[bi].path, zone_temp(&g_z[bi]));
+    } else {
+        printf("  电池温区   未找到（回退 power_supply）\n");
+    }
+    int v = batt_temp_ps();
+    printf("  电量计温度 %s\n", v > -100 ? "可读" : "读不到");
+    if (v > -100) printf("  电量计值   %d℃\n", v);
+
+    int si = -1, sc = 0;
+    if (pick_sentinel(&si, &sc) == 0) {
+        const char *b = strrchr(g_z[si].path, '/');
+        printf("  哨兵       %s（cls=%s）\n", b ? b + 1 : g_z[si].path, CLS_NAME[g_z[si].cls]);
+    } else {
+        printf("  哨兵       无可用温区\n");
+    }
+
+    printf("  决策现场   mode=%s 目标=%d 真实=%s emul_ok=%d\n",
+           g_c.temp_mode, g_c.shell_temp, g_tl_real[0] ? g_tl_real : "-", g_emul_ok);
+    printf("  平台/协议  %s / %s（%s）\n",
+           g_plat[0] ? g_plat : "?", g_proto[0] ? g_proto : "?", g_proto_why);
+    return 0;
+}
+
+static int app_diag(int argc, char **argv)
+{
+    int dur = argc > 2 ? atoi(argv[2]) : 120;
+    int iv = argc > 3 ? atoi(argv[3]) : 2;
+    if (dur < 1) dur = 120;
+    if (iv < 1) iv = 2;
+
+    zones_scan();
+    plat_resolve();
+    proto_resolve();
+
+    printf("采样 %ds / 每 %ds 一行（Ctrl-C 结束）\n", dur, iv);
+    printf("%-6s %-7s %-7s %-6s %-6s %-5s %-5s %s\n",
+           "t", "vusb", "vbat", "ibat", "pin", "cool", "vooc", "status");
+
+    int n = dur / iv;
+    for (int i = 0; i < n; i++) {
+        char line[384];
+        chg_line(line, sizeof line, NULL, 0);
+
+        long vusb = -1, vbat = -1;
+        char p[MAXPATH + 32];
+        snprintf(p, sizeof p, "%s/usb/voltage_now", g_ps);
+        path_num(p, &vusb);
+        vusb = uv_norm(vusb);
+        ps_num("voltage_now", &vbat);
+        vbat = uv_norm(vbat);
+        long ibat = chg_current();
+        long cool = -1, vooc = -1;
+        oplus_num("cool_down", &cool);
+        oplus_num("voocchg_ing", &vooc);
+        double w = (vbat > 0 && ibat != 0) ? (double)(ibat < 0 ? -ibat : ibat) * (double)vbat / 1e6 : 0;
+
+        char st[24] = "";
+        batt_status(st, sizeof st);
+        printf("%-6d %-7.2f %-7.3f %-6ld %-6.1f %-5ld %-5ld %s\n",
+               i * iv, vusb / 1e6, vbat / 1e6, ibat / 1000, w,
+               cool, vooc, st);
+        fflush(stdout);
+        if (i + 1 < n) sleep((unsigned)iv);
+    }
+    return 0;
+}
+
+/* 无终端时明确拒绝，而不是傻等输入 */
+static int app_menu(void)
+{
+    if (!isatty(0)) {
+        printf("当前环境没有终端，交互菜单不可用。\n");
+        printf("请用 WebUI，或 qcmon <命令> 直接设置。\n");
+        return 1;
+    }
+    for (;;) {
+        printf("\033[H\033[J");
+        printf("Quick Charge (QC)\n────────────────────────\n");
+        app_status();
+        printf("\n1) 温度模式  2) 核心伪装  3) 其它  0) 退出\n选择: ");
+        fflush(stdout);
+        char b[16] = "";
+        if (!fgets(b, sizeof b, stdin)) { printf("\n"); return 0; }
+        int c = atoi(b);
+        if (c == 0) { printf("\033[H\033[J"); return 0; }
+        if (c == 1) {
+            printf("\n1) 关闭  2) 静态 22℃  3) 静态 25℃  4) 静态 28℃  5) 仅充电 30℃  0) 返回\n选择: ");
+            fflush(stdout);
+            if (fgets(b, sizeof b, stdin)) {
+                switch (atoi(b)) {
+                    case 1: set_temp("off", NULL); break;
+                    case 2: set_temp("static", "22"); break;
+                    case 3: set_temp("static", "25"); break;
+                    case 4: set_temp("static", "28"); break;
+                    case 5: set_temp("charge", "30"); break;
+                }
+            }
+        } else if (c == 2) {
+            printf("\n1) 关闭  2) 40℃  3) 45℃  4) 50℃  5) 55℃  6) 60℃  0) 返回\n选择: ");
+            fflush(stdout);
+            if (fgets(b, sizeof b, stdin)) {
+                switch (atoi(b)) {
+                    case 1: set_scope(SC_CORE, "off"); break;
+                    case 2: set_scope(SC_CORE, "40"); break;
+                    case 3: set_scope(SC_CORE, "45"); break;
+                    case 4: set_scope(SC_CORE, "50"); break;
+                    case 5: set_scope(SC_CORE, "55"); break;
+                    case 6: set_scope(SC_CORE, "60"); break;
+                }
+            }
+        } else if (c == 3) {
+            printf("\n1) 诊断日志：开启  2) 诊断日志：关闭  3) 看错误日志  4) 看开机日志  0) 返回\n选择: ");
+            fflush(stdout);
+            if (fgets(b, sizeof b, stdin)) {
+                int k = atoi(b);
+                if (k == 1) set_level("on");
+                else if (k == 2) set_level("off");
+                else if (k == 3) { char *av[] = { "log", "e", "40", NULL }; app_log(3, av); }
+                else if (k == 4) { char *av[] = { "log", "boot", NULL }; app_log(2, av); }
+            }
+        }
+        printf("\n按回车继续…");
+        fflush(stdout);
+        if (!fgets(b, sizeof b, stdin)) return 0;
+    }
+}
+
+/* ------------------------------------------------------------- 充电阶梯 */
+
+static int g_tier_hit;
+static void tier_pair(const char *attr, const char *desc)
+{
+    char v[64];
+    long n = 0;
+    if (oplus_num(attr, &n) == 0) {
+        snprintf(v, sizeof v, "%ld", n);
+        printf("  %-28s %-9s %s\n", attr, v, desc);
+        g_tier_hit++;
+        return;
+    }
+    if (ps_num(attr, &n) == 0) {
+        snprintf(v, sizeof v, "%ld", n);
+        printf("  %-28s %-9s %s\n", attr, v, desc);
+        g_tier_hit++;
+        return;
+    }
+    char p[MAXPATH + 64];
+    snprintf(p, sizeof p, "%s/%s", g_ps, attr);
+    long sz = f_size(p);
+    if (sz >= 0) {
+        char b[64] = "";
+        read_line(p, b, sizeof b);
+        printf("  %-28s %-9s %s\n", attr, b[0] ? b : "-", desc);
+        g_tier_hit++;
+    }
+}
+
+static int app_tiers(void)
+{
+    zones_scan();
+    proto_resolve();
+
+    printf("充电阶梯诊断（能左右充电电流的节点）\n\n");
+    printf("  %-28s %-9s %s\n", "node", "value", "wr");
+
+    g_tier_hit = 0;
+    tier_pair("charge_control_limit", "thermal HAL 额外限流，0=未限");
+    tier_pair("charge_control_limit_max", "thermal HAL 可写到这个上限");
+    tier_pair("thermal_charging", "1=系统温控正在限充");
+    tier_pair("step_charging", "阶梯充电开关（部分机型有）");
+    tier_pair("constant_charge_current_max", "电池侧 FCC，驱动当前允许值");
+    tier_pair("constant_charge_current", "同上（瞬时目标）");
+    tier_pair("current_max", "电池侧上限");
+    tier_pair("bcc_current", "分电流档（双电芯）");
+    tier_pair("chg_current_max", "驱动侧充电电流上限");
+    tier_pair("cool_down", "亮屏降流档，0=不降");
+
+    if (!g_tier_hit)
+        printf("  （一个都没找到：这台机的限流在驱动内部，没有对外节点）\n");
+
+    char st[24] = "";
+    batt_status(st, sizeof st);
+    int bt = batt_temp_ps();
+    int chg = !strcmp(st, "Charging") || !strcmp(st, "Full");
+    if (bt > -100) printf("\n电池 %d℃  协议 %s  状态 %s\n", bt, g_proto[0] ? g_proto : "?", st);
+    else           printf("\n电池 ?℃  协议 %s  状态 %s\n", g_proto[0] ? g_proto : "?", st);
+    if (!chg) printf("当前没在充电，上面输入侧的数值是待机默认值，不代表协商结果。\n");
+
+    printf("\n判读：\n");
+    printf("  阶梯来自两处：系统 thermal HAL 写 charge_control_limit / thermal_charging，\n");
+    printf("  以及充电驱动按电池温度自己分档（oplus 的 cool_down）。\n");
+    printf("  取消这些限制：unlock on（写入前备份原值；不看电池温度，要还原得手动 unlock off）\n");
+    printf("  只想看当前谁在限：保持现状，用 diag 采样对比 unlock 前后。\n");
+    return 0;
+}
+
+/* ============================================ 阶段入口（四个强制脚本的实体） */
+/* Magisk 规定 customize / post-fs-data / service / uninstall 必须是 shell，
+ * 四个脚本现在只剩一行 exec；真正的编排全在这里，路径与 shell 版逐字对齐。 */
+
+static void raw_log(const char *s)
+{
+    int fd = open(g_log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    if (write(fd, s, strlen(s)) < 0) { /* 日志写失败不影响流程 */ }
+    close(fd);
+}
+
+static void log_section(const char *tag, const char *extra)
+{
+    char t[32], b[512];
+    ts_str(t, sizeof t);
+    if (extra && *extra)
+        snprintf(b, sizeof b, "\n======== %s | %s | pid=%d ========\n  %s\n",
+                 t, tag, (int)getpid(), extra);
+    else
+        snprintf(b, sizeof b, "\n======== %s | %s | pid=%d ========\n",
+                 t, tag, (int)getpid());
+    raw_log(b);
+}
+
+static void boot_id(char *out, size_t n)
+{
+    char p[MAXPATH];
+    if (read_line(rp("/proc/sys/kernel/random/boot_id", p, sizeof p), out, n) < 0)
+        out[0] = 0;
+}
+
+static void pfs_path(char *out, size_t n)
+{
+    snprintf(out, n, "%s/phase.pfs", g_data);
+}
+
+static void phase_write(const char *step)
+{
+    char p[MAXPATH + 32], bid[64], b[512];
+    pfs_path(p, sizeof p);
+    boot_id(bid, sizeof bid);
+    snprintf(b, sizeof b, "up=%d boot=%s at=%ld pid=%d step=%s moddir=%s cwd=- argv0=qcmon\n",
+             up_ticks(), bid, (long)time(NULL), (int)getpid(),
+             step, g_moddir[0] ? g_moddir : "?");
+    write_str(p, b);
+}
+
+static int phase_step(char *out, size_t n)
+{
+    char p[MAXPATH + 32], b[512];
+    pfs_path(p, sizeof p);
+    out[0] = 0;
+    if (read_line(p, b, sizeof b) < 0) return -1;
+    char *s = strstr(b, "step=");
+    if (!s) return -1;
+    s += 5;
+    size_t i = 0;
+    while (s[i] && s[i] != ' ' && i + 1 < n) { out[i] = s[i]; i++; }
+    out[i] = 0;
+    return 0;
+}
+
+/* 本次开机写过没有：boot_id 必须一致，up 也不能大于当前开机秒数 */
+static int phase_fresh(void)
+{
+    char p[MAXPATH + 32], b[512], bid[64], cid[64];
+    pfs_path(p, sizeof p);
+    if (read_line(p, b, sizeof b) < 0) return 0;
+    char *u = strstr(b, "up=");
+    char *k = strstr(b, "boot=");
+    if (!u || !k) return 0;
+    long up = strtol(u + 3, NULL, 10);
+    k += 5;
+    size_t i = 0;
+    while (k[i] && k[i] != ' ' && i + 1 < sizeof cid) { cid[i] = k[i]; i++; }
+    cid[i] = 0;
+    boot_id(bid, sizeof bid);
+    if (!cid[0] || strcmp(cid, bid)) return 0;
+    return up <= up_ticks();
+}
+
+static void log_up_path(char *out, size_t n)
+{
+    snprintf(out, n, "%s/log.up", g_data);
+}
+
+static void log_reset_all(void)
+{
+    char p[MAXPATH + 32], bid[64], b[128];
+    unlink(g_log);
+    unlink(g_log_old);
+    log_up_path(p, sizeof p);
+    boot_id(bid, sizeof bid);
+    snprintf(b, sizeof b, "up=%d boot=%s\n", up_ticks(), bid);
+    write_str(p, b);
+}
+
+static int log_is_current(void)
+{
+    char p[MAXPATH + 32], b[256], bid[64], cid[64];
+    if (access(g_log, F_OK) != 0) return 1;
+    log_up_path(p, sizeof p);
+    if (read_line(p, b, sizeof b) < 0) return 1;
+    char *u = strstr(b, "up="), *k = strstr(b, "boot=");
+    if (!u || !k) return 1;
+    long up = strtol(u + 3, NULL, 10);
+    k += 5;
+    size_t i = 0;
+    while (k[i] && k[i] != ' ' && i + 1 < sizeof cid) { cid[i] = k[i]; i++; }
+    cid[i] = 0;
+    boot_id(bid, sizeof bid);
+    if (cid[0] && strcmp(cid, bid)) return 0;
+    return up <= up_ticks() + 5;
+}
+
+static void stale_clean(void)
+{
+    char p[MAXPATH + 32], b[32] = "";
+    long pid = 0;
+    snprintf(p, sizeof p, "%s/daemon.pid", g_run);
+    if (read_line(p, b, sizeof b) == 0) pid = strtol(b, NULL, 10);
+    if (pid > 1 && pid_alive(pid)) return;
+    snprintf(p, sizeof p, "%s/daemon.lock", g_run);
+    rm_rf(p);
+    snprintf(p, sizeof p, "%s/daemon.pid", g_run);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/daemon.ver", g_run);
+    unlink(p);
+    snprintf(p, sizeof p, "%s/launch.pid", g_run);
+    unlink(p);
+    if (pid > 1) log_msg("I", "boot", "清理上一轮残留的守护锁(旧 pid=%ld)", pid);
+}
+
+static void conf_del_key(const char *k)
+{
+    FILE *f = fopen(g_state, "r");
+    if (!f) return;
+    char out[8192], line[MAXLINE];
+    size_t o = 0, kl = strlen(k);
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, k, kl) && line[kl] == '=') continue;
+        size_t l = strlen(line);
+        if (o + l < sizeof out) { memcpy(out + o, line, l); o += l; }
+    }
+    fclose(f);
+    out[o] = 0;
+    write_str(g_state, out);
+}
+
+/* 守护自身：父进程等它把 pid 写下来，最多 4 秒 */
+static int daemon_launch(void)
+{
+    const char *nd = getenv("SD_NO_DAEMON");
+    if (nd && *nd) return 0;
+    if (daemon_pid() > 0) return 1;
+    pid_t c = fork();
+    if (c < 0) return 0;
+    if (c == 0) {
+        setsid();
+        int fd = open("/dev/null", O_RDWR);
+        if (fd >= 0) { dup2(fd, 0); dup2(fd, 1); dup2(fd, 2); if (fd > 2) close(fd); }
+        execl("/proc/self/exe", "qcmon", (char *)NULL);
+        _exit(127);
+    }
+    for (int i = 0; i < 40 && daemon_pid() <= 0; i++) usleep(100000);
+    return daemon_pid() > 0;
+}
+
+static int boot_completed(void)
+{
+    char out[32] = "";
+    if (cmd_capture("getprop sys.boot_completed 2>/dev/null", out, sizeof out) < 0) return 0;
+    return atoi(out) == 1;
+}
+
+/* ------------------------------------------------------------- post-fs-data */
+
+static int app_pfs(void)
+{
+    char p[MAXPATH + 32];
+
+    conf_load();
+    log_reset_all();
+    log_section("boot", "post-fs-data 启动");
+
+    snprintf(p, sizeof p, "%s/hb", g_run); unlink(p);
+    snprintf(p, sizeof p, "%s/sensor", g_run); unlink(p);
+    stale_clean();
+
+    /* 3.0.8 删掉了 horae 开关（只管性能/亮度，与充电无关） */
+    {
+        char hv[16];
+        if (conf_key("horae", hv, sizeof hv) == 0) {
+            if (!strcmp(hv, "0")) {
+                if (system("setprop persist.sys.horae.enable 1 2>/dev/null") < 0) { }
+                if (system("start horae 2>/dev/null") < 0) { }
+                log_msg("I", "boot", "horae 开关已移除，恢复系统默认");
+            }
+            conf_del_key("horae");
+        }
+    }
+
+    snprintf(p, sizeof p, "%s/boot.count", g_data);
+    long cnt = f_num(p, 0) + 1;
+    {
+        char b[32];
+        snprintf(b, sizeof b, "%ld\n", cnt);
+        write_str(p, b);
+    }
+    snprintf(p, sizeof p, "%s/need_reboot", g_data);
+    unlink(p);
+
+    phase_write("zones");
+    zones_scan();
+
+    if (cnt > 3) {
+        snprintf(p, sizeof p, "%s/mounts.list", g_data);
+        write_str(p, "");
+        phase_write("safe-mode");
+        fprintf(stderr, "QC: 连续 %ld 次开机未完成，已跳过挂载（安全模式）\n", cnt);
+        return 0;
+    }
+
+    log_msg("I", "boot", "模块=%s 覆盖层=%s", g_moddir[0] ? g_moddir : "?", g_overrides);
+
+    if (g_c.overrides_off) {
+        log_msg("I", "boot", "配置改写已关闭(overrides off)，跳过覆盖层");
+        phase_write("done");
+        return 0;
+    }
+
+    int need = 0;
+    long fc = ovr_count();
+    if (fc == 0) {
+        need = 1;
+        log_msg("I", "boot", "覆盖层为空(0 个文件)，现场生成");
+    } else {
+        char cur[64] = "", old[64] = "";
+        cfg_fingerprint(cur, sizeof cur);
+        read_line(g_built, old, sizeof old);
+        if (cur[0] && strcmp(cur, old)) {
+            need = 1;
+            log_msg("I", "boot", "系统版本变化(%s → %s)，重建覆盖层", old[0] ? old : "未知", cur);
+        } else {
+            log_msg("I", "boot", "覆盖层 %ld 个文件，指纹一致，沿用", fc);
+        }
+    }
+
+    if (need) {
+        umount_overrides(0);
+        phase_write("build");
+        long t0 = (long)time(NULL);
+        build_overrides();
+        if ((long)time(NULL) - t0 > 10) log_msg("W", "boot", "配置生成耗时 %lds 偏长", (long)time(NULL) - t0);
+    }
+
+    phase_write("mount");
+    mount_overrides();
+    phase_write("done");
+    log_msg("I", "boot", "post-fs-data 完成");
+    return 0;
+}
+
+/* ---------------------------------------------------------------- service */
+
+static int app_service(void)
+{
+    char p[MAXPATH + 32], step[32] = "";
+    int pfs = 0;   /* 0=ok 1=missing 2=safe 3=stuck */
+
+    conf_load();
+    log_section("boot", "service 阶段启动");
+
+    if (!log_is_current()) {
+        log_reset_all();
+        log_msg("I", "boot", "清理上一轮日志（post-fs-data 未执行）");
+    }
+    snprintf(p, sizeof p, "%s/hb", g_run); unlink(p);
+    snprintf(p, sizeof p, "%s/sensor", g_run); unlink(p);
+
+    if (!phase_fresh()) {
+        pfs = 1;
+    } else if (phase_step(step, sizeof step) == 0) {
+        if (!strcmp(step, "safe-mode")) pfs = 2;
+        else if (strcmp(step, "done")) pfs = 3;
+    }
+    if (pfs == 2) log_msg("W", "boot", "post-fs-data 按安全模式跳过挂载（连续开机未完成），本次不重建");
+    else if (pfs == 1) log_msg("W", "boot", "post-fs-data 本次开机未正常执行（missing）：配置改写可能未落地");
+    else if (pfs == 3) log_msg("W", "boot", "post-fs-data 未完成（停在 %s），走重建 + 补挂兜底", step);
+
+    long ovn = ovr_count();
+    if (pfs == 3 || (ovn == 0 && !g_c.overrides_off && pfs != 2)) {
+        if (ovn == 0 && pfs != 3) log_msg("W", "boot", "覆盖层产物为 0，走重建 + 补挂兜底");
+        umount_overrides(0);
+        build_overrides();
+        mount_overrides();
+    } else if (pfs != 2) {
+        const char *why = "";
+        int hit = 0, all = 0;
+        int st = overrides_state(&why, &hit, &all);
+        if (st == 1) {
+            log_msg("W", "boot", "覆盖层只挂上一部分（%d/%d，%s），补挂", hit, all, why);
+            mount_overrides();
+        } else if (st != 0) {
+            log_msg("I", "boot", "覆盖层未生效（%s），补充挂载", why);
+            mount_overrides();
+        }
+    }
+
+    /* 状态恢复：与 sd_apply_state 一致 */
+    zones_scan();
+    if (!strcmp(g_c.temp_mode, "static")) shell_emul(shell_target());
+    else if (!strcmp(g_c.temp_mode, "charge")) charge_tick();
+    if (g_c.core_temp >= 20) spoof_apply(SC_CORE, g_c.core_temp, 0);
+    if (g_c.noncore_temp >= 20) spoof_apply(SC_NONCORE, g_c.noncore_temp, 0);
+    batt_sp_guard();
+    screen_tick();
+    screen_tick();
+    scr_tick();
+    sync_desc();
+    log_msg("I", "boot", "状态恢复: temp=%s core=%d noncore=%d hz=%s",
+            g_c.temp_mode, g_c.core_temp, g_c.noncore_temp, g_c.hz);
+
+    if (getenv("SD_NO_DAEMON")) {
+        /* 测试或手动编排：不拉起守护 */
+    } else if (daemon_pid() > 0) {
+        log_msg("I", "boot", "守护已在运行，跳过");
+    } else if (daemon_launch()) {
+        log_msg("I", "boot", "守护已拉起 pid=%ld", daemon_pid());
+    } else {
+        /* 开机头几十秒系统极忙，daemon 有时要 20 秒才被调度到 */
+        sleep(8);
+        if (daemon_pid() > 0) log_msg("I", "boot", "守护延迟拉起 pid=%ld", daemon_pid());
+        else log_msg("W", "boot", "守护拉起失败，请查看日志");
+    }
+
+    for (int i = 0; i < 60 && !boot_completed(); i++) sleep(1);
+    if (!boot_completed()) {
+        log_msg("W", "boot", "boot_completed 未在 60s 内就绪，退出");
+        return 0;
+    }
+    snprintf(p, sizeof p, "%s/boot.count", g_data);
+    write_str(p, "0\n");
+    return 0;
+}
+
+/* ---------------------------------------------------------------- install */
+
+/* 安装期描述：守护还没起，写「请重启」而不是「运行中」 */
+static void desc_set(const char *want)
+{
+    if (!g_moddir[0]) return;
+    char prop[MAXPATH + 32];
+    snprintf(prop, sizeof prop, "%s/module.prop", g_moddir);
+    if (access(prop, F_OK) != 0) return;
+
+    FILE *f = fopen(prop, "r");
+    if (!f) return;
+    char line[MAXLINE], buf[8192];
+    size_t o = 0;
+    int seen = 0;
+    while (fgets(line, sizeof line, f)) {
+        if (!strncmp(line, "description=", 12)) {
+            o += snprintf(buf + o, sizeof buf - o, "description=%s\n", want);
+            seen = 1;
+        } else {
+            size_t l = strlen(line);
+            if (o + l < sizeof buf) { memcpy(buf + o, line, l); o += l; }
+        }
+        if (o >= sizeof buf - MAXLINE) break;
+    }
+    fclose(f);
+    if (!seen) o += snprintf(buf + o, sizeof buf - o, "description=%s\n", want);
+    buf[o] = 0;
+
+    char tmp[MAXPATH + 48];
+    snprintf(tmp, sizeof tmp, "%s.t.%d", prop, (int)getpid());
+    if (write_str(tmp, buf) < 0) return;
+    if (rename(tmp, prop) < 0) unlink(tmp);
+}
+
+#define QC_QQ_URL "https://qun.qq.com/universal-share/share?ac=1&authKey=sxretTuuUbT6DSq6WUsRcAhqpzEtEmLdUgjcJW5EFkih769NPI7mFOtBWBsiLb56&busi_data=eyJncm91cENvZGUiOiIxMDAzNDgxNjYwIiwidG9rZW4iOiJnaGZRMVVNSCtOZFNyWUV4cEk2bU9Jd05neVpwUmVkOTIxV3VpcVRwS2Iram1rNC81TmtnNUJ3MjRxYm9JcGJEIiwidWluIjoiMjExMTgzNTIyMCJ9&data=Gr9CwynFwy41T0Lgv3epv7_E3bgXVe1lKsqwWOnF338a3I7veanebrcFNu2aJI8_5AZAHr7NXTdhgkf2iFtq-g&svctype=4&tempid=h5_group_info"
+
+static int app_install(void)
+{
+    char p[MAXPATH + 32];
+
+    printf("*******************************\n");
+    printf("  Quick Charge  v%s\n", VER);
+    printf("  by Xiaohao\n");
+    printf("*******************************\n");
+
+    char mfr[64] = "", model[96] = "", pm[64] = "", soc[32] = "", rel[32] = "";
+    getprop_v("ro.product.odm.manufacturer", mfr, sizeof mfr);
+    if (!mfr[0]) getprop_v("ro.product.vendor.manufacturer", mfr, sizeof mfr);
+    if (!mfr[0]) getprop_v("ro.product.manufacturer", mfr, sizeof mfr);
+    getprop_v("ro.vendor.oplus.market.name", model, sizeof model);
+    getprop_v("ro.product.model", pm, sizeof pm);
+    getprop_v("ro.soc.model", soc, sizeof soc);
+    getprop_v("ro.build.version.release", rel, sizeof rel);
+    for (char *q = soc; *q; q++) *q = (char)toupper((unsigned char)*q);
+
+    printf("- 机型  %s (%s) · %s · Android %s\n",
+           model[0] ? model : "未知", pm[0] ? pm : "?", soc[0] ? soc : "未知",
+           rel[0] ? rel : "?");
+
+    if (!strcasestr(mfr, "oppo") && !strcasestr(mfr, "oneplus") &&
+        !strcasestr(mfr, "realme")) {
+        printf("! 仅支持 OPPO / 一加 / realme（ColorOS / RealmeUI）\n");
+        printf("! 当前厂商: %s\n", mfr[0] ? mfr : "未知");
+        printf("! 不支持的机型，已中止安装\n");
+        return 1;
+    }
+
+    {
+        static const char *need[] = { "mount", "umount", "sed", "awk", NULL };
+        for (int i = 0; need[i]; i++) {
+            char c[96];
+            snprintf(c, sizeof c, "command -v %s >/dev/null 2>&1", need[i]);
+            if (system(c) != 0) {
+                printf("! 缺少 %s，中止安装\n", need[i]);
+                return 1;
+            }
+        }
+    }
+
+    printf("- 扫描温控 / 充电配置…\n");
+    conf_load();
+    mkdir_p(g_data);
+    snprintf(p, sizeof p, "%s/need_reboot", g_data);
+    {
+        char b[32];
+        snprintf(b, sizeof b, "%ld", (long)time(NULL));
+        if (write_str(p, b) < 0) write_str(p, "1");
+    }
+
+    zones_scan();
+    umount_overrides(0);
+    unlink(g_built);
+    build_overrides();
+
+    long ovn = ovr_count();
+    long nmn = 0;
+    const char *nmtag = "";
+    int rc = 2;
+
+    if (nm_active()) {
+        rc = nm_mirror();
+        if (rc != 2) {
+            nmn = count_lines(g_nm_list);
+            nmtag = "NoMount";
+        } else if (ovn > 0) {
+            printf("! NoMount 写入失败，重启后改用 bind mount\n");
+        }
+    } else if (mm_dir()) {
+        rc = nm_mirror();
+        if (rc != 2) {
+            nmn = count_lines(g_nm_list);
+            nmtag = mm_name();
+        } else if (ovn > 0) {
+            printf("! %s 写入失败，重启后改用 bind mount\n", mm_name());
+        }
+    }
+
+    /* 默认值：只补缺，不覆盖用户已有配置 */
+    {
+        static const char *DEFS[] = {
+            "temp_mode=charge", "shell_temp=30", "core_temp=off", "noncore_temp=off",
+            "chg_unlock=0", "cool_unlock=1", "curve_offset=120", "hz=off",
+            "power_scale=100", "cells_mode=auto", "off_manual=0", "overrides_off=0",
+            "overrides_manual=0", "log_level=2", "tick=15", NULL
+        };
+        mkdir_p(g_data);
+        if (access(g_state, F_OK) != 0) write_str(g_state, "");
+        for (int i = 0; DEFS[i]; i++) {
+            char k[48], v[64];
+            const char *eq = strchr(DEFS[i], '=');
+            size_t kl = eq ? (size_t)(eq - DEFS[i]) : strlen(DEFS[i]);
+            if (kl >= sizeof k) continue;
+            memcpy(k, DEFS[i], kl);
+            k[kl] = 0;
+            snprintf(v, sizeof v, "%s", eq ? eq + 1 : "");
+            if (conf_key(k, NULL, 0) < 0) state_set(k, v);
+        }
+    }
+
+    /* defrev 迁移：每一档都保留，老用户升级不能掉配置 */
+    {
+        char dv[16] = "";
+        int defrev = 3, defrev0 = 3, fresh = 0;
+        if (conf_key("defrev", dv, sizeof dv) == 0) {
+            defrev = atoi(dv);
+            if (defrev < 0) defrev = 3;
+            defrev0 = defrev;
+        } else {
+            state_set("defrev", "3");
+            defrev = 3;
+            fresh = 1;
+        }
+
+        if (defrev < 2) {
+            char sv[16] = "";
+            if (conf_key("shell_temp", sv, sizeof sv) == 0 && !strcmp(sv, "0")) {
+                state_set("shell_temp", "30");
+                printf("- 基础温度接到 30℃（温度墙参数已在新模型里取消）\n");
+            }
+            state_set("defrev", "2");
+        }
+        if (defrev < 3) {
+            char m[16] = "", om[16] = "";
+            conf_key("temp_mode", m, sizeof m);
+            conf_key("off_manual", om, sizeof om);
+            if ((!m[0] || !strcmp(m, "off")) && (!om[0] || !strcmp(om, "0"))) {
+                state_set("temp_mode", "charge");
+                printf("- 默认改为「仅充电」自动生效，插电即改写、拔电即还原\n");
+            }
+            state_set("defrev", "3");
+        }
+        if (defrev < 4) {
+            static const char *OLD[] = { "aggr", "wall", "fast_cap", "sentinel_limit",
+                                         "battery_limit", "curr_max", "curr_edge",
+                                         "cool_guard", NULL };
+            for (int i = 0; OLD[i]; i++) conf_del_key(OLD[i]);
+
+            char man[8] = "";
+            conf_key("shell_temp_manual", man, sizeof man);
+            if (strcmp(man, "1")) {
+                char sv[16] = "";
+                if (conf_key("shell_temp", sv, sizeof sv) == 0) {
+                    long sh = strtol(sv, NULL, 10);
+                    if (sh > 33 || sh <= 0) state_set("shell_temp", "30");
+                }
+            }
+            state_set("defrev", "4");
+        }
+        if (defrev < 6) {
+            char man[8] = "", sv[16] = "";
+            conf_key("shell_temp_manual", man, sizeof man);
+            conf_key("shell_temp", sv, sizeof sv);
+            if (strcmp(man, "1")) {
+                if (!strcmp(sv, "25") && defrev0 <= 3) {
+                    state_set("shell_temp", "30");
+                    printf("- 伪装温度 25℃ → 30℃（避开低温限流；想回退: qcmon base 25）\n");
+                } else if (!fresh) {
+                    printf("- 若升级后感觉比以前慢，可试 base 32（更暖更容易满速，但机身更热）\n");
+                }
+            }
+            char oo[8] = "", om[8] = "";
+            conf_key("overrides_off", oo, sizeof oo);
+            conf_key("overrides_manual", om, sizeof om);
+            if (!strcmp(oo, "1") && strcmp(om, "1")) {
+                state_set("overrides_off", "0");
+                printf("- 旧版「关闭配置改写」当时未生效，本版按开启处理\n");
+                printf("  确实要关闭: qcmon overrides off\n");
+            }
+            state_set("defrev", "6");
+        }
+
+        char m[16] = "";
+        if (conf_key("temp_mode", m, sizeof m) == 0 && !strcmp(m, "dyn")) {
+            state_set("temp_mode", "static");
+            printf("- 旧 dyn 模式已并入 static\n");
+        }
+    }
+    conf_load();
+
+    /* 二进制权限；从 C 版刷回 shell 版时旧 bin 会残留，顺手清掉 */
+    {
+        char bin[MAXPATH + 32];
+        snprintf(bin, sizeof bin, "%s/bin/qcmon", g_moddir);
+        if (access(bin, F_OK) == 0) chmod(bin, 0755);
+        char ch[16] = "";
+        if (prop_key("channel", ch, sizeof ch) == 0 && strcmp(ch, "c")) {
+            snprintf(bin, sizeof bin, "%s/bin", g_moddir);
+            rm_rf(bin);
+        }
+    }
+
+    snprintf(p, sizeof p, "%s/moddir", g_data);
+    write_str(p, g_moddir);
+
+    /* 描述与摘要 */
+    {
+        char desc[320], gear[64];
+        if (!strcmp(g_c.temp_mode, "charge")) snprintf(gear, sizeof gear, "温度伪装 %d℃（仅充电）", g_c.shell_temp);
+        else if (!strcmp(g_c.temp_mode, "static")) snprintf(gear, sizeof gear, "温度伪装 %d℃", g_c.shell_temp);
+        else snprintf(gear, sizeof gear, "温度伪装关闭");
+
+        long conf_n = nmn > 0 ? nmn : ovn;
+        if (g_c.overrides_off) snprintf(desc, sizeof desc, "❌ 请重启 · 重启后开始工作 · %s · 配置改写已关闭", gear);
+        else snprintf(desc, sizeof desc, "❌ 请重启 · 重启后开始工作 · %s · 配置 %ld 项", gear, conf_n);
+        desc_set(desc);
+    }
+
+    if (g_c.overrides_off) {
+        printf("- 配置改写已关闭（qcmon overrides on 可恢复）· 温度伪装照常生效\n");
+    } else if (ovn == 0) {
+        printf("- 无可改写配置 · 运行期温度伪装照常生效\n");
+    } else if (nmn > 0) {
+        printf("- 覆盖  %ld 个配置 · %s 接管 %ld 个\n", ovn, nmtag, nmn);
+    } else {
+        printf("- 覆盖  %ld 个配置（bind mount）\n", ovn);
+    }
+
+    printf("- 温控  %s\n",
+           !strcmp(g_c.temp_mode, "charge") ? "仅充电时改写 · 重启后自动启动" :
+           !strcmp(g_c.temp_mode, "static") ? "全场景改写 · 重启后自动启动" :
+           "已关闭 · 可在面板打开");
+    printf("- 反馈  QQ 群（浏览器自动打开）\n");
+    printf("- 完成，重启后生效\n");
+
+    log_msg("I", "install", "QQ群 %s", QC_QQ_URL);
+
+    if (system("command -v am >/dev/null 2>&1") == 0)
+        if (system("am start -a android.intent.action.VIEW -d '" QC_QQ_URL "' >/dev/null 2>&1 &") < 0) { }
+    return 0;
+}
+
+/* -------------------------------------------------------------- uninstall */
+
+static int app_uninstall(void)
+{
+    char p[MAXPATH + 32];
+
+    /* 模块目录：优先 $DATA/moddir（安装时落的），再退 argv/环境 */
+    snprintf(p, sizeof p, "%s/moddir", g_data);
+    {
+        char d[MAXPATH] = "";
+        if (read_line(p, d, sizeof d) == 0 && d[0] && !g_moddir[0])
+            snprintf(g_moddir, sizeof g_moddir, "%s", d);
+    }
+
+    daemon_stop();
+    umount_module_mounts();
+    umount_overrides(0);
+
+    /* 温区：先清 emul_temp，再把被 bind 的 temp 卸掉 */
+    zones_scan();
+    for (int i = 0; i < g_zn; i++) {
+        char e[MAXPATH + 16];
+        snprintf(e, sizeof e, "%s/emul_temp", g_z[i].path);
+        if (access(e, F_OK) == 0) write_str(e, "0\n");
+        snprintf(e, sizeof e, "%s/temp", g_z[i].path);
+        umount2(e, MNT_DETACH);
+    }
+
+    /* 守护已死，票权只能这里撤 */
+    uf_recover();
+
+    /* 伪装目录 */
+    if (g_spoof_dir[0] && access(g_spoof_dir, F_OK) == 0) {
+        DIR *d = opendir(g_spoof_dir);
+        if (d) {
+            struct dirent *de;
+            while ((de = readdir(d))) {
+                if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+                char q[MAXPATH + 96];
+                snprintf(q, sizeof q, "%s/%s", g_spoof_dir, de->d_name);
+                unlink(q);
+            }
+            closedir(d);
+        }
+        rmdir(g_spoof_dir);
+    }
+
+    /* shell-temp 全 0 */
+    if (access(g_shellproc, F_OK) == 0) {
+        FILE *f = fopen(g_shellproc, "w");
+        if (f) {
+            for (int i = 0; i <= 9; i++) fprintf(f, "%d 0\n", i);
+            fclose(f);
+        }
+    }
+
+    /* NoMount 规则还活在内核里，必须让它 reload */
+    if (nm_active()) nm_reload();
+
+    /* 刷新率 / 帧率 / horae */
+    {
+        char pv[32] = "", mv[32] = "", mcfr[32] = "";
+        conf_key("hz_prev_peak", pv, sizeof pv);
+        conf_key("hz_prev_min", mv, sizeof mv);
+        conf_key("hz_prev_mcfr", mcfr, sizeof mcfr);
+
+        char c[256];
+        if (pv[0] && strcmp(pv, "null")) {
+            snprintf(c, sizeof c, "settings put system peak_refresh_rate %s 2>/dev/null", pv);
+            if (system(c) < 0) { }
+        } else if (system("settings delete system peak_refresh_rate 2>/dev/null") < 0) { }
+
+        if (mv[0] && strcmp(mv, "null")) {
+            snprintf(c, sizeof c, "settings put system min_refresh_rate %s 2>/dev/null", mv);
+            if (system(c) < 0) { }
+        } else if (system("settings delete system min_refresh_rate 2>/dev/null") < 0) { }
+
+        if (mcfr[0] && strcmp(mcfr, "none")) {
+            snprintf(c, sizeof c, "settings put secure match_content_frame_rate %s 2>/dev/null", mcfr);
+            if (system(c) < 0) { }
+            snprintf(c, sizeof c, "cmd display set-match-content-frame-rate-policy %s >/dev/null 2>&1", mcfr);
+            if (system(c) < 0) { }
+        } else if (system("settings put secure match_content_frame_rate 2 2>/dev/null") < 0) { }
+
+        char hv[8] = "";
+        if (conf_key("horae", hv, sizeof hv) == 0 && !strcmp(hv, "0")) {
+            if (system("setprop persist.sys.horae.enable 1 2>/dev/null") < 0) { }
+            if (system("start horae 2>/dev/null") < 0) { }
+        }
+    }
+
+    /* 亮屏降流 / 阶梯解锁：只把仍是我们写的值还原回去 */
+    cool_restore();
+    unlock_restore();
+
+    /* 屏幕状态参数先归零，再按 scr.orig 还原被回写过的节点 */
+    {
+        static const char *IG[] = {
+            "/sys/module/oplus_chg/parameters/ignore_screen_state",
+            "/sys/module/oplus_chg_v2/parameters/ignore_screen_state",
+            "/sys/module/oplus_charge/parameters/ignore_screen_state",
+            "/sys/module/oplus_chg/parameters/chg_ignore_screen_state", NULL
+        };
+        for (int i = 0; IG[i]; i++) {
+            char q[MAXPATH];
+            rp(IG[i], q, sizeof q);
+            if (access(q, F_OK) == 0) write_str(q, "0\n");
+        }
+    }
+    scr_release();
+
+    /* 最后删数据目录 */
+    rm_rf(g_data);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *d = getenv("SD_DATA");
@@ -6062,9 +7759,11 @@ int main(int argc, char **argv)
     if (ab && *ab) snprintf(g_adb, sizeof g_adb, "%s", ab);
     const char *sr = getenv("SD_SYSROOT");
     if (sr && *sr) snprintf(g_sys, sizeof g_sys, "%s", sr);
-    /* SD_MODDIR 是正式名；MODDIR 兼容 2.9.43 的 service.sh 只导出了 MODDIR */
+    /* SD_MODDIR 是正式名；MODDIR 兼容 2.9.43 的 service.sh 只导出了 MODDIR；
+     * MODPATH 是 Magisk 安装期（customize.sh）的解压目录 */
     const char *md = getenv("SD_MODDIR");
     if (!md || !*md) md = getenv("MODDIR");
+    if (!md || !*md) md = getenv("MODPATH");
     if (md && *md) snprintf(g_moddir, sizeof g_moddir, "%s", md);
 
     paths_init();
@@ -6073,11 +7772,16 @@ int main(int argc, char **argv)
     mkdir_p(g_run);
 
     if (argc > 1) {
-        if (!strcmp(argv[1], "-v") || !strcmp(argv[1], "--version")) {
+        if (!strcmp(argv[1], "-v") || !strcmp(argv[1], "--version") ||
+            !strcmp(argv[1], "ver") || !strcmp(argv[1], "version")) {
             printf("qcmon %s\n", VER);
             return 0;
         }
         conf_load();
+        if (!strcmp(argv[1], "install")) return app_install();
+        if (!strcmp(argv[1], "post-fs-data") || !strcmp(argv[1], "pfs")) return app_pfs();
+        if (!strcmp(argv[1], "service")) return app_service();
+        if (!strcmp(argv[1], "uninstall")) return app_uninstall();
         if (!strcmp(argv[1], "help") || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
             app_help();
             return 0;
@@ -6087,12 +7791,43 @@ int main(int argc, char **argv)
         if (!strcmp(argv[1], "mount")) return app_mount_cmd();
         if (!strcmp(argv[1], "umount")) return app_umount_cmd();
         if (!strcmp(argv[1], "rebuild")) return app_rebuild_cmd();
-        if (!strcmp(argv[1], "ovr")) return app_ovr(argc, argv);
+        if (!strcmp(argv[1], "ovr") || !strcmp(argv[1], "overrides")) return app_ovr(argc, argv);
         if (!strcmp(argv[1], "status")) { app_status(); return 0; }
+        if (!strcmp(argv[1], "json")) { app_json(); return 0; }
+        if (!strcmp(argv[1], "power")) return app_power();
+        if (!strcmp(argv[1], "env")) return app_env();
+        if (!strcmp(argv[1], "probe")) return app_probe();
+        if (!strcmp(argv[1], "diag")) return app_diag(argc, argv);
+        if (!strcmp(argv[1], "tiers")) return app_tiers();
+        if (!strcmp(argv[1], "snap")) return app_snap();
+        if (!strcmp(argv[1], "restart")) return app_restart();
+        if (!strcmp(argv[1], "reboot-safe")) return app_reboot_safe();
+        if (!strcmp(argv[1], "reset")) return app_reset();
+        if (!strcmp(argv[1], "menu")) return app_menu();
         if (!strcmp(argv[1], "ufcs")) return app_ufcs();
         if (!strcmp(argv[1], "get")) return app_get(argc, argv);
         if (!strcmp(argv[1], "set")) return app_set(argc, argv);
         if (!strcmp(argv[1], "log") || !strcmp(argv[1], "logs")) return app_log(argc, argv);
+        if (!strcmp(argv[1], "temp")) {
+            if (argc < 3) { printf("用法: temp <off|static|charge> [℃]\n"); return 1; }
+            return set_temp(argv[2], argc > 3 ? argv[3] : NULL);
+        }
+        if (!strcmp(argv[1], "shell")) {
+            const char *v = argc > 2 ? argv[2] : "";
+            if (!*v || !strcmp(v, "off")) return set_temp("off", NULL);
+            return set_temp("static", v);
+        }
+        if (!strcmp(argv[1], "core")) return set_scope(SC_CORE, argc > 2 ? argv[2] : "off");
+        if (!strcmp(argv[1], "noncore")) return set_scope(SC_NONCORE, argc > 2 ? argv[2] : "off");
+        if (!strcmp(argv[1], "base")) return set_base(argc > 2 ? argv[2] : "");
+        if (!strcmp(argv[1], "pscale")) return set_pscale(argc > 2 ? argv[2] : "100");
+        if (!strcmp(argv[1], "batt")) return set_batt(argc > 2 ? argv[2] : "off");
+        if (!strcmp(argv[1], "unlock")) return set_unlock(argc > 2 ? argv[2] : "on");
+        if (!strcmp(argv[1], "cool")) return set_cool(argc > 2 ? argv[2] : "on");
+        if (!strcmp(argv[1], "cells")) return set_cells(argc > 2 ? argv[2] : "auto");
+        if (!strcmp(argv[1], "level")) return set_level(argc > 2 ? argv[2] : "on");
+        if (!strcmp(argv[1], "hz")) return set_hz(argc > 2 ? argv[2] : "off", argc > 3 ? argv[3] : NULL);
+        if (!strcmp(argv[1], "hzguard")) return set_hzguard(argc > 2 ? argv[2] : "on");
         if (!strcmp(argv[1], "zones")) {
             zones_scan();
             for (int i = 0; i < g_zn; i++)
@@ -6194,6 +7929,18 @@ int main(int argc, char **argv)
         mount_overrides();
     }
     log_msg("I", "daemon", "qcmon %s 启动：tick=%ds mode=%s", VER, g_c.tick, g_c.temp_mode);
+    /* 混合安装（二进制新、脚本旧）只能靠这行反推跑的是哪份代码 */
+    {
+        char fp[128], dv[MAXPATH + 32];
+        cfg_fingerprint(fp, sizeof fp);
+        snprintf(dv, sizeof dv, "%s/daemon.ver", g_run);
+        {
+            char b[192];
+            snprintf(b, sizeof b, "%s-%s\n", VER, fp);
+            write_str(dv, b);
+        }
+        log_msg("I", "daemon", "代码指纹 %s-%s", VER, fp);
+    }
     if (g_c.log_level >= 1) log_env();
 
     while (!g_stop) {
