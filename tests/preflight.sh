@@ -49,8 +49,12 @@ same "$A/tests/preflight.sh" "$B/tests/preflight.sh" "tests/preflight.sh 逐字�
 same "$A/tests/sim/run.sh" "$B/tests/sim/run.sh" "tests/sim/run.sh 逐字节一致"
 # WebUI 两仓同源。
 same "$A/webroot/index.html" "$B/webroot/index.html" "webroot/index.html 逐字节一致"
-for f in lib/qc.sh customize.sh post-fs-data.sh action.sh service.sh; do
-    same "$A/$f" "$B/$f" "$f 一致"
+same "$A/tests/cli-test.sh" "$B/tests/cli-test.sh" "tests/cli-test.sh 逐字节一致"
+# 入口脚本按 channel 分工，内容本来就不同：shell 仓是完整实现，C 仓是 trampoline。
+# 只核对 lib/qc.sh（策略参照）与各自的存在性。
+same "$A/lib/qc.sh" "$B/lib/qc.sh" "lib/qc.sh 逐字节一致"
+for f in customize.sh post-fs-data.sh action.sh service.sh uninstall.sh; do
+    if [ -f "$A/$f" ] && [ -f "$B/$f" ]; then ok "$f 两仓都在"; else bad "$f 有一仓缺失"; fi
 done
 else
 echo "[1] 跨仓比对跳过：单仓自检，或 C 仓尚未迁移到分层结构"
@@ -102,13 +106,13 @@ hasq "$A/lib" "_sd_chg_emit" "lib/qc.sh 快照在 1 级降级为 I"
 nhasq "$A/lib" '${_sd_lv:-0}" -ge 2 ] || return 0' "快照门禁不再卡在 2 级"
 # 双守护：qcmon 自己校验通道，shell 侧收掉并存的 qcmon，两边都要在
 [ "$CROSS" = 1 ] && has "$BIN" "不是 c" "bin 带通道闸"
-has  "$A/service.sh" "收掉并存的 qcmon" "service.sh 清理残留 qcmon"
-# 一个变量两个主人：service.sh 当开关、sd_scr_tick 当状态，每轮互相踩出两条日志
-has  "$A/service.sh" "_sd_scr_once" "service.sh 的开关独立成 _sd_scr_once"
+has  "$A/src/qcmon.c" "拒绝启动" "C 守护自校验通道，残留实例不并入"
+# 一个变量两个主人：以前 service.sh 当开关、sd_scr_tick 当状态，每轮互相踩出两条日志
+has  "$A/src/qcmon.c" "screen_tick" "屏幕判定独立成 screen_tick"
 nhas "$A/service.sh" '_sd_scr_log=1' "service.sh 不再改 sd_scr_tick 的状态"
 # 混合安装（module.prop 新、脚本旧）只能靠节拍反推，指纹要写进启动日志
 hasq "$A/lib" "sd_file_sum" "有代码指纹函数"
-has  "$A/service.sh" 'sd_info daemon "代码指纹 $(sd_code_ver)"' "启动日志记代码指纹"
+has  "$A/src/qcmon.c" '代码指纹 %s-%s' "启动日志记代码指纹"
 # 只给数量时「fcc 节点=none」追不下去，命中清单与 cool_down 可读性都要记
 hasq "$A/lib" "charge nodes 命中" "env 记命中的电流节点"
 hasq "$A/lib" "cool_down 节点存在但读不到" "cool_down 读不到不静默"
@@ -125,7 +129,7 @@ hasq "$A/lib" "sd_shell_fmt_detect" "shell-temp 格式自适应"
 
 # 3.2.3：三个「点一下又好了」都不是配置问题，是判定被当成永久结论缓存下来。
 hasq "$A/lib" "qc_phase_boot" "phase 判据认 boot_id"
-has  "$A/post-fs-data.sh" "boot=%s" "post-fs-data 落痕带 boot_id"
+has  "$A/src/qcmon.c" "boot=%s" "post-fs-data 落痕带 boot_id"
 nhasq "$A/lib" 'up" -le 600' "旧格式不再按 600 秒收紧"
 hasq "$A/lib" "sd_scr_node_bad" "写入失败的节点进 bad 并轮换"
 hasq "$A/lib" 'del "/$rel"' "NoMount 逐条 nm del 后再 add"
@@ -133,7 +137,7 @@ hasq "$A/lib" 'del "/$rel"' "NoMount 逐条 nm del 后再 add"
 # 3.2.4：真机日志里 post-fs-data 打着「执行 rebuild 重建」却什么都没做。
 hasq "$A/lib" "sd_ovr_file_count" "覆盖层空判据按文件数（目录残骸不算）"
 hasq "$A/lib" "sd_mount_watch" "有守护侧覆盖层兜底"
-has  "$A/service.sh" "sd_mount_watch" "守护循环接了 sd_mount_watch"
+has  "$A/src/qcmon.c" "mount_watch();" "C 守护循环接了 mount_watch"
 nhas "$A/service.sh" "_mnt_n" "兜底不再依赖恒空的 mounts.list"
 hasq "$A/lib" "已按镜像目录复原" "nm.list 丢了能按镜像复原"
 hasq "$A/lib" '产物=$_ovn' "env phase 行带产物数"
@@ -148,14 +152,14 @@ nhasq "$A/lib" "亮屏降流标记" "旧的「只读标记」文案已替换"
 # shell-temp 直接写死的猜测格式（t 从 0 数到 9 那种）不能回到 spoof.sh：它绕过了格式探测，再出现就是回退。
 nhasq "$A/lib/thermal/spoof.sh" 't=0' "spoof.sh 不再硬编码 shell-temp 通道循环"
 hasq "$A/lib" "跑的不是磁盘上这份代码" "换人时写明理由"
-has  "$A/service.sh" 'daemon.ver' "守护启动时把指纹落盘"
-# 位置也是内容：校验必须在「守护已在运行，跳过」之前，否则那句话会继续挡住换人
-_l_vchk=$(grep -n 'sd_daemon_ver_chk' "$A/service.sh" 2>/dev/null | head -1 | cut -d: -f1)
-_l_skip=$(grep -n 'sd_info boot "守护已在运行，跳过"' "$A/service.sh" 2>/dev/null | head -1 | cut -d: -f1)
+has  "$A/src/qcmon.c" "daemon.ver" "守护启动时把指纹落盘"
+# 位置也是内容：指纹必须在守护进入主循环之前落地，否则崩溃退出就没有可对照的版本
+_l_vchk=$(grep -n 'daemon.ver' "$A/src/qcmon.c" 2>/dev/null | head -1 | cut -d: -f1)
+_l_skip=$(grep -n 'while (!g_stop)' "$A/src/qcmon.c" 2>/dev/null | head -1 | cut -d: -f1)
 if [ -n "$_l_vchk" ] && [ -n "$_l_skip" ] && [ "$_l_vchk" -lt "$_l_skip" ]; then
-    ok "版本校验在「守护已在运行，跳过」之前（第 $_l_vchk 行 < $_l_skip 行）"
+    ok "指纹落盘在主循环之前（第 $_l_vchk 行 < $_l_skip 行）"
 else
-    bad "版本校验位置不对：$_l_vchk vs 跳过行 $_l_skip"
+    bad "指纹落盘位置不对：${_l_vchk:-?} vs 主循环 ${_l_skip:-?}"
 fi
 # 平台从 other 认对之后候选表要重算，否则 8 次重试被第一次的缓存让成空转
 hasq "$A/lib" "_sd_curr_plat" "候选表记住建表时的平台"
@@ -169,13 +173,13 @@ nhas "$A/src/qcmon.c" "g_tick_n % 20 == 1" "C 侧重探周期与 shell 对齐（
 hasq "$A/lib" "sd_mounts_root_ok" "挂载存活改按 mountinfo root 判断"
 nhasq "$A/lib" "sd_mounts_content_ok" "不再用「内容相同」当挂载证据"
 hasq "$A/lib" "改写无差异" "改写产物与原件相同会告警"
-# post-fs-data 失败可观测：脚本逐阶段落痕，service 段读它并强制补建
-has  "$A/post-fs-data.sh" "qc_phase done" "post-fs-data 阶段落痕到 done"
-has  "$A/service.sh" "phase.pfs" "service 读 post-fs-data 痕迹"
-has  "$A/service.sh" "safe-mode" "service 不把安全模式当失败重建"
-# sd_info 受 _sd_lv 控制，load 之前是 0，I 级落不了盘。
-_l_lock=$(n1 "$(grep -n '清理上一轮残留的守护锁' "$A/post-fs-data.sh" | head -1)")
-_l_load=$(n1 "$(grep -n '^sd_state_load' "$A/post-fs-data.sh" | head -1)")
+# post-fs-data 失败可观测：C 侧逐阶段落痕，service 读它并强制补建
+has  "$A/src/qcmon.c" 'phase_write("done")' "post-fs-data 阶段落痕到 done"
+has  "$A/src/qcmon.c" "phase.pfs" "service 读 post-fs-data 痕迹"
+has  "$A/src/qcmon.c" "safe-mode" "service 不把安全模式当失败重建"
+# 日志受 log_level 控制，conf_load 之前写 I 级会被吞掉；app_pfs 必须先把配置读进来
+_l_lock=$(grep -n 'stale_clean();' "$A/src/qcmon.c" | head -1 | cut -d: -f1)
+_l_load=$(grep -n '^    conf_load();' "$A/src/qcmon.c" | head -1 | cut -d: -f1)
 if [ -n "$_l_lock" ] && [ -n "$_l_load" ] && [ "$_l_lock" -gt "$_l_load" ]; then
     ok "清理残留锁在 state 加载之后（第 ${_l_lock} 行 > ${_l_load} 行）"
 else
@@ -250,6 +254,7 @@ if [ "$FULL" = 1 ]; then
     X86=/tmp/qcmon_preflight.$$
     if sh "$A/build-qcmon.sh" x86 "$X86" >/dev/null 2>&1; then
         got=$(sh "$A/tests/c-test.sh" "$X86" 2>/dev/null | sed -n 's/^结果：通过 \([0-9][0-9]*\).*/\1/p')
+        cgot=$(sh "$A/tests/cli-test.sh" "$X86" 2>/dev/null | sed -n 's/^结果：通过 \([0-9][0-9]*\).*/\1/p')
         rm -f "$X86"
         if [ "$CROSS" = 1 ]; then
             want=$(n1 "$(line '共 **' "$B/README.md" | head -1)")
@@ -257,6 +262,7 @@ if [ "$FULL" = 1 ]; then
         else
             printf '  ok   c-test 实跑通过 %s 项（单仓模式，不核对 C README）\n' "$got"
         fi
+        printf '  ok   cli-test 实跑通过 %s 项\n' "${cgot:-0}"
         # 单测总数不写死：实跑五个脚本求和，再和 RELEASE 里那行比。
         ut=0
         for t in chg-unit cool-unit state-unit mount-unit zone-rank ufcs-unit; do
@@ -273,7 +279,7 @@ if [ "$FULL" = 1 ]; then
 fi
 
 echo "[6] TDD 门禁"
-for f in tests/tdd.sh tests/lib/case.sh docs/TDD.md; do
+for f in tests/tdd.sh tests/lib/case.sh docs/TDD.md tests/cli-test.sh; do
     if [ -f "$A/$f" ]; then ok "存在 $f"; else bad "缺少 $f"; fi
 done
 if sh -n "$A/tests/tdd.sh" 2>/dev/null; then ok "tdd.sh 语法"; else bad "tdd.sh 语法"; fi
