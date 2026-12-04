@@ -54,8 +54,8 @@ sh tests/tdd.sh quick                      # 5. 确认没把别处弄红
 | `lib/plat/*` | zone-rank、cool-unit、ufcs-unit |
 | `lib/thermal/*` | cool-unit、zone-rank |
 | `lib/ui/report.sh` | regress-3.2.4/5 |
-| `service.sh` / `post-fs-data.sh` / `action.sh` | regress-3.2.3/4/5 |
-| `src/qcmon.c` | `tests/c-test.sh`（需编译） |
+| 入口 trampoline（`service.sh` 等 5 个） | regress-3.2.3/4/5（只查存在与接线） |
+| `src/qcmon.c` | `tests/c-test.sh` + `tests/cli-test.sh`（需编译） |
 
 ## 旧测试怎么处理
 
