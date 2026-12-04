@@ -101,6 +101,12 @@ hasq "$A/lib" "sd_cool_restore" "lib/qc.sh 有原值还原函数"
 nhasq "$A/lib" "只记录不写入" "lib/qc.sh 不再声称只读"
 nhas "$A/service.sh" '_ws=3' "service.sh 充电时不再压到 3s"
 
+# 电压红线：过压不可逆，C 守护与参考实现两侧都要有，且必须在 2 秒切片里跑
+has  "$A/src/qcmon.c" "电压红线" "src/qcmon.c 有电压红线"
+has  "$A/src/qcmon.c" "ovp_tick()" "src/qcmon.c 切片里跑了 ovp_tick"
+nhasq "$A/lib" "CHG_DISABLE/force_val" "电压红线不写 CHG_DISABLE（停充归原厂）"
+hasq "$A/lib" "电压红线" "lib 有电压红线"
+
 # 3.1.14：日志里得有功率。
 hasq "$A/lib" "_sd_chg_emit" "lib/qc.sh 快照在 1 级降级为 I"
 nhasq "$A/lib" '${_sd_lv:-0}" -ge 2 ] || return 0' "快照门禁不再卡在 2 级"
@@ -265,7 +271,7 @@ if [ "$FULL" = 1 ]; then
         printf '  ok   cli-test 实跑通过 %s 项\n' "${cgot:-0}"
         # 单测总数不写死：实跑五个脚本求和，再和 RELEASE 里那行比。
         ut=0
-        for t in chg-unit cool-unit state-unit mount-unit zone-rank ufcs-unit; do
+        for t in chg-unit cool-unit ovp-unit state-unit mount-unit zone-rank ufcs-unit; do
             n=$(sh "$A/tests/$t.sh" 2>/dev/null | sed -n 's/.*通过 \([0-9][0-9]*\)，失败.*/\1/p')
             ut=$((ut + ${n:-0}))
         done
@@ -283,7 +289,7 @@ for f in tests/tdd.sh tests/lib/case.sh docs/TDD.md tests/cli-test.sh; do
     if [ -f "$A/$f" ]; then ok "存在 $f"; else bad "缺少 $f"; fi
 done
 if sh -n "$A/tests/tdd.sh" 2>/dev/null; then ok "tdd.sh 语法"; else bad "tdd.sh 语法"; fi
-for u in chg-unit cool-unit state-unit mount-unit zone-rank ufcs-unit regress-3.2.3 regress-3.2.4 regress-3.2.5; do
+for u in chg-unit cool-unit ovp-unit state-unit mount-unit zone-rank ufcs-unit regress-3.2.3 regress-3.2.4 regress-3.2.5; do
     if [ -f "$A/tests/$u.sh" ]; then ok "快层套件 $u"; else bad "快层缺 $u"; fi
 done
 # 快层是给改代码时用的，文档里必须写出来；否则下一个人还是只会跑 full。

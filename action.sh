@@ -27,6 +27,7 @@ Quick Charge (QC) 控制入口。
   ufcs <on|off>                UFCS / PPS 自动提流（默认开；检测到公有快充就接管）
   ufcs mv <4000-4600>          目标电池电压 mV
   ufcs t <36-60>               提流熔断温度 ℃
+  ovp <on|off|4300-4650>       电压红线：单芯超阈值就撤票交还原厂（默认 4575，0 关）
   power                        电流 / 电压 / 功率读数（JSON，供面板采样）
   pscale <50-200>              电流校准百分比，读数偏低/偏高时微调（默认 100）
   cells <auto|1|2>             电芯数：自动判断 / 强制单芯 / 强制双芯
@@ -111,6 +112,17 @@ sd_do_status() {
         fi
     else
         printf '降流解锁  关闭（亮屏被降流时只记录）\n'
+    fi
+    if [ "$(sd_state_get ovp_guard 1)" = 1 ]; then
+        if [ -f "$SD_OVP_HOLD" ]; then
+            printf '电压红线  %smV · 已触发，锁存到拔线（撤票并还原 cool_down）\n' \
+                "$(sd_state_int ovp_mv 4575 4300 4650)"
+        else
+            printf '电压红线  %smV 连两拍 / 4610mV 单拍（撤票交还原厂，锁存到拔线）\n' \
+                "$(sd_state_int ovp_mv 4575 4300 4650)"
+        fi
+    else
+        printf '电压红线  关闭\n'
     fi
     printf '温度哨兵  %s %s℃  [%s]\n' "$sz" "${real:--}" "${src:-未读到}"
     [ "$_sd_screen_ticks" -gt 0 ] || sd_screen_tick
@@ -574,6 +586,24 @@ case "$1" in
                      sd_cool_restore
                      echo "降流解锁 -> 关闭（已还原原值）" ;;
                  *)  echo "用法: cool on|off"; exit 1 ;;
+             esac ;;
+    ovp)     shift
+             v="${1:-}"
+             case "$v" in
+                 ''|on|1)
+                     sd_state_set ovp_guard 1
+                     rm -f "$SD_OVP_HOLD" 2>/dev/null
+                     echo "电压红线 -> 开启（$(sd_state_int ovp_mv 4575 4300 4650)mV 连两拍 / 4610mV 单拍）" ;;
+                 off|0)
+                     sd_state_set ovp_guard 0
+                     rm -f "$SD_OVP_HOLD" 2>/dev/null
+                     echo "电压红线 -> 关闭" ;;
+                 *)
+                     case "$v" in *[!0-9]*) echo "用法: ovp on|off|4300-4650"; exit 1 ;; esac
+                     { [ "$v" -ge 4300 ] && [ "$v" -le 4650 ]; } || { echo "阈值需为 4300~4650 的整数"; exit 1; }
+                     sd_state_set ovp_guard 1
+                     sd_state_set ovp_mv "$v"
+                     echo "电压红线 -> ${v}mV 连两拍（硬线固定 4610mV）" ;;
              esac ;;
     tiers)   sd_tier_report ;;
     cells)    shift

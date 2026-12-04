@@ -849,6 +849,35 @@ run umount >/dev/null 2>&1
 has "撤下时调 nm del" "del /vendor/etc/charging_9.txt" /tmp/qct/nm.args
 chk "撤下后 nm.list 清空" "$([ -s "$BASE/data/nm.list" ] && echo yes || echo no)" "no"
 
+# 26. 电压红线
+echo "[26] 电压红线"
+setup; state static 30; screen_on
+printf '4620000\n' >"$ROOT/sys/class/power_supply/battery/voltage_now"
+daemon_start; sleep 5; daemon_stop
+[ -f "$BASE/data/run/ovp.hold" ] && ok "单芯 4620mV 单拍触发" || bad "电压红线未触发"
+chk "锁存记 hard" "$(cut -d'|' -f3 "$BASE/data/run/ovp.hold" 2>/dev/null)" "hard"
+chk "触发时 cool_down 还原成 7" "$(val "$ROOT/sys/class/oplus_chg/battery/cool_down")" "7"
+
+# 拔线解锁
+printf 'Discharging\n' >"$ROOT/sys/class/power_supply/battery/status"
+printf '0\n'           >"$ROOT/sys/class/power_supply/usb/voltage_now"
+printf '0\n'           >"$ROOT/sys/class/power_supply/battery/current_now"
+daemon_start; sleep 4; daemon_stop
+chk "拔线后锁存清掉" "$([ -f "$BASE/data/run/ovp.hold" ] && echo yes || echo no)" "no"
+
+# 关掉开关后不再触发
+setup; state static 30; screen_on
+printf '4620000\n' >"$ROOT/sys/class/power_supply/battery/voltage_now"
+run ovp off >/dev/null 2>&1
+daemon_start; sleep 4; daemon_stop
+chk "ovp off 后不锁存" "$([ -f "$BASE/data/run/ovp.hold" ] && echo yes || echo no)" "no"
+
+# 正常电压不触发
+setup; state static 30; screen_on
+daemon_start; sleep 4; daemon_stop
+chk "4219mV 不触发" "$([ -f "$BASE/data/run/ovp.hold" ] && echo yes || echo no)" "no"
+chk "status 里有电压红线行" "$(run status 2>/dev/null | grep -c '电压红线')" "1"
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]
