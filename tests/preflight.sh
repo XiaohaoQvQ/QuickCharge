@@ -124,6 +124,15 @@ else
 fi
 hasq "$A/uninstall.sh" "qcmon" "卸载白名单认 qcmon"
 
+# boot_completed 超时不能退出：慢开机机型会被整段跳过，守护根本不启动。
+# C 仓 service.sh 是 trampoline，这段只在 shell 仓检查。
+if grep -q 'sd_wait_boot' "$A/service.sh" 2>/dev/null; then
+    nhas "$A/service.sh" 'boot_completed 未在 60s 内就绪，退出' "boot 超时不退出"
+    has  "$A/service.sh" '继续启动（守护内会再等一轮）' "boot 超时后继续启动"
+else
+    ok "service.sh 是 trampoline，跳过 boot 超时断言"
+fi
+
 # 3.1.14：日志里得有功率。
 hasq "$A/lib" "_sd_chg_emit" "lib/qc.sh 快照在 1 级降级为 I"
 nhasq "$A/lib" '${_sd_lv:-0}" -ge 2 ] || return 0' "快照门禁不再卡在 2 级"

@@ -314,10 +314,15 @@ fi
 
 sd_dump_env
 
-sd_wait_boot 60 || { sd_warn boot "boot_completed 未在 60s 内就绪，退出"; exit 0; }
-[ "$(getprop sys.boot_completed)" = "1" ] || exit 0
-
-printf '0\n' 2>/dev/null >"$SD_DATA/boot.count"
+# 60 秒拿不到 boot_completed 就继续，不退出：慢开机机型（老 MTK + 大量自启）
+# 会被这条硬门槛整段跳过，守护根本不启动，表现为「模块完全没生效」。
+# 守护内部还会再等一轮（sd_wait_boot 默认 60s），超时同样继续。
+# 未就绪时不写 boot.count：那是安全模式的成功计数，不能替一次没完成的启动销账。
+if sd_wait_boot 60; then
+    printf '0\n' 2>/dev/null >"$SD_DATA/boot.count"
+else
+    sd_warn boot "boot_completed 未在 60s 内就绪，继续启动（守护内会再等一轮）"
+fi
 
 _ovn=$(sd_ovr_file_count)
 
