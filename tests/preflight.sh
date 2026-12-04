@@ -213,9 +213,17 @@ if [ "$vc_calc" -ge 3011001 ]; then
 else
     ok "versionCode 反算跳过：$v_prop 早于 3.1.10 的 7 位编码"
 fi
-case "$(grep -o '"zipUrl": *"[^"]*"' "$A/update.json")" in
-    *"$v_prop"*) ok "zipUrl 指向 $v_prop" ;;
-    *) bad "zipUrl 没跟着改：$(grep -o '"zipUrl": *"[^"]*"' "$A/update.json")" ;;
+# tag 规则：shell 仓 v3.2.24，C 仓 3.2.24-c（-c 通道不带 v）。
+# 3.2.24 那次 tag 漏了 v、update.json 却按带 v 写，更新链接 404 了一整天没人发现——
+# 只比「字符串里含版本号」不够，得比 tag 段本身。
+case "$v_prop" in
+    *-c) _want_tag="$v_prop" ;;
+    *)   _want_tag="v$v_prop" ;;
+esac
+_zipurl=$(grep -o '"zipUrl": *"[^"]*"' "$A/update.json" | sed 's/.*"\([^"]*\)"$/\1/')
+case "$_zipurl" in
+    *"/download/$_want_tag/"*) ok "zipUrl tag=$_want_tag" ;;
+    *) bad "zipUrl tag 不对：期望 $_want_tag，实际 $_zipurl" ;;
 esac
 
 # README 不在打包范围，升级时最容易被忘掉。
