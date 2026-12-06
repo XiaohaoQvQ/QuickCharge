@@ -101,9 +101,20 @@ sd_pwr_cause() {
     sd_shell_state_get >/dev/null 2>&1
     if [ "${_sd_sh_st_ok:-0}" != 1 ]; then
         _sd_pwr_cause=spoof_failed
-    else
-        _sd_pwr_cause=thermal
+        return 0
     fi
+    # 壳温压住了、电流却仍然很大：这个节点在本机不是「限流档位」。
+    # 一加 13T（OPD2413）实测 cool=10 对应 43W、cool=0 对应 18W，负相关；
+    # 此时归因 thermal 是错的，写 0 也可能反而降速，标 odd 让上层不介入。
+    if sd_chg_current_v; then
+        local ma=${_sd_rv#-}
+        case "$ma" in ''|*[!0-9]*) ma=0 ;; esac
+        if [ "$ma" -gt 2500000 ]; then
+            _sd_pwr_cause=odd
+            return 0
+        fi
+    fi
+    _sd_pwr_cause=thermal
     return 0
 }
 
@@ -235,6 +246,8 @@ sd_cool_tick() {
                 sd_warn charge "壳温没压住，降流是它触发的：target=$(sd_state_get shell_temp 30)℃ 实测=${_sd_sh_st_max:-?}℃ reason=${_sd_sh_st_why:-?}" ;;
             low_power)
                 sd_warn charge "cool_down=1 = ColorOS 的「仅 10W 充电」开关被打开，与温度无关；关掉它才会恢复" ;;
+            odd)
+                sd_info charge "cool_down=${cur} 但电池电流仍很大，未见限流；本机该节点语义与预期不同，不介入" ;;
         esac
     fi
 
