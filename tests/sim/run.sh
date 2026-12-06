@@ -2916,9 +2916,11 @@ sd_shell_apply 30 >/dev/null 2>&1
 sd_pwr_cause 6; printf "c6=%s " "$_sd_pwr_cause"
 sd_pwr_cause 1; printf "c1=%s " "$_sd_pwr_cause"
 sd_pwr_cause 0; printf "c0=%s" "$_sd_pwr_cause"' 2>/dev/null)
+# 壳温压住了、电流仍大（仿真环境残留 3A）→ odd：本机 cool_down 语义可能不同。
+# 电流小的时候才是 thermal，那支由 c-test [11] 的写入闸覆盖。
 case "$O" in
-    *"c6=thermal"*)  ok "归因：壳温压住仍降流 = thermal" ;;
-    *) ng "归因 thermal 错：$O" ;;
+    *"c6=odd"*)  ok "归因：壳温压住但电流大 → odd" ;;
+    *) ng "归因 odd 错：$O" ;;
 esac
 case "$O" in
     *"c1=low_power"*) ok "归因：cool_down=1 = 仅 10W 开关" ;;
