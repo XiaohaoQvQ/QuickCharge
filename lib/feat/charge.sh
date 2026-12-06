@@ -7,22 +7,12 @@ SD_BATT_SPOOF_MAX="${SD_BATT_SPOOF_MAX:-34}"
 case "$SD_BATT_SPOOF_MAX" in ''|*[!0-9]*) SD_BATT_SPOOF_MAX=34 ;; esac
 [ "$SD_BATT_SPOOF_MAX" -gt 42 ] && SD_BATT_SPOOF_MAX=42
 [ "$SD_BATT_SPOOF_MAX" -lt 20 ] && SD_BATT_SPOOF_MAX=34
-SD_BATT_SPOOF_STOP="${SD_BATT_SPOOF_STOP:-42}"
 
 sd_charge_batt_spoof() {
     local real tgt base
     sd_batt_temp_v || { [ "${_sd_batt_sp_on:-0}" = 1 ] && sd_spoof_batt_off; return 1; }
     real=$_sd_rv
     case "$real" in ''|*[!0-9]*) return 1 ;; esac
-
-    if [ "$real" -ge "$SD_BATT_SPOOF_STOP" ]; then
-        if [ "${_sd_batt_sp_on:-0}" = 1 ]; then
-            sd_spoof_batt_off
-            sd_warn charge "电池真实温度 ${real}℃ ≥ ${SD_BATT_SPOOF_STOP}℃，撤销电池温区伪装（交还原厂）"
-        fi
-        _sd_batt_sp_real=$real
-        return 1
-    fi
 
     base=$(sd_state_get shell_temp 30)
     case "$base" in ''|*[!0-9]*) base=30 ;; esac

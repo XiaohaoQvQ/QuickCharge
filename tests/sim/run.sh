@@ -2170,15 +2170,15 @@ eq "$(t42 sh /opt/qc/action.sh json | grep -o '"batt_spoof":"[a-z0-9]*","batt_re
 
 printf '470\n' >/sys/class/power_supply/battery/temp
 eq "$(t42 sh /opt/qc/action.sh batt 35 2>&1 | grep -c '电池 NTC 伪装')" \
-   "1" "真实 47℃：允许手动开启（下一拍由 guard 交还）"
+   "1" "真实 47℃：仍然允许开启（不再按温度撤销）"
 
 eq "$(t42 sh -c '. /opt/qc/lib/qc.sh
 sd_state_set temp_mode static
 sd_batt_sp_guard >/dev/null 2>&1; echo "$?"')" \
-   "1" "守护在真实 47℃ 撤销电池伪装"
+   "0" "守护不因真实 47℃ 撤销电池伪装"
 
-# 仿真容器的 /sys 是 tmpfs，bind mount 的 umount 常被拒，temp 与临时文件都停在那里。
-# 撤销动作本身（返回 1、日志留痕）已在上面断言；真实卸载由 c-test [30] 覆盖。
+eq "$(t42 cat /sys/class/thermal/thermal_zone0/temp)" \
+   "35000" "47℃ 下伪装保持 35℃"
 
 printf '380\n' >/sys/class/power_supply/battery/temp
 eq "$(t42 sh /opt/qc/action.sh batt off 2>&1 | grep -c '关闭')" \
@@ -2981,7 +2981,7 @@ case "$O" in
     *) ng "电池温区伪装没生效：$O" ;;
 esac
 
-# (4) 真值 43℃ ≥ 熔断线：必须撤手，不能继续压
+# (4) 真值 43℃：没有上限，继续压（作者明确取消基于真值的撤手）
 printf '430\n' >"$_v61/ps/battery/temp"
 O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/ps" \
     SD_SPOOF_DIR="$_v61/sp" sh -c '
@@ -2991,8 +2991,8 @@ sd_charge_batt_spoof >/dev/null 2>&1
 sd_charge_batt_spoof
 printf "on=%s emul=%s" "${_sd_batt_sp_on:-0}" "$(cat "$1/z/batt/emul_temp" 2>/dev/null)"' _ "$_v61" 2>/dev/null)
 case "$O" in
-    "on=0 emul="*) ok "电池真值 43℃ 时撤销伪装" ;;
-    *) ng "高温没撤手：$O" ;;
+    on=1*) ok "电池真值 43℃ 仍继续伪装（无上限）" ;;
+    *) ng "高温被撤手了：$O" ;;
 esac
 
 # (5) 本来就比目标凉：不许往上写（那等于加热）
