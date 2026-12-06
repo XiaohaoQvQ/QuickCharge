@@ -269,7 +269,21 @@ sd_batt_sp_guard() {
     [ "$want" -ge 20 ] && [ "$want" -le 45 ] || { sd_spoof_batt_off; return 1; }
     [ "${_st_temp_mode:-}" = off ] && { sd_spoof_batt_off; return 0; }
 
-    # 不看真实温度：开着就一直伪装，满速优先。
+    # 真实到 42℃ 就交还。以前这里写着「不看真实温度，满速优先」，代价是
+    # 45~46℃ 仍把温区压成 30℃：系统以为不热、不降流，硬件保护自己反复拉闸，
+    # 功率在 0↔38W 来回、温度在 45↔46 跳。charge 模式早就有这条熔断，static 漏了。
+    if sd_batt_temp_v; then
+        local real=$_sd_rv
+        if [ "$real" -ge "${SD_BATT_SPOOF_STOP:-42}" ]; then
+            if [ "${_sd_batt_sp_on:-0}" = 1 ]; then
+                sd_spoof_batt_off
+                sd_warn thermal "电池真实温度 ${real}℃ ≥ 42℃，撤销电池温区伪装（交还原厂）"
+            fi
+            return 1
+        fi
+    fi
+
+    # 真值没到熔断线：开着就一直伪装，满速优先。
     [ "$want" = "$_sd_batt_sp_last" ] && [ "${_sd_batt_sp_on:-0}" = 1 ] && return 0
     if sd_spoof_apply batt "$want" >/dev/null 2>&1; then
         _sd_batt_sp_last=$want
