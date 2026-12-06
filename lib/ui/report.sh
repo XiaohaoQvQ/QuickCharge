@@ -28,7 +28,9 @@ sd_dump_env() {
     if sd_pick_sentinel_v; then
         sentinel=$_sd_rv
         stype=$_sd_sent_type
-        sd_sentinel_temp_v "$sentinel" && stemp=$_sd_rv
+        # 哨兵若正好是被伪装的那块电池温区，直接读 temp 拿到的是自己写进去的 30℃。
+        # 走 sd_zone_real_v：伪装中的电池改读电量计，日志里才不会再出现「真实 30℃」。
+        sd_zone_real_v "$sentinel" && stemp=$_sd_rv
     fi
 
     _sd_emit I env "device=${dev:-?} rom=${rom:-?} kernel=${kver:-?}"
