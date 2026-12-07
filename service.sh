@@ -159,6 +159,7 @@ sd_daemon() {
             sd_uf_tick
             sd_pwr_drop_watch
             sd_ovp_tick
+            sd_boost_hold
         done
     }
 
@@ -210,6 +211,7 @@ sd_daemon() {
             *)           _sd_temp_fail=0 ;;
         esac
         sd_scr_tick
+        sd_boost_tick
         sd_cool_tick
         sd_unlock_tick
         sd_chg_snapshot "$_sd_chg"
@@ -255,7 +257,7 @@ sd_daemon() {
         _ws=$tick
         if [ "$_ws" -gt 10 ]; then
             if { [ -n "$_sd_last_out" ] && [ "$_sd_last_out" != 0 ]; } ||
-               [ -f "$SD_UNLOCK_ORIG" ]; then
+               [ -f "$SD_UNLOCK_ORIG" ] || [ -f "$SD_BOOST_TGT" ]; then
                 _ws=10
             fi
         fi

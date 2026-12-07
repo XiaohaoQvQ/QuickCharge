@@ -17,6 +17,7 @@ ColorOS / RealmeUI 的温控与充电策略改写模块。纯 shell，安装即�
 | 温度伪装 | 守护写 `thermal_zone*/emul_temp`、`/proc/shell-temp`；无节点的温区用假文件覆盖 `temp` | `boot_completed` 之后 | 卸载即还原 |
 | 公有快充提流 | 识别到 **UFCS / PPS** 就接管协议侧电流票，按电池电压闭环 | 亮屏充电时自动 | 拔线、换协议、超温 |
 | 电压红线 | 单芯 ≥4575mV 连两拍 / ≥4610mV 单拍，撤票并还原 `cool_down` | 充电中每 2 秒 | 拔线解锁 |
+| 功率助推 | 在驱动给的 FCC 上逐档加，20 秒看功率，不涨就回退 | 充电中每 2 秒 | 拔线 / `boost off` |
 
 前两条互不依赖。第三条只在 UFCS / PPS 下动作，VOOC、PD 一律不写。
 第四条不挑协议，只看电池电压：过压比过热更不可逆，所以它不做任何"再试一次"的优化，
@@ -103,6 +104,8 @@ sh $A ufcs t 42         # 熔断温度 ℃，36~60
 | `ufcs_t` | `42` | 36 到 60 | 提流熔断温度 ℃ |
 | `ovp_guard` | `1` | 0 / 1 | 电压红线开关 |
 | `ovp_mv` | `4575` | 4300 到 4650 | 软线阈值，单芯 mV（硬线 4610 固定） |
+| `boost` | `1` | 0 / 1 | 功率助推开关 |
+| `boost_ma` | `0` | 0 或 2500 到 12000 | 0=自动爬坡；给了数字就固定压到该值 |
 
 ---
 
@@ -124,6 +127,7 @@ A=/data/adb/modules/quickcharge/action.sh
 | `ufcs <on\|off>` / `ufcs mv` / `ufcs t` | 公有快充提流 |
 | `cool <on|off>` | 亮屏降流解锁（默认开；写 0 后复查，没效果自动还原） |
 | `ovp <on\|off\|4300-4650>` | 电压红线（默认开；超阈值撤票交还原厂，锁存到拔线） |
+| `boost <on\|off\|2500-12000>` | 功率助推（默认开；逐档加 FCC，不涨就回退） |
 | `level <on|off>` / `logs` | 诊断日志开关与查看 |
 | `mount` / `umount` / `rebuild` | 覆盖层 |
 | `restart` / `reset` / `menu` | 重启守护、恢复初值、交互菜单 |
@@ -146,9 +150,9 @@ A=/data/adb/modules/quickcharge/action.sh
 ```
 quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
-├── action.sh             控制入口：CLI 与交互菜单，703 行
+├── action.sh             控制入口：CLI 与交互菜单，744 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 6110 行
+├── lib/                  合计 6336 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell

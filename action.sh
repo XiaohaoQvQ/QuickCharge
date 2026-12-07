@@ -28,6 +28,8 @@ Quick Charge (QC) 控制入口。
   ufcs mv <4000-4600>          目标电池电压 mV
   ufcs t <36-60>               提流熔断温度 ℃
   ovp <on|off|4300-4650>       电压红线：单芯超阈值就撤票交还原厂（默认 4575，0 关）
+  boost <on|off|2500-12000>    功率助推：在驱动给的 FCC 上逐档加，20 秒看功率，不涨就回退
+                               给数字则固定压到该值（mA）；0 表示关闭
   power                        电流 / 电压 / 功率读数（JSON，供面板采样）
   pscale <50-200>              电流校准百分比，读数偏低/偏高时微调（默认 100）
   cells <auto|1|2>             电芯数：自动判断 / 强制单芯 / 强制双芯
@@ -123,6 +125,23 @@ sd_do_status() {
         fi
     else
         printf '电压红线  关闭\n'
+    fi
+    if [ "$(sd_state_get boost 1)" = 1 ]; then
+        _bt=$(cat "$SD_RUN/boost.tgt" 2>/dev/null)
+        _bm=$(sd_state_int boost_ma 0 0 12000)
+        if [ "$_bm" -gt 0 ]; then
+            printf '功率助推  开启 · 固定 %smA\n' "$_bm"
+        elif [ -n "$_bt" ]; then
+            if [ -f "$SD_RUN/boost.lock" ]; then
+                printf '功率助推  开启 · 目标 %smA（本轮已锁定）\n' "$_bt"
+            else
+                printf '功率助推  开启 · 目标 %smA（20 秒一档爬坡中）\n' "$_bt"
+            fi
+        else
+            printf '功率助推  开启（插电后自动起步）\n'
+        fi
+    else
+        printf '功率助推  关闭\n'
     fi
     printf '温度哨兵  %s %s℃  [%s]\n' "$sz" "${real:--}" "${src:-未读到}"
     [ "$_sd_screen_ticks" -gt 0 ] || sd_screen_tick
@@ -604,6 +623,28 @@ case "$1" in
                      sd_state_set ovp_guard 1
                      sd_state_set ovp_mv "$v"
                      echo "电压红线 -> ${v}mV 连两拍（硬线固定 4610mV）" ;;
+             esac ;;
+    boost)   shift
+             v="${1:-}"
+             case "$v" in
+                 ''|on|1)
+                     sd_state_set boost 1
+                     sd_state_set boost_ma 0
+                     rm -f "$SD_RUN/boost.tgt" "$SD_RUN/boost.lock" 2>/dev/null
+                     echo "功率助推 -> 开启（自动爬坡）" ;;
+                 off|0)
+                     sd_state_set boost 0
+                     sd_state_set boost_ma 0
+                     # 走完整复位：只删目标文件会把自己写进去的 FCC 留在节点上
+                     sd_boost_reset
+                     echo "功率助推 -> 关闭" ;;
+                 *)
+                     case "$v" in *[!0-9]*) echo "用法: boost on|off|2500-12000"; exit 1 ;; esac
+                     { [ "$v" -ge 2500 ] && [ "$v" -le 12000 ]; } || { echo "目标需为 2500~12000 的整数（mA）"; exit 1; }
+                     sd_state_set boost 1
+                     sd_state_set boost_ma "$v"
+                     rm -f "$SD_RUN/boost.lock" 2>/dev/null
+                     echo "功率助推 -> 固定 ${v}mA（每 2 秒压一次，拔线交还）" ;;
              esac ;;
     tiers)   sd_tier_report ;;
     cells)    shift

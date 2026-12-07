@@ -353,6 +353,14 @@ sd_scr_tick() {
         return 0
     fi
 
+    # 助推接管 FCC 时让位：两个都写同一个节点会互相踩，而助推的目标比「回息屏峰值」更高。
+    # 只清自己的状态，不调 sd_scr_release——那会把旧原值写回去，正好盖掉 boost 刚写的值。
+    if sd_boost_on && [ -f "$SD_BOOST_TGT" ]; then
+        _sd_scr_on=0; _sd_scr_way=""; _sd_scr_log=""
+        rm -f "$SD_SCR_WAY" 2>/dev/null
+        return 0
+    fi
+
     sd_batt_status_v
     case "$_sd_rv" in
         Charging) ;;
@@ -417,3 +425,218 @@ sd_scr_tick() {
 
 _sd_curr_nodes=""
 _sd_curr_plat=""      # 建表时的平台判定；other/空 说明这张表可能是早产的
+
+# 功率助推（boost）
+#
+# 电池侧 FCC 是驱动按温度/电压/SOC 算出来的结果：真实电芯一热，它就自己往下收，
+# 而模块以前只在亮屏时把 FCC 顶回「息屏学到的峰值」——等于承认了驱动给的上限。
+# boost 换一个思路：在当前值上主动加一档，20 秒后看电池侧实际功率涨没涨；
+# 涨了继续加，没涨就退回上一档并锁定这次充电。
+#
+# 为什么用「相对爬坡」而不是查表给绝对值：同一台机器在 12V 固定档（36W 上限）
+# 和 PPS 档（45W+ 上限）的余量完全不同，写死一个数总有一边会掉压重协商。
+# 让功率自己说话，就不会超出充电器能力。
+
+SD_BOOST_TGT="$SD_RUN/boost.tgt"
+SD_BOOST_BEST="$SD_RUN/boost.best"
+SD_BOOST_PWR="$SD_RUN/boost.pwr"
+SD_BOOST_LOCK="$SD_RUN/boost.lock"
+SD_BOOST_AT="$SD_RUN/boost.at"
+SD_BOOST_ORIG="$SD_RUN/boost.orig"
+SD_BOOST_TRY="$SD_RUN/boost.try"
+_sd_boost_at=0
+_sd_boost_log=""
+
+sd_boost_on() { [ "$(sd_state_get boost 1)" = 1 ]; }
+
+sd_boost_reset() {
+    rm -f "$SD_BOOST_TGT" "$SD_BOOST_BEST" "$SD_BOOST_PWR" "$SD_BOOST_LOCK" \
+          "$SD_BOOST_AT" "$SD_BOOST_TRY" 2>/dev/null
+    _sd_boost_at=0
+    # 还原节点：拔线时驱动本来就会重算，这里只是别把我们的值留在 sysfs 里。
+    if [ -f "$SD_BOOST_ORIG" ]; then
+        local p v
+        while IFS='|' read -r p v; do
+            [ -n "$p" ] && [ -e "$p" ] || continue
+            case "$v" in ''|*[!0-9]*) continue ;; esac
+            printf '%s\n' "$v" >"$p" 2>/dev/null
+        done <"$SD_BOOST_ORIG"
+        rm -f "$SD_BOOST_ORIG" 2>/dev/null
+    fi
+}
+
+# 电池侧功率，单位 0.1W。拿不到返回 1，调用方用「跳过这一轮」处理，
+# 不能当 0 去比——0 会被当成「功率掉了」而误回退。
+sd_boost_pwr() {
+    local v i
+    sd_ps_attr_v voltage_now || return 1
+    sd_uv_norm "$_sd_rv" || return 1
+    v=$((_sd_rv / 1000))                 # mV
+    [ "$v" -ge 2500 ] || return 1
+    sd_chg_current_v || return 1
+    i=$_sd_rv                            # µA，带符号
+    [ "$i" -lt 0 ] && i=$((-i))
+    [ "$i" -ge 100000 ] || return 1
+    # mA × mV = µW；/100000 得 0.1W。先除再乘，避免 4.2e3 × 8e6 溢出 32 位。
+    _sd_rv=$(( (i / 1000) * v / 100000 ))
+}
+
+# 决策：只在主循环调，20 秒一档。
+sd_boost_tick() {
+    local cur pwr now tgt prev best
+
+    if ! sd_boost_on; then
+        [ -f "$SD_BOOST_TGT" ] && sd_boost_reset
+        return 0
+    fi
+
+    # 温度模式关掉 = 用户不想让模块干预充电，boost 也一起停
+    if [ "$(sd_state_get temp_mode off)" = off ]; then
+        [ -f "$SD_BOOST_TGT" ] && sd_boost_reset
+        return 0
+    fi
+
+    sd_batt_status_v
+    case "$_sd_rv" in
+        Charging) ;;
+        *) sd_boost_reset; return 0 ;;
+    esac
+
+    # 电压红线锁存期间不插手：这时候要最少干预
+    [ -f "$SD_OVP_HOLD" ] && return 0
+
+    now=$(date +%s 2>/dev/null)
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    [ $((now - ${_sd_boost_at:-0})) -ge 20 ] || return 0
+    _sd_boost_at=$now
+
+    # 已锁定：这一档就是本机上限，只保持，不再加
+    if [ -f "$SD_BOOST_LOCK" ]; then
+        printf '%s\n' "$now" >"$SD_BOOST_AT" 2>/dev/null
+        [ "$_sd_boost_log" != lock ] && {
+            _sd_boost_log=lock
+            sd_dbg charge "功率助推：本轮已锁定在 $(cat "$SD_BOOST_TGT" 2>/dev/null)mA"
+        }
+        return 0
+    fi
+
+    sd_scr_fcc_node || return 0
+    sd_scr_read_ma "$_sd_sf" || return 0
+    cur=$_sd_rv
+    # 门槛按「预充/涓流」定，不按「快充起步」定：12V 固定档的 FCC 本来就只有
+    # 2400mA 左右，用 2500 当门槛会把最该提的那一档直接排除。
+    [ "$cur" -ge 800 ] || return 0
+
+    sd_boost_pwr || return 0
+    pwr=$_sd_rv
+
+    # 手动指定目标：跳过爬坡，直接压住
+    tgt=$(sd_state_int boost_ma 0 0 12000)
+    if [ "$tgt" -gt 0 ]; then
+        prev=$(cat "$SD_BOOST_TGT" 2>/dev/null)
+        case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
+        if [ "$tgt" -ne "$prev" ]; then
+            printf '%s\n' "$tgt" >"$SD_BOOST_TGT"
+            sd_info charge "功率助推：按设定压 ${tgt}mA（当前 ${cur}mA，$((pwr / 10)).$((pwr % 10))W）"
+        fi
+        printf '%s\n' "$now" >"$SD_BOOST_AT" 2>/dev/null
+        return 0
+    fi
+
+    if [ ! -f "$SD_BOOST_TGT" ]; then
+        # 首档：+30%。这一档只是探路，不指望它一步到位。
+        tgt=$((cur * 13 / 10))
+        [ "$tgt" -gt 12000 ] && tgt=12000
+        [ "$tgt" -le "$cur" ] && return 0
+        printf '%s\n' "$cur"  >"$SD_BOOST_BEST"
+        printf '%s\n' "$pwr"  >"$SD_BOOST_PWR"
+        printf '%s\n' "$tgt"  >"$SD_BOOST_TGT"
+        printf '%s\n' "$now"  >"$SD_BOOST_AT"
+        sd_info charge "功率助推：起步 ${cur}mA → ${tgt}mA（当前 $((pwr / 10)).$((pwr % 10))W）"
+        return 0
+    fi
+
+    tgt=$(cat "$SD_BOOST_TGT" 2>/dev/null)
+    prev=$(cat "$SD_BOOST_PWR" 2>/dev/null)
+    case "$tgt" in ''|*[!0-9]*) return 0 ;; esac
+    case "$prev" in ''|*[!0-9]*) prev=0 ;; esac
+
+    # 涨 2W 以上才算这一档有效：1W 在采样噪声里
+    if [ "$pwr" -ge $((prev + 20)) ]; then
+        printf '%s\n' "$tgt" >"$SD_BOOST_BEST"
+        printf '%s\n' "$pwr" >"$SD_BOOST_PWR"
+        tgt=$((tgt * 112 / 100))
+        [ "$tgt" -gt 12000 ] && tgt=12000
+        printf '%s\n' "$tgt" >"$SD_BOOST_TGT"
+        sd_info charge "功率助推：$((prev / 10)).$((prev % 10))W → $((pwr / 10)).$((pwr % 10))W，目标提到 ${tgt}mA"
+    else
+        best=$(cat "$SD_BOOST_BEST" 2>/dev/null)
+        case "$best" in ''|*[!0-9]*) best=$cur ;; esac
+        printf '%s\n' "$best" >"$SD_BOOST_TGT"
+        printf '1\n' >"$SD_BOOST_LOCK"
+        sd_info charge "功率助推：${tgt}mA 没换来功率（$((prev / 10)).$((prev % 10))W → $((pwr / 10)).$((pwr % 10))W），回退 ${best}mA 并锁定"
+    fi
+    printf '%s\n' "$now" >"$SD_BOOST_AT" 2>/dev/null
+    return 0
+}
+
+# 保持：切片里每 2 秒补写一次。驱动按自己节拍重算 FCC，我们只比它快一点；
+# 读回已经达到目标就不写，避免无意义的 sysfs 写。
+sd_boost_hold() {
+    local tgt cur
+    [ -f "$SD_BOOST_TGT" ] || return 0
+    sd_boost_on || return 0
+    tgt=$(cat "$SD_BOOST_TGT" 2>/dev/null)
+    case "$tgt" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$tgt" -ge 2500 ] || return 0
+    sd_scr_fcc_node || return 0
+    sd_scr_read_ma "$_sd_sf" || return 0
+    cur=$_sd_rv
+    [ "$cur" -ge "$tgt" ] && return 0
+
+    if [ ! -f "$SD_BOOST_ORIG" ]; then
+        local raw=""
+        sd_read1 "$_sd_sf" && raw=$_sd_rv
+        case "$raw" in ''|*[!0-9]*) raw=$cur ;; esac
+        printf '%s|%s\n' "$_sd_sf" "$raw" >"$SD_BOOST_ORIG" 2>/dev/null
+    fi
+    _sd_curr_unit "$_sd_sf" "${_sd_scr_raw:-$cur}"
+    if [ "$_sd_unit" = ua ]; then
+        printf '%s\n' "$((tgt * 1000))" >"$_sd_sf" 2>/dev/null || _bt_fail=1
+    else
+        printf '%s\n' "$tgt" >"$_sd_sf" 2>/dev/null || _bt_fail=1
+    fi
+    if [ "${_bt_fail:-0}" = 0 ] && sd_scr_read_ma "$_sd_sf"; then
+        # 内核可能按 bcc_max 截断：目标 3120、上限 3000 时读回 3000。
+        # 差距在 10% 内按截断处理，把目标收到实际值——否则每 2 秒白写一次。
+        # 掉回原值（差距大）是驱动重算，继续压，这才是 boost 要对抗的。
+        if [ "$_sd_rv" -gt 0 ] && [ "$_sd_rv" -lt "$tgt" ] && \
+           [ "$_sd_rv" -ge $((tgt * 9 / 10)) ]; then
+            printf '%s\n' "$_sd_rv" >"$SD_BOOST_TGT" 2>/dev/null
+            [ "$_sd_boost_log" != clamp ] && {
+                _sd_boost_log=clamp
+                sd_dbg charge "功率助推：节点上限 ${_sd_rv}mA，目标收到该值"
+            }
+        fi
+    fi
+    if [ "${_bt_fail:-0}" = 1 ]; then
+        # 当前节点写不进去：标 bad 让下一轮换下一个候选，别每 2 秒重试同一处。
+        sd_scr_mark_bad "$_sd_sf"
+        rm -f "$SD_BOOST_TGT" 2>/dev/null
+        _bt_n=$(cat "$SD_BOOST_TRY" 2>/dev/null)
+        case "$_bt_n" in ''|*[!0-9]*) _bt_n=0 ;; esac
+        _bt_n=$((_bt_n + 1))
+        printf '%s\n' "$_bt_n" >"$SD_BOOST_TRY" 2>/dev/null
+        if [ "$_bt_n" -ge 3 ] || [ ! "$(sd_boost_on)" = 1 ]; then
+            # 连续三个候选都写不进，本机就没有可写的电池侧电流节点了
+            printf '1\n' >"$SD_BOOST_LOCK" 2>/dev/null
+            [ "$_sd_boost_log" != nowrite ] && {
+                _sd_boost_log=nowrite
+                sd_warn charge "功率助推：候选电流节点都写不进去，已停止（本机只读）"
+            }
+        else
+            sd_dbg charge "功率助推：${_sd_sf##*/} 写不进去，换下一个候选"
+        fi
+    fi
+    return 0
+}
