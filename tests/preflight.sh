@@ -107,6 +107,13 @@ has  "$A/src/qcmon.c" "ovp_tick()" "src/qcmon.c 切片里跑了 ovp_tick"
 nhasq "$A/lib" "CHG_DISABLE/force_val" "电压红线不写 CHG_DISABLE（停充归原厂）"
 hasq "$A/lib" "电压红线" "lib 有电压红线"
 
+# 功率助推：驱动按真实电池温度算 FCC，伪装 thermal_zone 骗不到它，只能直接写 FCC。
+# 保持写入必须在 2 秒切片里，否则驱动按自己节拍重算，目标值压不住。
+hasq "$A/lib" "sd_boost_tick" "lib 有功率助推"
+has  "$A/service.sh" "sd_boost_tick" "主循环跑了 sd_boost_tick"
+has  "$A/service.sh" "sd_boost_hold" "2 秒切片里保持 boost 目标"
+nhasq "$A/lib" "boost_ma=.*-1" "boost 默认值不是关闭"
+
 # SIGHUP 必须是重载信号：daemon_kick 用它通知守护刷新，注册成 on_term 时
 # 每改一次设置都会杀守护并走 restore_all，用户看到的是「设完温度立刻还原」。
 _prev=$(grep -B1 'sigaction(SIGHUP' "$A/src/qcmon.c" 2>/dev/null | head -1)
@@ -305,7 +312,7 @@ if [ "$FULL" = 1 ]; then
         printf '  ok   cli-test 实跑通过 %s 项\n' "${cgot:-0}"
         # 单测总数不写死：实跑五个脚本求和，再和 RELEASE 里那行比。
         ut=0
-        for t in chg-unit cool-unit ovp-unit state-unit mount-unit zone-rank ufcs-unit; do
+        for t in chg-unit cool-unit ovp-unit boost-unit state-unit mount-unit zone-rank ufcs-unit; do
             n=$(sh "$A/tests/$t.sh" 2>/dev/null | sed -n 's/.*通过 \([0-9][0-9]*\)，失败.*/\1/p')
             ut=$((ut + ${n:-0}))
         done
