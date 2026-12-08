@@ -22,13 +22,14 @@ _sd_uf_u=""
 # 参数：auto=0 手动停用；mv 目标电压；t 熔断温度
 sd_uf_auto()  { [ "$(sd_state_get ufcs_auto 1)" = 0 ] && return 1; return 0; }
 sd_uf_mv()    { sd_state_int ufcs_mv 4400 4000 4600; }
-# 提流熔断温度：0 = 不设温度墙（默认）；36~100 才按熔断线处理。
-# 3.2.30 起整机不再有温度上限，这里是最后一道「UFCS/PPS 专用」的可选保护，
-# 由使用者自己决定要不要打开。1~35 不是有效线（比人体还低），一律按关闭处理。
+# 提流熔断温度：默认 46℃，0 = 不设温度墙，36~100 才是熔断线。
+# 3.2.30 起整机没有温度上限，这是唯一一条「UFCS/PPS 专用」的保护线；
+# WebUI 滑块给 36~50，拖到最右（51）写 0 = 无上限。
+# 1~35 不是有效线（比人体还低），按默认 46 处理。
 sd_uf_tmax() {
     local t
-    t=$(sd_state_int ufcs_t 0 0 100)
-    if [ "$t" -eq 0 ] || [ "$t" -ge 36 ]; then printf '%s' "$t"; else printf '0'; fi
+    t=$(sd_state_int ufcs_t 46 0 100)
+    if [ "$t" -eq 0 ] || [ "$t" -ge 36 ]; then printf '%s' "$t"; else printf '46'; fi
 }
 
 # 节点目录：各机型大小写与后缀不一致，先试常见名，再扫一遍

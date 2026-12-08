@@ -212,6 +212,13 @@
 
   <div class="row" style="margin-top:24px"><label>UFCS / PPS 自动提流</label><span class="val" id="ufV">—</span></div>
   <div class="switch" id="ufHint">检测到公有快充就接管，拔线与超温自动交还</div>
+
+  <div class="row" style="margin-top:22px"><label for="ufT">提流熔断温度</label><span class="val" id="ufTV">—</span></div>
+  <div class="rw"><input type="range" id="ufT" min="36" max="51" step="1"></div>
+  <div class="ticks" id="ufTTicks">
+    <span style="left:0">36</span><span style="left:46%">43</span><span style="left:86%">50</span><span style="left:100%">无上限</span>
+  </div>
+  <div class="switch" id="ufTHint">UFCS / PPS 接管中超过这条线就撤票；拖到最右不设温度墙</div>
   </div></div>
 </div>
 
@@ -693,6 +700,9 @@
                    none: "未接电源", unknown: "无法识别" }[pr] || "未知";
     var prOk = (pr === "ufcs" || pr === "pps");
     var ufT = Number(d.uf_t) || 0;
+    if (rngPush("ufT", ufT > 0 ? ufT : 51)) {
+      $("ufTV").textContent = ufT > 0 ? ufT + "℃" : "无上限";
+    }
     $("ufV").textContent = ufOn ? ((d.uf_ma || 0) + "mA")
       : (!ufAuto ? "已停用" : (prOk ? "待接管" : "不适用"));
     $("ufHint").textContent = ufOn
@@ -1210,6 +1220,9 @@
     });
     bindRange("shell", "shellV", function (v) { return v + "℃"; },
       function (v) { return "base " + v; });
+    bindRange("ufT", "ufTV",
+      function (v) { return Number(v) >= 51 ? "无上限" : v + "℃"; },
+      function (v) { return Number(v) >= 51 ? "ufcs t 0" : "ufcs t " + v; });
     bindRange("coreT", "cpuNow", function (v) { return "上报 " + v + "℃"; },
       function (v) { return "core " + v; });
     $("coreOff").addEventListener("change", function () {
