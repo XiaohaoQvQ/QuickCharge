@@ -26,7 +26,7 @@ Quick Charge (QC) 控制入口。
   hzguard <on|off>             开关强制锁定（档位不变，只切换力度）
   ufcs <on|off>                UFCS / PPS 自动提流（默认开；检测到公有快充就接管）
   ufcs mv <4000-4600>          目标电池电压 mV
-  ufcs t <36-60>               提流熔断温度 ℃
+  ufcs t <0|36-100>            提流熔断温度 ℃（0=不设温度墙）
   ovp <on|off|4300-4650>       电压红线：单芯超阈值就撤票交还原厂（默认 4575，0 关）
   boost <on|off|2500-12000>    功率助推：在驱动给的 FCC 上逐档加，20 秒看功率，不涨就回退
                                给数字则固定压到该值（mA）；0 表示关闭
@@ -271,7 +271,7 @@ sd_do_json() {
     case "$_ufmv" in ''|*[!0-9]*) _ufmv=0 ;; esac
     printf '"proto":"%s","uf":"%s","uf_auto":%s,"uf_ma":%s,"uf_mv":%s,"uf_t":%s,"uf_tgt":%s,' \
         "${_sd_proto:-unknown}" "$(sd_uf_state)" "$(sd_state_int ufcs_auto 1 0 1)" \
-        "$_ufma" "$_ufmv" "$(sd_state_int ufcs_t 42 36 60)" \
+        "$_ufma" "$_ufmv" "$(sd_state_int ufcs_t 0 0 100)" \
         "$(sd_state_int ufcs_mv 4400 4000 4600)"
     printf '"log_level":%s,"tick":%s,"mounted":%s,"daemon":%s,"daemon_age":%s,"boot_count":%s,"safety":%s,' \
         "$(sd_state_int log_level 2 0 2)" "$(sd_state_int tick 15 5 300)" \
@@ -526,10 +526,11 @@ case "$1" in
                       { [ "$v" -ge 4000 ] && [ "$v" -le 4600 ]; } || { echo "目标电压需为 4000~4600 的整数"; exit 1; }
                       sd_state_set ufcs_mv "$v"; echo "目标电压 -> ${v}mV" ;;
                  t)   v="${2:-}"
-                      case "$v" in ''|*[!0-9]*) echo "熔断温度需为 36~60 的整数"; exit 1 ;; esac
-                      { [ "$v" -ge 36 ] && [ "$v" -le 60 ]; } || { echo "熔断温度需为 36~60 的整数"; exit 1; }
-                      sd_state_set ufcs_t "$v"; echo "熔断温度 -> ${v}℃" ;;
-                 *)   echo "用法：ufcs on|off|mv <4000-4600>|t <36-60>"; exit 1 ;;
+                      case "$v" in ''|*[!0-9]*) echo "熔断温度需为 0（关闭）或 36~100 的整数"; exit 1 ;; esac
+                      { [ "$v" -eq 0 ] || { [ "$v" -ge 36 ] && [ "$v" -le 100 ]; }; } || { echo "熔断温度需为 0（关闭）或 36~100 的整数"; exit 1; }
+                      sd_state_set ufcs_t "$v"
+                      [ "$v" -eq 0 ] && echo "提流熔断温度：关闭（不设温度墙）" || echo "熔断温度 -> ${v}℃" ;;
+                 *)   echo "用法：ufcs on|off|mv <4000-4600>|t <0|36-100>"; exit 1 ;;
              esac ;;
     temp)    shift; sd_set_temp "$@" ;;
     shell)   shift; sd_set_temp static "${1:-}" ;;

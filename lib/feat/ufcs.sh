@@ -22,7 +22,14 @@ _sd_uf_u=""
 # 参数：auto=0 手动停用；mv 目标电压；t 熔断温度
 sd_uf_auto()  { [ "$(sd_state_get ufcs_auto 1)" = 0 ] && return 1; return 0; }
 sd_uf_mv()    { sd_state_int ufcs_mv 4400 4000 4600; }
-sd_uf_tmax()  { sd_state_int ufcs_t 42 36 60; }
+# 提流熔断温度：0 = 不设温度墙（默认）；36~100 才按熔断线处理。
+# 3.2.30 起整机不再有温度上限，这里是最后一道「UFCS/PPS 专用」的可选保护，
+# 由使用者自己决定要不要打开。1~35 不是有效线（比人体还低），一律按关闭处理。
+sd_uf_tmax() {
+    local t
+    t=$(sd_state_int ufcs_t 0 0 100)
+    if [ "$t" -eq 0 ] || [ "$t" -ge 36 ]; then printf '%s' "$t"; else printf '0'; fi
+}
 
 # 节点目录：各机型大小写与后缀不一致，先试常见名，再扫一遍
 sd_uf_locate() {
@@ -309,7 +316,8 @@ sd_uf_tick() {
         fi
         _sd_uf_stmiss=0
         sd_batt_real_v && rv=$_sd_rv
-        if [ -n "$rv" ] && [ "$rv" -ge "$(sd_uf_tmax)" ]; then
+        _sd_uf_t=$(sd_uf_tmax)
+        if [ "$_sd_uf_t" -gt 0 ] && [ -n "$rv" ] && [ "$rv" -ge "$_sd_uf_t" ]; then
             sd_uf_release "电池 ${rv}℃"
             sd_uf_cool
             return 0
@@ -357,7 +365,8 @@ sd_uf_tick() {
     [ "${_sd_screen_on:-1}" = 1 ] || return 0
     sd_uf_charging || return 0
     sd_batt_real_v && rv=$_sd_rv
-    [ -n "$rv" ] && [ "$rv" -ge "$(sd_uf_tmax)" ] && return 0
+    _sd_uf_t=$(sd_uf_tmax)
+    [ "$_sd_uf_t" -gt 0 ] && [ -n "$rv" ] && [ "$rv" -ge "$_sd_uf_t" ] && return 0
     sd_uf_cool_ok || return 0
     sd_uf_soft_ok || return 0
     sd_uf_engage "$p"
