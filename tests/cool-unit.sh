@@ -32,7 +32,8 @@ EOF
 run_cool() {
     SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
     SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
-    sh -c '. "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=$1; sd_cool_tick' _ "$1" 2>/dev/null
+    sh -c 'export SD_FAKE_UP=10000
+           . "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=$1; sd_cool_tick' _ "$1" 2>/dev/null
 }
 
 cool() { cat "$ROOT/oplus/battery/cool_down" | tr -d ' \r\n'; }
@@ -43,7 +44,8 @@ setcool() { printf '%s\n' "$1" >"$ROOT/oplus/battery/cool_down"; }
 run_two() {   # $1 = 第二轮前把电流改成多少
     SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
     SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
-    sh -c '. "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=1
+    sh -c 'export SD_FAKE_UP=10000
+           . "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=1
            sd_cool_tick
            n=$(qc_up)
            sed "s/^\([^|]*|[^|]*|\)[0-9]*/\1$((n - 30))/" "$SD_COOL_ORIG" >"$SD_COOL_ORIG.t" 2>/dev/null && mv "$SD_COOL_ORIG.t" "$SD_COOL_ORIG"
