@@ -95,7 +95,7 @@ sd_nm_health() {
 
 # NoMount 没有 `reload` 子命令 —— 3.2.2 一直在调 `nomount reload`，所以每次都落到「无 reload 接口，新文件下次开机生效」。
 sd_nm_reload() {
-    local lock="$SD_RUN/nm.lock" lt=0 rc
+    local lock="$SD_RUN/nm.lock" lt=0 rc now
     _sd_nm_ok=0; _sd_nm_bad=0; _sd_nm_why=""
 
     # 先问一句再动手。
@@ -107,7 +107,10 @@ sd_nm_reload() {
     if ! mkdir "$lock" 2>/dev/null; then
         [ -f "$lock/at" ] && read -r lt 2>/dev/null <"$lock/at"
         case "$lt" in ''|*[!0-9]*) lt=0 ;; esac
-        if [ $(( $(qc_up) - lt )) -lt 60 ]; then
+        now=$(qc_up)
+        # now < lt 是上一次开机留下的锁（uptime 归零），直接作废
+        [ "$now" -lt "$lt" ] && lt=0
+        if [ $((now - lt)) -lt 60 ]; then
             _sd_nm_why="另一处正在注入，本轮跳过"; return 1
         fi
         rm -rf "$lock" 2>/dev/null
@@ -266,6 +269,8 @@ sd_ovr_rebuild_guard() {
     now=$(qc_up)
     [ -f "$SD_RUN/ovr.try" ] && read -r last 2>/dev/null <"$SD_RUN/ovr.try"
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    # 同上：上一次开机的计时不能挡住这次，否则要等开机时长追上旧值
+    [ "$now" -lt "$last" ] && last=0
     [ $((now - last)) -lt 20 ] && return 1
     printf '%s\n' "$now" >"$SD_RUN/ovr.try" 2>/dev/null
     return 0
@@ -390,19 +395,43 @@ sd_mount_overrides() {
     sd_info mount "配置覆盖已挂载，累计 $n/$total 条"
 }
 
+# mountinfo 的 root（第 4 列）是「源文件在它所在文件系统内的路径」，不含文件系统的挂载点。
+# /data 是独立分区时，/data/adb/modules/quickcharge/x 的 root 是 /adb/modules/quickcharge/x。
+# 两套形态都要认：只认完整路径的话，真机上按来源匹配会全部落空，
+# 兜底卸载和「覆盖层是否挂上」都会误判（真正起作用的只剩按路径卸载）。
+_sd_root_pfx() {
+    local d
+    for d in "${MODDIR:-}" "${SD_BACKUP:-}" "${SD_OVERRIDES:-}"; do
+        d="${d%/}"
+        [ -n "$d" ] || continue
+        printf '%s/\n' "$d"
+        case "$d" in
+            /data/*) printf '/%s/\n' "${d#/data/}" ;;
+        esac
+    done
+}
+
 # 挂载源（mountinfo 的 root 字段）落在覆盖层目录下，才算「覆盖层真的挂上了」。
 
 sd_mounts_root_ok() {
+    local mi="${SD_MOUNTINFO:-/proc/self/mountinfo}" pfx
     [ -d "$SD_OVERRIDES" ] || return 1
-    [ -r /proc/self/mountinfo ] || return 1
-    awk -v b="$SD_OVERRIDES/" '
+    [ -r "$mi" ] || return 1
+    pfx=$(for d in "${SD_OVERRIDES%/}"; do
+              printf '%s/\n' "$d"
+              case "$d" in /data/*) printf '/%s/\n' "${d#/data/}" ;; esac
+          done | tr '\n' ' ')
+    awk -v P="$pfx" '
+        BEGIN { n = split(P, a, " ") }
         {
             i = 0
             for (k = 1; k <= NF; k++) if ($k == "-") { i = k; break }
-            if (i > 0 && index($4, b) == 1) { f = 1; exit }
+            if (i == 0 || $4 == "") next
+            for (j = 1; j <= n; j++)
+                if (a[j] != "" && index($4, a[j]) == 1) { f = 1; exit }
         }
         END { exit (f ? 0 : 1) }
-    ' /proc/self/mountinfo 2>/dev/null
+    ' "$mi" 2>/dev/null
 }
 
 sd_mounts_alive() {
@@ -528,22 +557,22 @@ sd_mount_watch() {
 # 扫 /proc/self/mountinfo，把挂载源（root 字段）落在本模块目录下的挂载点全卸掉。
 
 sd_umount_module_mounts() {
-    local mi="${SD_MOUNTINFO:-/proc/self/mountinfo}"
+    local mi="${SD_MOUNTINFO:-/proc/self/mountinfo}" pfx
     [ -r "$mi" ] || return 0
-    awk '
+    pfx=$(_sd_root_pfx | tr '\n' ' ')
+    # 变量为空时 n=0，一条都不匹配——不会把全系统的 bind mount 卸掉
+    awk -v P="$pfx" '
+        BEGIN { n = split(P, a, " ") }
         {
             i = 0
             for (k = 1; k <= NF; k++) if ($k == "-") { i = k; break }
-            if (i > 0 && $5 != "" && $4 != "") print $5 "\t" $4
+            if (i == 0 || $5 == "" || $4 == "") next
+            for (j = 1; j <= n; j++)
+                if (a[j] != "" && index($4, a[j]) == 1) { print $5; break }
         }
     ' "$mi" 2>/dev/null |
-    while IFS="$(printf '\t')" read -r _mp _root; do
-        case "$_root" in
-            # 变量为空时模式会退化成 /*，所有挂载都命中——那等于把全系统的 bind mount 卸掉。
-            "${MODDIR:-/nonexistent}"/*|"${SD_BACKUP:-/nonexistent}"/*)
-                umount "$_mp" 2>/dev/null || umount -l "$_mp" 2>/dev/null
-                ;;
-        esac
+    while IFS= read -r _mp; do
+        umount "$_mp" 2>/dev/null || umount -l "$_mp" 2>/dev/null
     done
     return 0
 }
@@ -551,22 +580,25 @@ sd_umount_module_mounts() {
 # 本模块自己建立的挂载点：mountinfo 的 root（第 4 列）就是 bind 的源文件。
 # 按路径兜底卸载以前不看来源，别的模块对同一配置文件做的 bind 会被一起卸掉。
 _sd_mnt_ours_list() {
-    local mi="${SD_MOUNTINFO:-/proc/self/mountinfo}"
+    local mi="${SD_MOUNTINFO:-/proc/self/mountinfo}" pfx
     [ -r "$mi" ] || return 0
-    awk -v a="${MODDIR:-/nonexistent}/" -v b="${SD_BACKUP:-/nonexistent}/" \
-        -v c="${SD_OVERRIDES:-/nonexistent}/" '
+    pfx=$(_sd_root_pfx | tr '\n' ' ')
+    awk -v P="$pfx" '
+        BEGIN { n = split(P, a, " ") }
         {
             i = 0
             for (k = 1; k <= NF; k++) if ($k == "-") { i = k; break }
             if (i == 0 || $4 == "" || $5 == "") next
-            if (index($4, a) == 1 || index($4, b) == 1 || index($4, c) == 1) print $5
+            for (j = 1; j <= n; j++)
+                if (a[j] != "" && index($4, a[j]) == 1) { print $5; break }
         }' "$mi" 2>/dev/null
 }
 
 sd_umount_overrides() {
     local p left n mp purge="${1:-}" ours
-    sd_umount_module_mounts
+    # 先记下「哪些挂载点是我们挂的」，再动手——sd_umount_module_mounts 跑完这些就不在表里了
     ours=$(_sd_mnt_ours_list)
+    sd_umount_module_mounts
     mp=$(awk '{print $2}' /proc/mounts 2>/dev/null)
     {
         [ -f "$SD_MOUNTS" ] && sort -u "$SD_MOUNTS" 2>/dev/null

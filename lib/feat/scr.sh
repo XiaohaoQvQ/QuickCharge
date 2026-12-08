@@ -190,7 +190,8 @@ sd_scr_learn() {
     return 0
 }
 
-# 目标电流：息屏学到的正常值。这里不看电池温度——温控交给系统与 42℃ 熔断，亮屏只管把被砍的电流顶回去。
+# 目标电流：息屏学到的正常值。这里不看电池温度——3.2.30 起没有温度上限，
+# 亮屏只管把被砍的电流顶回去；UFCS 提流自己的熔断（默认 42℃）在 ufcs.sh 里判断。
 
 sd_scr_target() {
     local n
@@ -346,6 +347,14 @@ sd_scr_tick() {
             _sd_scr_log=""
             sd_info charge "亮屏快充：已退出，屏幕状态恢复"
         fi
+        return 0
+    fi
+
+    # 电压红线锁存期间不碰 FCC：这时候要的是「撤掉全部干预」，
+    # 否则亮屏快充每一拍都会把刚还原的节点重新顶回去（boost 那边同理）。
+    if [ -f "$SD_OVP_HOLD" ]; then
+        if sd_scr_active; then sd_scr_release; fi
+        _sd_scr_log=""
         return 0
     fi
 

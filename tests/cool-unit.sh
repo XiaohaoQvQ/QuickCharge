@@ -1,5 +1,6 @@
 #!/bin/sh
 # sd_cool_tick 单元测试：假 sysroot + 直接调用函数，不依赖真机。用法：sh tests/cool-unit.sh
+export SD_TESTING=1   # qc_up 只在这个开关下认 SD_FAKE_UP
 set -u
 BASE=/tmp/qcu
 ROOT=$BASE/root

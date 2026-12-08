@@ -58,8 +58,12 @@ sd_file_mtime() {
 # 单调时钟（秒）。
 qc_up() {
     local u=""
-    # 单测用：模拟「上一次开机写入的时间戳」与「本次开机的 uptime」，真机不会设
-    if [ -n "${SD_FAKE_UP:-}" ]; then printf '%s' "${SD_FAKE_UP%%.*}"; return 0; fi
+    # 单测用：模拟「上一次开机写入的时间戳」与「本次开机的 uptime」。
+    # 必须显式 SD_TESTING=1 才认——只看 SD_FAKE_UP 的话，模块从安装器/管理器
+    # 继承的环境里万一有同名变量，所有时间基准都会跟着错。
+    if [ "${SD_TESTING:-}" = 1 ] && [ -n "${SD_FAKE_UP:-}" ]; then
+        printf '%s' "${SD_FAKE_UP%%.*}"; return 0
+    fi
     read -r u _ 2>/dev/null </proc/uptime || u=""
     [ -n "$u" ] || u=$(cat /proc/uptime 2>/dev/null)
     u=${u%% *}
@@ -205,7 +209,8 @@ _sd_cur_small_charging_ma() {
         [ "$cap" -lt 85 ] || return 1
         now=$(qc_up)
         case "$now" in ''|*[!0-9]*) now=0 ;; esac
-        if [ -z "${_sd_cur_chg_t0:-}" ]; then
+        if [ -z "${_sd_cur_chg_t0:-}" ] || [ $((now - ${_sd_cur_chg_t0:-0})) -gt 5 ]; then
+            # 第一次见到充电，或起点是上一次插电留下的（中间拔过线、但没读过这类节点）
             _sd_cur_chg_t0=$now
             return 1
         fi

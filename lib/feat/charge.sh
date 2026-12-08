@@ -214,9 +214,11 @@ sd_cool_tick() {
         now=$(_sd_up)
         case "$at" in ''|*[!0-9]*) at=0 ;; esac
         if [ "$now" -lt "$at" ]; then
-            # 重启过，uptime 归零：这次写入的结果已经无从判断，直接还原。
-            sd_cool_restore
-            sd_info charge "降流解锁：重启前进过 cool_down，已还原原值 ${o:-?}"
+            # 重启过，uptime 归零：这次写入的结果已经无从判断。
+            # 只丢弃备份、不写回——重启后驱动多半已把档位重置，这时读到的 0
+            # 更可能是系统自己设的，把上次开机的旧档位压回去等于替系统做决定。
+            rm -f "$SD_COOL_ORIG"
+            sd_info charge "降流解锁：丢弃上次开机的 cool_down 备份（原值 ${o:-?} 不写回）"
             return 0
         elif [ $((now - at)) -ge 20 ]; then
             pwr=0
