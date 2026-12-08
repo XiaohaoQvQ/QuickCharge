@@ -1,7 +1,7 @@
 id=quickcharge
 name=Quick Charge
-version=3.2.32
-versionCode=3023201
+version=3.2.33
+versionCode=3023301
 channel=shell
 author=Xiaohao
 updateJson=https://github.com/XiaohaoQvQ/QuickCharge/releases/latest/download/update.json

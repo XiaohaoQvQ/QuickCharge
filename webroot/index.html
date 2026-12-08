@@ -83,7 +83,14 @@
     color:var(--fg);font-size:13px;font-weight:600
   }
   .acts button:active{background:var(--line)}
+  /* 以前只设 disabled 不改样式，按钮看着跟没点一样 */
+  .acts button:disabled,.bigbtn:disabled{opacity:.5;transform:none;pointer-events:none}
+  .acts button:disabled::before{
+    content:"";display:inline-block;width:9px;height:9px;margin-right:6px;
+    border-radius:50%;border:1.5px solid currentColor;border-top-color:transparent;
+    animation:sp .7s linear infinite;vertical-align:-1px}
   .acts button.on{background:rgba(255,107,53,.14);border-color:var(--accent);color:var(--accent)}
+  @keyframes sp{to{transform:rotate(360deg)}}
   .bigbtn{display:block;width:100%;margin-top:24px;padding:16px 10px;border-radius:14px;
     border:1px solid var(--line);background:transparent;color:var(--fg);
     font-size:15px;font-weight:700;letter-spacing:.4px;line-height:1.3}
@@ -915,6 +922,12 @@
       else load();
     }
     function go() {
+      /* 有的宿主只给同步 exec：a.exec(cmd) 一直阻塞到命令跑完，
+       * 浏览器没机会重绘。先让出一帧，把「重挂中…」和灰态画出来再发命令，
+       * 否则用户看到的是「点了一下，几秒后按钮才变」，像是没点上。 */
+      setTimeout(function () { go1(); }, 30);
+    }
+    function go1() {
       run(arg, function (r) {
         var last = "";
         var raw = r.err && !r.out ? r.err : (r.out || r.err || "");
@@ -1264,7 +1277,14 @@
       }, false);
     }
     bindTap("refresh", function () {
-      load(function (ok) { toast(ok ? "已刷新" : "刷新失败", !ok); });
+      var btn = $("refresh");
+      if (btn && btn.disabled) return;
+      if (btn) btn.disabled = true;
+      load(function (ok) {
+        if (btn) btn.disabled = false;
+        /* load 被锁住时也会回 false，那不是失败，别说成「刷新失败」 */
+        toast(ok ? "已刷新" : "已在刷新中", false);
+      });
     });
     bindTap("logClose", function () {
       if (S && Number(S.level) === 0) { toast("日志已经是关闭的"); return; }
