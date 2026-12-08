@@ -33,7 +33,8 @@ EOF
 run_boost() {
     SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
     SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
-    sh -c '. "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=1
+    sh -c 'export SD_FAKE_UP=10000
+           . "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=1
            _sd_boost_at=0
            sd_boost_tick' 2>/dev/null
 }
