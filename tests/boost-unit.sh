@@ -1,5 +1,6 @@
 #!/bin/sh
 # 功率助推（boost）单元测试：假 sysroot + 直接调用函数。用法：sh tests/boost-unit.sh
+export SD_TESTING=1   # qc_up 只在这个开关下认 SD_FAKE_UP
 set -u
 BASE=/tmp/qcb
 ROOT=$BASE/root

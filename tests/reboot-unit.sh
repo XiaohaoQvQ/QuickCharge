@@ -1,6 +1,7 @@
 #!/bin/sh
 # 跨开机状态单测：uptime 时间戳残留、cool.orig 误还原、boost 与红线互斥。
 # 用法：sh tests/reboot-unit.sh
+export SD_TESTING=1   # qc_up 只在这个开关下认 SD_FAKE_UP
 set -u
 BASE=/tmp/qcr
 ROOT=$BASE/root
@@ -85,7 +86,10 @@ setup
 printf '%s|7|10000|50\n' "$ROOT/oplus/battery/cool_down" >"$BASE/data/run/cool.orig"
 printf '0\n' >"$ROOT/oplus/battery/cool_down"
 runq 100 'sd_cool_tick' >/dev/null
-chk "uptime 100 < at 10000 → 按重启还原成 7" "$(cat "$ROOT/oplus/battery/cool_down" | tr -d ' \r\n')" "7"
+# 重启后驱动多半已把档位重置：读到的 0 更可能是系统自己设的，
+# 不能把上次开机的旧档位压回去。这里只丢弃备份。
+chk "uptime 100 < at 10000 → 不写回过期档位" "$(cat "$ROOT/oplus/battery/cool_down" | tr -d ' \r\n')" "0"
+chk "备份已丢弃" "$([ -f "$BASE/data/run/cool.orig" ] && echo yes || echo no)" "no"
 chk "不写 cool.bad（不是「没效果」）" "$([ -f "$BASE/data/run/cool.bad" ] && echo yes || echo no)" "no"
 
 echo "[5] 时间基准"
@@ -115,6 +119,37 @@ printf '3120\n' >"$BASE/data/run/boost.tgt"
 runq 100 'sd_boost_hold' >/dev/null
 chk "正常写入目标值" "$(cat "$ROOT/oplus/battery/bcc_current" | tr -d ' \r\n')" "3120"
 chk "成功写入不产生 try 计数" "$(cat "$BASE/data/run/boost.try" 2>/dev/null | tr -d ' \r\n')" ""
+
+echo "[8] 电压红线锁存期间亮屏快充不写 FCC"
+setup
+printf '3000\n' >"$BASE/data/run/fcc.norm"
+printf '2000\n' >"$ROOT/oplus/battery/bcc_current"
+: >"$BASE/data/run/ovp.hold"
+runq 100 'sd_scr_tick' >/dev/null
+chk "有红线：FCC 保持 2000" "$(cat "$ROOT/oplus/battery/bcc_current" | tr -d ' \r\n')" "2000"
+rm -f "$BASE/data/run/ovp.hold"
+runq 100 'sd_scr_tick' >/dev/null
+chk "解锁后：顶回 3000" "$(cat "$ROOT/oplus/battery/bcc_current" | tr -d ' \r\n')" "3000"
+
+echo "[9] 覆盖层重建节流跨开机"
+setup
+printf '10000\n' >"$BASE/data/run/ovr.try"
+chk "ovr.try 是上次开机记的 → 允许重建" \
+    "$(runq 100 'sd_ovr_rebuild_guard; echo "ok=$?"' | tr -d '\r')" "ok=0"
+printf '100\n' >"$BASE/data/run/ovr.try"
+chk "同一次开机 20 秒内 → 拒绝" \
+    "$(runq 110 'sd_ovr_rebuild_guard; echo "ok=$?"' | tr -d '\r')" "ok=1"
+
+echo "[10] SD_FAKE_UP 需要 SD_TESTING=1 才生效"
+setup
+chk "只有 SD_FAKE_UP 时按真实 uptime" \
+    "$(env -u SD_TESTING SD_FAKE_UP=4321 SD_DATA=$BASE/data MODDIR=$MOD \
+       sh -c '. "$MODDIR/lib/qc.sh"; v=$(qc_up); [ "$v" = 4321 ] && echo fake || echo real' 2>/dev/null | tr -d '\r')" \
+    "real"
+chk "带上 SD_TESTING=1 才认" \
+    "$(SD_FAKE_UP=4321 SD_DATA=$BASE/data MODDIR=$MOD \
+       sh -c '. "$MODDIR/lib/qc.sh"; v=$(qc_up); [ "$v" = 4321 ] && echo fake || echo real' 2>/dev/null | tr -d '\r')" \
+    "fake"
 
 echo
 printf '结果：通过 %s，失败 %s\n' "$PASS" "$FAIL"

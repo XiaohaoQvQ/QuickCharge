@@ -60,6 +60,18 @@ chk "只列出本模块的挂载点" \
        sh -c '. "$MODDIR/lib/qc.sh"; _sd_mnt_ours_list' 2>/dev/null | tr '\n' ' ')" \
     "/vendor/etc/a.xml "
 
+echo "[6] mountinfo 的 root 是文件系统内路径（/data 是独立分区）"
+# 真机上 /data/adb/modules/quickcharge/x 的 root 是 /adb/modules/quickcharge/x，
+# 不含 /data 这个挂载点。只认完整路径的话，按来源匹配会全部落空。
+cat >"$BASE/mountinfo2" <<EOF
+38 35 253:5 /adb/modules/quickcharge/files/vendor/etc/a.xml /vendor/etc/a.xml rw,relatime - ext4 /dev/block/dm-6 rw
+39 35 253:5 /adb/modules/other/files/vendor/etc/b.xml /vendor/etc/b.xml rw,relatime - ext4 /dev/block/dm-6 rw
+EOF
+chk "内核格式的 root 也认" \
+    "$(SD_DATA=$BASE/data MODDIR=$MOD SD_MOUNTINFO=$BASE/mountinfo2 \
+       sh -c '. "$MODDIR/lib/qc.sh"; MODDIR=/data/adb/modules/quickcharge; _sd_mnt_ours_list' 2>/dev/null | tr '\n' ' ')" \
+    "/vendor/etc/a.xml "
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]

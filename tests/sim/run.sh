@@ -1,6 +1,7 @@
 #!/bin/sh
 # QC 仿真测试：alpine + tmpfs 伪造 Android 根文件系统
 
+export SD_TESTING=1   # qc_up 只在这个开关下认 SD_FAKE_UP
 PASS=0; FAIL=0; T0=$(date +%s); FAILED=""
 
 SD_SPOOF_DIR="${SD_SPOOF_DIR:-/tmp/qc-sim-spoof}"

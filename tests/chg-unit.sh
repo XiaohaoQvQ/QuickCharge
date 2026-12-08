@@ -1,5 +1,6 @@
 #!/bin/sh
 # sd_chg_line / sd_chg_snapshot 单元测试：假 sysroot + 直接调用函数，不依赖真机用法：sh tests/chg-unit.sh
+export SD_TESTING=1   # qc_up 只在这个开关下认 SD_FAKE_UP
 set -u
 BASE=/tmp/qcg
 ROOT=$BASE/root
@@ -303,7 +304,7 @@ chk "关闭后 sd_warn 不写" "$(setup; run_sh 'sd_set_log 0; sd_warn test "也
 echo "[15] 面板功率：电流归一与 BCC 噪声过滤"
 J=$(setup; run_sh 'printf -- "-15000\n" >"$SD_PS/battery/current_now"; sd_power_json')
 case "$J" in *'"ma":15,'*) ok "15000µA → 15mA（不再放大成 15000mA）" ;; *) bad "面板电流放大: $J" ;; esac
-J=$(setup; run_sh '_sd_cur_chg_t0=0; SD_FAKE_UP=10; printf -- "-1200\n" >"$SD_PS/battery/current_now"; sd_power_json')
+J=$(setup; run_sh '_sd_cur_chg_t0=1000; SD_FAKE_UP=1004; printf -- "-1200\n" >"$SD_PS/battery/current_now"; sd_power_json')
 case "$J" in *'"ma":1200,'*) ok "电芯电流以 mA 报的机型仍按 mA 认" ;; *) bad "mA 节点被当成 µA: $J" ;; esac
 J=$(setup; run_sh 'printf -- "-2500000\n" >"$SD_PS/battery/current_now"
         printf "1,2,3,4,5,6,4210,8,-3,10,11,0,12,13,14,15,16,17,18\n" >"$SD_OPLUS_CHG/bcc_parms"
@@ -316,7 +317,7 @@ chk "bcc_current 1500mA 仍为 1500" "$(setup; mkdir -p "$ROOT/oplus/battery"; r
 
 echo "[18] 电芯电流单位：见过 >12A 就锁 µA；小读数只在充电中按 mA 认"
 chk "未充电时 8000 是 8mA，不是 8A" "$(setup; printf 'Discharging\\n' >"$ROOT/ps/battery/status"; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
-chk "充电持续 3 秒后 8000 按 mA 节点认（8A）" "$(setup; run_sh '_sd_cur_chg_t0=0; SD_FAKE_UP=10; sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000000"
+chk "充电持续 3 秒后 8000 按 mA 节点认（8A）" "$(setup; run_sh '_sd_cur_chg_t0=1000; SD_FAKE_UP=1004; sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000000"
 # 刚插上电时 Charging 已经置位、电流还没上来：这个窗口里的 µA 小读数不能按 mA 认（会放大 1000 倍）
 chk "插电头 3 秒 8000 仍按 µA" "$(setup; run_sh 'SD_FAKE_UP=10; sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
 chk "插电 1 秒后仍不锁 mA" "$(setup; run_sh 'SD_FAKE_UP=10; sd_i_norm "$SD_PS/battery/current_now" 8000 >/dev/null; SD_FAKE_UP=11; sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
@@ -326,7 +327,7 @@ chk "单位锁落盘，新进程照样认" "$(setup; run_sh 'sd_i_norm "$SD_PS/b
 chk "临近满电的涓流 8000 不再当成 8A" "$(setup; printf '96\n' >"$ROOT/ps/battery/capacity"; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 8000; printf %s "$_sd_rv"')" "8000"
 chk "bcc 旁证：原始值与 bcc 同量级按 mA" "$(setup; printf '96\n' >"$ROOT/ps/battery/capacity"; printf '3000\n' >"$ROOT/oplus/battery/bcc_current"; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 2900; printf %s "$_sd_rv"')" "2900000"
 chk "bcc 为噪声时不当旁证" "$(setup; printf '96\n' >"$ROOT/ps/battery/capacity"; printf -- '-3\n' >"$ROOT/oplus/battery/bcc_current"; run_sh 'sd_i_norm "$SD_PS/battery/current_now" 2900; printf %s "$_sd_rv"')" "2900"
-chk "判定为 mA 节点后，放电读数也按 mA" "$(setup; run_sh '_sd_cur_chg_t0=0; SD_FAKE_UP=10; sd_i_norm "$SD_PS/battery/current_now" 3000; printf "Discharging\n" >"$SD_PS/battery/status"; sd_i_norm "$SD_PS/battery/current_now" 800; printf %s "$_sd_rv"')" "800000"
+chk "判定为 mA 节点后，放电读数也按 mA" "$(setup; run_sh '_sd_cur_chg_t0=1000; SD_FAKE_UP=1004; sd_i_norm "$SD_PS/battery/current_now" 3000; printf "Discharging\n" >"$SD_PS/battery/status"; sd_i_norm "$SD_PS/battery/current_now" 800; printf %s "$_sd_rv"')" "800000"
 
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
