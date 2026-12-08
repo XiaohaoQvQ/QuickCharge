@@ -48,6 +48,18 @@ rm -f "$MOD/files/vendor/etc/a.xml"
 printf 'rewritten\n' >"$ROOT/vendor/etc/a.xml"
 chk "无对应文件不误判" "$(alive | tail -1)" "rc=1"
 
+echo "[5] 按路径卸载只认本模块的挂载来源"
+setup
+cat >"$BASE/mountinfo" <<EOF
+36 35 98:0 $MOD/files/vendor/etc/a.xml /vendor/etc/a.xml rw,relatime - ext4 /dev/block/sda1 rw
+37 35 98:0 /data/adb/modules/other/files/vendor/etc/b.xml /vendor/etc/b.xml rw,relatime - ext4 /dev/block/sda1 rw
+38 35 98:0 / /vendor/etc/c.xml rw,relatime - ext4 /dev/block/sda1 rw
+EOF
+chk "只列出本模块的挂载点" \
+    "$(SD_DATA=$BASE/data MODDIR=$MOD SD_MOUNTINFO=$BASE/mountinfo \
+       sh -c '. "$MODDIR/lib/qc.sh"; _sd_mnt_ours_list' 2>/dev/null | tr '\n' ' ')" \
+    "/vendor/etc/a.xml "
+
 echo
 echo "结果：通过 $PASS，失败 $FAIL"
 [ "$FAIL" -eq 0 ]

@@ -299,6 +299,9 @@ sd_cool_tick() {
 SD_UNLOCK_ORIG="$SD_RUN/unlock.orig"
 _sd_unlock_log=""
 _sd_unlock_at=0
+# 写 0 后的功率观测：起点 uptime / 起点功率（0 表示还没开始观测）
+_sd_unlock_p_at=0
+_sd_unlock_p_w=0
 
 sd_unlock_list() {
     printf '%s\n' \
@@ -323,7 +326,7 @@ sd_unlock_restore() {
 }
 
 sd_unlock_tick() {
-    local on p cur n=0 now
+    local on p cur pwr n=0 now
     on=$(sd_state_get chg_unlock 0)
     if [ "$on" != 1 ]; then
         sd_unlock_restore
@@ -364,6 +367,28 @@ sd_unlock_tick() {
     if [ "$n" -gt 0 ] && [ $((now - _sd_unlock_at)) -ge 60 ]; then
         sd_info charge "阶梯解锁：$n 个节点写 0（原值备份在 run/unlock.orig）"
         _sd_unlock_at=$now
+    fi
+
+    # 写入后 20 秒看一次功率：这些节点是不是真的限流点，只能靠功率验证。
+    # 只记日志、不回退——写 0 本身没有副作用，开关又是用户自己开的，
+    # 本机无效也不该偷偷关掉；但要让用户知道「开了可能没效果」。
+    now=$(_sd_up)
+    if [ "$n" -gt 0 ] && [ "${_sd_unlock_p_at:-0}" = 0 ]; then
+        _sd_unlock_p_at=$now
+        _sd_unlock_p_w=0
+        sd_cool_pwr_v && _sd_unlock_p_w=$_sd_rv
+    elif [ "${_sd_unlock_p_at:-0}" != 0 ] && [ "$now" -ge "${_sd_unlock_p_at:-0}" ] && \
+         [ $((now - ${_sd_unlock_p_at:-0})) -ge 20 ]; then
+        pwr=0; sd_cool_pwr_v && pwr=$_sd_rv
+        if [ "${_sd_unlock_p_w:-0}" -ge 5 ]; then
+            if [ "$pwr" -lt $((_sd_unlock_p_w + 1)) ]; then
+                sd_warn charge "阶梯解锁：写 0 后功率没变化（${_sd_unlock_p_w}W→${pwr}W），本机限流可能不在这些节点上"
+            else
+                sd_info charge "阶梯解锁生效：${_sd_unlock_p_w}W→${pwr}W"
+            fi
+        fi
+        _sd_unlock_p_at=0
+        _sd_unlock_p_w=0
     fi
     return 0
 }

@@ -182,8 +182,11 @@ _sd_cur_ua_lock() {
 #  1. bcc_current 按节点名是 mA，与原始读数同量级（0.3~3 倍）→ 原始值也是 mA；
 #  2. 电量 <85% 时充电电流不会长期低于 12mA（那只有 0.05W）→ 只可能是 mA 节点。
 # 涓流只出现在临近满电，那时按 µA；等出现 >12A 的读数再锁死。不按调用次数计。
+# 第 2 条要等充电状态持续 3 秒：刚插上电时状态已经是 Charging，电流却还没上来，
+# 这个窗口里的 µA 小读数按 mA 认会被放大一千倍，而且会在本进程内锁存。
+_sd_cur_chg_t0=""
 _sd_cur_small_charging_ma() {
-    local a="$1" bcc cap
+    local a="$1" bcc cap now
     [ "${_sd_cur_lock:-}" = ma ] && return 0
     if sd_read1 "$SD_OPLUS_CHG/bcc_current" 2>/dev/null; then
         bcc=${_sd_rv#-}
@@ -199,7 +202,15 @@ _sd_cur_small_charging_ma() {
     if sd_ps_attr_v capacity; then
         cap=$_sd_rv
         case "$cap" in ''|*[!0-9]*) return 1 ;; esac
-        [ "$cap" -lt 85 ] && { _sd_cur_lock=ma; return 0; }
+        [ "$cap" -lt 85 ] || return 1
+        now=$(qc_up)
+        case "$now" in ''|*[!0-9]*) now=0 ;; esac
+        if [ -z "${_sd_cur_chg_t0:-}" ]; then
+            _sd_cur_chg_t0=$now
+            return 1
+        fi
+        [ $((now - ${_sd_cur_chg_t0:-0})) -ge 3 ] && { _sd_cur_lock=ma; return 0; }
+        return 1
     fi
     return 1
 }
@@ -231,7 +242,8 @@ sd_i_norm() {
                 sd_batt_status_v
                 case "$_sd_rv" in
                     Charging) _sd_cur_small_charging_ma "$a" && _sd_rv=$((v * 1000)) || _sd_rv=$v ;;
-                    *) _sd_rv=$v ;;
+                    # 拔线/停充：下一次插电重新计时，别拿上一次的起点当「已持续充电」
+                    *) _sd_cur_chg_t0=""; _sd_rv=$v ;;
                 esac
             fi ;;
         *) _sd_rv=$v ;;

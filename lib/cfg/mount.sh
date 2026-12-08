@@ -528,14 +528,15 @@ sd_mount_watch() {
 # 扫 /proc/self/mountinfo，把挂载源（root 字段）落在本模块目录下的挂载点全卸掉。
 
 sd_umount_module_mounts() {
-    [ -r /proc/self/mountinfo ] || return 0
+    local mi="${SD_MOUNTINFO:-/proc/self/mountinfo}"
+    [ -r "$mi" ] || return 0
     awk '
         {
             i = 0
             for (k = 1; k <= NF; k++) if ($k == "-") { i = k; break }
             if (i > 0 && $5 != "" && $4 != "") print $5 "\t" $4
         }
-    ' /proc/self/mountinfo 2>/dev/null |
+    ' "$mi" 2>/dev/null |
     while IFS="$(printf '\t')" read -r _mp _root; do
         case "$_root" in
             # 变量为空时模式会退化成 /*，所有挂载都命中——那等于把全系统的 bind mount 卸掉。
@@ -547,9 +548,25 @@ sd_umount_module_mounts() {
     return 0
 }
 
+# 本模块自己建立的挂载点：mountinfo 的 root（第 4 列）就是 bind 的源文件。
+# 按路径兜底卸载以前不看来源，别的模块对同一配置文件做的 bind 会被一起卸掉。
+_sd_mnt_ours_list() {
+    local mi="${SD_MOUNTINFO:-/proc/self/mountinfo}"
+    [ -r "$mi" ] || return 0
+    awk -v a="${MODDIR:-/nonexistent}/" -v b="${SD_BACKUP:-/nonexistent}/" \
+        -v c="${SD_OVERRIDES:-/nonexistent}/" '
+        {
+            i = 0
+            for (k = 1; k <= NF; k++) if ($k == "-") { i = k; break }
+            if (i == 0 || $4 == "" || $5 == "") next
+            if (index($4, a) == 1 || index($4, b) == 1 || index($4, c) == 1) print $5
+        }' "$mi" 2>/dev/null
+}
+
 sd_umount_overrides() {
-    local p left n mp purge="${1:-}"
+    local p left n mp purge="${1:-}" ours
     sd_umount_module_mounts
+    ours=$(_sd_mnt_ours_list)
     mp=$(awk '{print $2}' /proc/mounts 2>/dev/null)
     {
         [ -f "$SD_MOUNTS" ] && sort -u "$SD_MOUNTS" 2>/dev/null
@@ -563,7 +580,12 @@ sd_umount_overrides() {
     } | sort -u | while IFS= read -r p; do
         [ -n "$p" ] || continue
         [ -f "$p" ] || continue
-        umount "$p" 2>/dev/null || umount -l "$p" 2>/dev/null
+        # 来源不是本模块就跳过：可能是别的模块/系统自己 bind 的，卸了会把人家的覆盖一起删掉
+        if [ -n "$ours" ] && printf '%s\n' "$ours" | grep -qxF "$p"; then
+            umount "$p" 2>/dev/null || umount -l "$p" 2>/dev/null
+        else
+            sd_dbg mount "按路径跳过非本模块挂载: $p"
+        fi
     done
 
     left=""

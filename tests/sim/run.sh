@@ -2624,6 +2624,20 @@ printf '1\n' >"$B52/thermal_charging"
 env SD_DATA=$D52 SD_MODDIR=/opt/qc sh -c '. /opt/qc/lib/qc.sh; sd_unlock_tick' 2>/dev/null
 eq "$(cat "$B52/thermal_charging")" "0" "HAL 写回 1：下一轮再压 0"
 eq "$(grep -c '^chg_unlock=1' "$D52/state.conf" 2>/dev/null)" "1" "状态位仍是 1"
+
+# 写 0 后 20 秒功率没变化：记一条 W（提示本机限流可能不在这些节点上），但不回退
+printf 'Charging\n' >"$B52/status"
+printf '4200000\n' >"$B52/voltage_now"
+printf -- '-2000000\n' >"$B52/current_now"
+printf '1\n' >"$B52/thermal_charging"
+rm -f "$D52/run/unlock.orig" "$D52/log.txt"
+env SD_DATA=$D52 SD_MODDIR=/opt/qc SD_FAKE_UP=1000 sh -c '
+. /opt/qc/lib/qc.sh; sd_state_load
+sd_unlock_tick
+SD_FAKE_UP=1021
+sd_unlock_tick' 2>/dev/null
+has "$(cat "$D52/log.txt" 2>/dev/null)" "写 0 后功率没变化" "unlock：20 秒功率没涨 → 记 W 日志"
+eq "$(cat "$B52/thermal_charging")" "0" "unlock：功率没涨也不回退（开关是用户开的）"
 rm -rf "$D52"
 
 # T53 日志里要有功率
@@ -3041,6 +3055,14 @@ printf "410\n" >"$1/ps/battery/temp"
 sd_read_real; b=$_sd_rr_real
 printf "%s %s %s" "$a" "$b" "${_sd_rr_src:-}"' _ "$_v61" 2>/dev/null)
 eq "$O" "40 41 live" "电池伪装中面板真实温度 = 电量计实时值"
+
+# (9) normal_current_now 是读数语义：bcc_max 存在时不该抢 FCC 写入口
+mkdir -p "$_v61/oc9"
+printf '2800\n' >"$_v61/oc9/normal_current_now"
+printf '5000\n' >"$_v61/oc9/bcc_max"
+eq "$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d9" SD_OPLUS_CHG="$_v61/oc9" SD_PS="$_v61/ps" \
+      sh -c '. /opt/qc/lib/qc.sh; sd_scr_fcc_node && printf %s "$_sd_sf"' 2>/dev/null)" \
+   "$_v61/oc9/bcc_max" "normal_current_now 不抢 bcc_max"
 
 for _m in "$_v61"/z/*/temp; do umount "$_m" 2>/dev/null || umount -l "$_m" 2>/dev/null; done
 rm -rf "$_v61"

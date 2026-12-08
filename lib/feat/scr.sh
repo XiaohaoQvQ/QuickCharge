@@ -123,9 +123,11 @@ sd_scr_fcc_node() {
     _sd_curr_prepare
     local n pref skipped=0
 
-    # 优先级按「语义最接近 FCC」排。
-    for pref in constant_charge_current_max bcc_current bcc_max normal_current_now \
-                battery/current_max chg_current_max; do
+    # 优先级按「语义最接近 FCC」排。bcc_current 在欧加平台上是双电芯的分电流上限
+    # （可写），bcc_parms 第 9 段才是实测电流，两者不能混为一谈。
+    # normal_current_now 按名字是「当前普通充电电流」，更像读数，沉到最后只作兜底。
+    for pref in constant_charge_current_max bcc_current bcc_max \
+                battery/current_max chg_current_max normal_current_now; do
         for n in $_sd_curr_nodes; do
             case "$n" in
                 *"$pref"*)
