@@ -493,6 +493,11 @@ sd_mount_watch() {
         2) gap=600 ;;
         *) return 0 ;;
     esac
+    # now < last 说明是上一次开机记的（uptime 归零），计数作废重来
+    if [ "$now" -lt "$last" ]; then
+        rm -f "$SD_RUN/mw.state" 2>/dev/null
+        last=0; n=0; gap=60
+    fi
     [ $(( now - last )) -ge "$gap" ] || return 0
 
     if sd_nm_active && ! sd_nm_health; then

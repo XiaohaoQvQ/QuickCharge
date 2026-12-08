@@ -91,6 +91,11 @@ sd_verify_json() {
 }
 
 sd_xf_hightemp() {
+    local names
+    # 这条规则把文件里所有 xxx="true" 都翻成 false，不区分属性含义。
+    # 先把属性名统计出来写日志：真机上出现「该保护的没保护」时，能一眼看出翻过哪些开关。
+    names=$(grep -o '[A-Za-z_]\{1,\}="true"' "$1" 2>/dev/null | sort -u | sed 's/="true"//' | tr '\n' ' ')
+    [ -n "$names" ] && sd_info override "高温保护翻转: ${names}"
     sed -e 's/\([A-Za-z_]\{1,\}="\)true\("\)/\1false\2/g' -e 's/>true</>false</g' "$1" 2>/dev/null >"$2"
 }
 

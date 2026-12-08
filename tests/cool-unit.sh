@@ -45,7 +45,7 @@ run_two() {   # $1 = 第二轮前把电流改成多少
     SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
     sh -c '. "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=1
            sd_cool_tick
-           n=$(_sd_now)
+           n=$(qc_up)
            sed "s/^\([^|]*|[^|]*|\)[0-9]*/\1$((n - 30))/" "$SD_COOL_ORIG" >"$SD_COOL_ORIG.t" 2>/dev/null && mv "$SD_COOL_ORIG.t" "$SD_COOL_ORIG"
            printf "%s\n" "$1" >"$SD_PS/battery/current_now"
            sd_cool_tick' _ "$1" 2>/dev/null

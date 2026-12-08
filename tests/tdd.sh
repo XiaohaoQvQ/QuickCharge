@@ -20,7 +20,7 @@ CMD=${1:-help}
 [ $# -gt 0 ] && shift
 
 # 快层套件，越便宜越先跑。
-UNITS="chg-unit cool-unit ovp-unit boost-unit state-unit mount-unit zone-rank ufcs-unit"
+UNITS="chg-unit cool-unit ovp-unit boost-unit reboot-unit state-unit mount-unit zone-rank ufcs-unit"
 REGRESS="regress-3.2.3 regress-3.2.4 regress-3.2.5"
 
 say() { printf '%s\n' "$*"; }

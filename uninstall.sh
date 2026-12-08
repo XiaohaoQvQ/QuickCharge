@@ -97,13 +97,25 @@ for d in /dev/qc "${SD_SPOOF_DIR:-}"; do
 done
 
 if [ -e /proc/shell-temp ]; then
-    {
-        t=0
-        while [ "$t" -le 9 ]; do
-            printf '%s 0\n' "$t"
-            t=$((t + 1))
-        done
-    } 2>/dev/null >/proc/shell-temp
+    # 按守护探测到的格式写（run/shell.fmt 里是 idx/name/plain/none）。
+    # 以前固定按通道号写 10 行，名称格式的机型上会被驱动忽略，伪装值留到下次重算。
+    _sfmt=""
+    [ -f "$SD_RUN/shell.fmt" ] && read -r _sfmt <"$SD_RUN/shell.fmt" 2>/dev/null
+    case "$_sfmt" in
+        name)
+            _slst=$(sed -e 's/:.*$/:0/' /proc/shell-temp 2>/dev/null)
+            [ -n "$_slst" ] && printf '%s\n' "$_slst" 2>/dev/null >/proc/shell-temp ;;
+        plain)
+            printf '0\n' 2>/dev/null >/proc/shell-temp ;;
+        *)
+            {
+                t=0
+                while [ "$t" -le 9 ]; do
+                    printf '%s 0\n' "$t"
+                    t=$((t + 1))
+                done
+            } 2>/dev/null >/proc/shell-temp ;;
+    esac
 fi
 
 if [ -d /data/adb/modules/meta-nomount ] || [ -d /data/adb/modules/nomount ]; then
@@ -169,6 +181,20 @@ if [ -f "$SD_RUN/cool.orig" ]; then
     rm -f "$SD_RUN/cool.orig"
 fi
 rm -f "$SD_RUN/cool.bad" "$SD_RUN/ovp.hold" 2>/dev/null
+
+# 功率助推：boost.orig 是写 FCC 之前的原值。助推期间 sd_scr_tick 直接让位，
+# 不会生成 scr.orig，所以这里经常是唯一记录。
+if [ -f "$SD_RUN/boost.orig" ]; then
+    while IFS='|' read -r p o; do
+        [ -n "$p" ] && [ -e "$p" ] || continue
+        case "$o" in ''|*[!0-9-]*) continue ;; esac
+        cur=$(cat "$p" 2>/dev/null)
+        case "$cur" in ''|*[!0-9-]*) continue ;; esac
+        [ "$cur" = "$o" ] && continue
+        printf '%s\n' "$o" 2>/dev/null >"$p"
+    done <"$SD_RUN/boost.orig"
+    rm -f "$SD_RUN/boost.orig"
+fi
 
 # 阶梯解锁：把 HAL 限流节点写回原值，别让它们停在 0
 if [ -f "$SD_RUN/unlock.orig" ]; then
