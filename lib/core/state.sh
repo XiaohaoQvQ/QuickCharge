@@ -94,7 +94,7 @@ sd_state_get() {
         overrides_manual) printf '%s' "${_st_overrides_manual:-${2:-0}}" ;;
         ufcs_auto)      printf '%s' "${_st_ufcs_auto:-${2:-1}}" ;;
         ufcs_mv)        printf '%s' "${_st_ufcs_mv:-${2:-4400}}" ;;
-        ufcs_t)         printf '%s' "${_st_ufcs_t:-${2:-42}}" ;;
+        ufcs_t)         printf '%s' "${_st_ufcs_t:-${2:-0}}" ;;
         ovp_guard)      printf '%s' "${_st_ovp_guard:-${2:-1}}" ;;
         ovp_mv)         printf '%s' "${_st_ovp_mv:-${2:-4575}}" ;;
         boost)          printf '%s' "${_st_boost:-${2:-1}}" ;;

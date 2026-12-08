@@ -692,11 +692,12 @@
     var prName = { ufcs: "UFCS", pps: "PPS", vooc: "VOOC", pd: "PD",
                    none: "未接电源", unknown: "无法识别" }[pr] || "未知";
     var prOk = (pr === "ufcs" || pr === "pps");
-    var ufT = Number(d.uf_t) || 42;
+    var ufT = Number(d.uf_t) || 0;
     $("ufV").textContent = ufOn ? ((d.uf_ma || 0) + "mA")
       : (!ufAuto ? "已停用" : (prOk ? "待接管" : "不适用"));
     $("ufHint").textContent = ufOn
-      ? "接管中 · 目标 " + (Number(d.uf_tgt) || 4400) + "mV · 到 " + ufT + "℃ 交还"
+      ? "接管中 · 目标 " + (Number(d.uf_tgt) || 4400) + "mV" +
+        (ufT > 0 ? " · 到 " + ufT + "℃ 交还" : " · 不设温度墙")
       : (!ufAuto
           ? "已手动停用；sh action.sh ufcs on 可恢复"
           : (prOk

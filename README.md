@@ -62,7 +62,7 @@ sh $A temp off      # 完全关掉
 ```sh
 sh $A ufcs off          # 应急关闭（默认开）
 sh $A ufcs mv 4400      # 目标电池电压 mV，4000~4600
-sh $A ufcs t 42         # 熔断温度 ℃，36~60
+sh $A ufcs t 0          # 熔断温度 ℃；0=不设温度墙（默认），36~100 可开
 ```
 
 ---
@@ -101,7 +101,7 @@ sh $A ufcs t 42         # 熔断温度 ℃，36~60
 | `overrides_manual` | `0` | 0 / 1 | 你动过开关的标记，升级时按它判断 |
 | `ufcs_auto` | `1` | 0 / 1 | UFCS / PPS 自动提流 |
 | `ufcs_mv` | `4400` | 4000 到 4600 | 目标电池电压 mV |
-| `ufcs_t` | `42` | 36 到 60 | 提流熔断温度 ℃ |
+| `ufcs_t` | `0` | 0 或 36 到 100 | 提流熔断温度 ℃，0=不设温度墙 |
 | `ovp_guard` | `1` | 0 / 1 | 电压红线开关 |
 | `ovp_mv` | `4575` | 4300 到 4650 | 软线阈值，单芯 mV（硬线 4610 固定） |
 | `boost` | `1` | 0 / 1 | 功率助推开关 |
@@ -150,9 +150,9 @@ A=/data/adb/modules/quickcharge/action.sh
 ```
 quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
-├── action.sh             控制入口：CLI 与交互菜单，744 行
+├── action.sh             控制入口：CLI 与交互菜单，745 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 6525 行
+├── lib/                  合计 6534 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell
