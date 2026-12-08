@@ -69,9 +69,27 @@ sd_daemon() {
     local lock="$SD_RUN/daemon.lock" holder tick
     local mode last_mode="" cnt=0 _hzr=0 _hz_n=0 _sd_chg=0 _ws=0
     local _log_out="" _log_cnt=0 _sd_scr_once=0 _pid=""
-    local _bst=""
+    local _bst="" _cg="" _cgup=""
     _sd_sp=""
     _sd_reload=0
+
+    # 从 WebUI 里拉起的守护，进程还挂在 KSU 给的 cgroup 下：划掉应用时整组被收，
+    # setsid 只换 session、不换 cgroup，所以照样跟着死（日志表现就是「守护突然没了，
+    # 下次刷新又拉起一个新的」）。这里做两件事：
+    #   1) 提高 oom 优先级，别被内存回收顺手带走
+    #   2) 尽量退到上一层 pid 组，脱离 WebUI 那一个进程组
+    # 写不进去就算了，不能因为这两步影响启动。
+    [ -w /proc/self/oom_score_adj ] && printf '%s\n' -1000 >/proc/self/oom_score_adj 2>/dev/null
+    if [ -r /proc/self/cgroup ]; then
+        _cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null | head -1)
+        if [ -n "$_cg" ] && [ "$_cg" != "/" ]; then
+            _cgup=$(dirname "$_cg")
+            if [ "$_cgup" != "/" ] && [ "$_cgup" != "." ] && \
+               [ -w "/sys/fs/cgroup$_cgup/cgroup.procs" ]; then
+                printf '%s\n' "$$" >"/sys/fs/cgroup$_cgup/cgroup.procs" 2>/dev/null
+            fi
+        fi
+    fi
 
     mkdir -p "$SD_RUN" 2>/dev/null
     # 先把「我在启动」写出去，父进程（sd_daemon_launch）才知道这个 pid 该等而不是再拉一个。
@@ -129,7 +147,7 @@ sd_daemon() {
     sd_state_load
     sd_zone_scan
     sd_session daemon "守护启动"
-    sd_info daemon "守护启动 pid=$$"
+    sd_info daemon "守护启动 pid=$$ cgroup=${_cg:-?}"
     # 上次可能崩在接管中途：先按 lease 撤票，别把 3000mA 的票留在节点上
     sd_uf_recover
 

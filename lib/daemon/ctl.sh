@@ -115,8 +115,15 @@ sd_daemon_launch() {
     sd_stale_clean && sd_info daemon "清理残留锁(旧 pid=${_sd_stale_pid:-未知})，重新拉起"
     while [ "$round" -lt 2 ]; do
         rm -f "$SD_RUN/launch.pid" 2>/dev/null
-        if command -v setsid >/dev/null 2>&1; then
-            setsid sh "$m/service.sh" --daemon </dev/null >/dev/null 2>&1 &
+        # WebUI 的 shell PATH 很窄，command -v setsid 可能找不到；找不到就会退到 nohup，
+        # 而 nohup 不换进程组，KSU 退出时整组被杀。这里先按绝对路径找一遍。
+        _ss=""
+        for _c in /system/bin/setsid /system/xbin/setsid /usr/bin/setsid /usr/local/bin/setsid; do
+            [ -x "$_c" ] && { _ss=$_c; break; }
+        done
+        [ -n "$_ss" ] || _ss=$(command -v setsid 2>/dev/null)
+        if [ -n "$_ss" ]; then
+            "$_ss" sh "$m/service.sh" --daemon </dev/null >/dev/null 2>&1 &
         else
             nohup sh "$m/service.sh" --daemon </dev/null >/dev/null 2>&1 &
         fi
