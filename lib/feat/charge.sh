@@ -72,6 +72,17 @@ _sd_now() {
     printf '%s' "$t"
 }
 
+# 跨开机比较专用的时间基准。
+# 墙钟重启后只会变大，「now < at 说明重启过」永远不成立，cool.orig / ovp.hold
+# 这些落在 /data 上的记录就永远判不出来，只能拿上次开机的基准去误判这一次。
+# uptime 归零后 now < at 一定成立。
+_sd_up() {
+    local t
+    t=$(qc_up 2>/dev/null)
+    case "$t" in ''|*[!0-9]*) t=0 ;; esac
+    printf '%s' "$t"
+}
+
 sd_pwr_cause() {
     local cool="${1:-}" mode
     _sd_pwr_cause=""
@@ -141,19 +152,25 @@ sd_cool_pwr_v() {
     sd_uv_norm "$v" || return 1
     v=$_sd_rv
     [ "$i" -lt 0 ] && i=$((-i))
-    _sd_rv=$((i * v / 1000000000000))
+    # 先除到 mA/mV 再乘：µA×µV 在 6A×9V 时已到 5e13，32 位 shell 会溢出
+    _sd_rv=$(( (i / 1000) * (v / 1000) / 1000000 ))
 }
 
 # 把我们写的 0 还原成原值；没有备份就什么都不做。
 sd_cool_restore() {
-    local p o at
+    local p o at cur=""
     [ -f "$SD_COOL_ORIG" ] || return 0
     IFS='|' read -r p o at <"$SD_COOL_ORIG" 2>/dev/null
     if [ -n "$p" ] && [ -e "$p" ]; then
-        case "$o" in
-            ''|*[!0-9]*) ;;
-            *) printf '%s\n' "$o" >"$p" 2>/dev/null ;;
-        esac
+        # 只还原我们自己写进去的 0：驱动/系统已经把档位改成别的值，就别再压回去
+        # （卸载脚本一直有这个判断，守护这边漏了，跨开机残留时会写回过期档位）
+        sd_read1 "$p" && cur=$_sd_rv
+        if [ "$cur" = 0 ]; then
+            case "$o" in
+                ''|*[!0-9]*) ;;
+                *) printf '%s\n' "$o" >"$p" 2>/dev/null ;;
+            esac
+        fi
     fi
     rm -f "$SD_COOL_ORIG"
     _sd_cool_log=""
@@ -194,7 +211,7 @@ sd_cool_tick() {
     if [ -f "$SD_COOL_ORIG" ] && [ "$_sd_cool_bad" != 1 ]; then
         IFS='|' read -r p o at _sd_cool_prev_p <"$SD_COOL_ORIG" 2>/dev/null
         case "$_sd_cool_prev_p" in ''|*[!0-9]*) _sd_cool_prev_p=0 ;; esac
-        now=$(_sd_now)
+        now=$(_sd_up)
         case "$at" in ''|*[!0-9]*) at=0 ;; esac
         if [ "$now" -lt "$at" ]; then
             # 重启过，uptime 归零：这次写入的结果已经无从判断，直接还原。
@@ -267,7 +284,7 @@ sd_cool_tick() {
     p=$SD_COOL_NODE
     if printf '0\n' >"$p" 2>/dev/null; then
         _sd_cool_prev_p=$pwr
-        printf '%s|%s|%s|%s\n' "$p" "$cur" "$(_sd_now)" "$pwr" >"$SD_COOL_ORIG" 2>/dev/null
+        printf '%s|%s|%s|%s\n' "$p" "$cur" "$(_sd_up)" "$pwr" >"$SD_COOL_ORIG" 2>/dev/null
         # 刚写下去的就是 0，下一轮别再当成「档位变化」记一条
         _sd_cool_log=0
         sd_info charge "降流解锁：cool_down ${cur} → 0（电池 ${bt:-?}℃ 电流 $((iab / 1000))mA 功率 ${pwr}W），20 秒后复查"
@@ -313,6 +330,13 @@ sd_unlock_tick() {
         return 0
     fi
 
+    # 只在充电时动这些节点：没插电时写 0 没有意义，还可能影响下次插电的握手行为
+    sd_batt_status_v
+    case "$_sd_rv" in
+        Charging|Full) ;;
+        *) return 0 ;;
+    esac
+
     # 不看温度：开着就一直压 0，HAL 写回来也再压。
     for p in $(sd_unlock_list); do
         [ -e "$p" ] && [ -w "$p" ] || continue
@@ -322,7 +346,13 @@ sd_unlock_tick() {
         grep -qxF "$p|$cur" "$SD_UNLOCK_ORIG" 2>/dev/null ||
             printf '%s|%s\n' "$p" "$cur" >>"$SD_UNLOCK_ORIG"
         if printf '0\n' >"$p" 2>/dev/null; then
-            n=$((n + 1))
+            # 回读：只读节点会静默吞掉写入，不回读就会把「没写进去」算成成功
+            if sd_read1 "$p" && [ "$_sd_rv" = 0 ]; then
+                n=$((n + 1))
+            elif [ "$_sd_unlock_log" != nowrite ]; then
+                sd_warn charge "阶梯解锁：${p#$SD_PS/} 写不进 0（节点只读或值被拒）"
+                _sd_unlock_log=nowrite
+            fi
         elif [ "$_sd_unlock_log" != fail ]; then
             sd_warn charge "阶梯解锁失败：${p#$SD_PS/} 写不进去"
             _sd_unlock_log=fail
@@ -369,11 +399,15 @@ sd_ovp_mv() {
 _sd_ovp_fire() {
     local mv="$1" kind="$2" why
     [ "$kind" = hard ] && why="硬线 4610mV 单拍" || why="连两拍超 ${SD_OVP_WARN_DEF}mV"
-    printf '%s|%s|%s\n' "$(_sd_now)" "$mv" "$kind" >"$SD_OVP_HOLD" 2>/dev/null
+    printf '%s|%s|%s\n' "$(_sd_up)" "$mv" "$kind" >"$SD_OVP_HOLD" 2>/dev/null
     _sd_ovp_n=0
     sd_uf_release "电压红线 ${mv}mV"
     sd_cool_restore
-    sd_warn charge "电压红线：${mv}mV 触发（$why），已撤票并还原 cool_down，锁存到拔线"
+    # 电池侧也要一起收：以前只撤了协议票和 cool_down，boost 每 2 秒仍把 FCC 写回目标值，
+    # 「撤掉全部干预」名不副实。boost_reset 会按 boost.orig 还原节点。
+    sd_boost_reset
+    sd_scr_release
+    sd_warn charge "电压红线：${mv}mV 触发（$why），已撤票、还原 cool_down 与 FCC，锁存到拔线"
     return 0
 }
 
@@ -620,7 +654,8 @@ sd_pwr_drop_watch() {
     sd_uv_norm "$vbat" && vbat=$_sd_rv
     case "$vbat$ibat" in *[!0-9-]*) return 0 ;; esac
     [ "$ibat" -lt 0 ] && ibat=$((-ibat))
-    pb=$(( ibat * vbat / 1000000000000 ))
+    # 同 sd_cool_pwr_v：先落到 mA/mV 再乘，别让 32 位 shell 溢出
+    pb=$(( (ibat / 1000) * (vbat / 1000) / 1000000 ))
     _sd_pwr_prev=$pb
 
     # 相对降幅：80W 掉到 8W 以前不算「掉功率」（旧判据要 <4W），正好漏掉用户抱怨的那一段。

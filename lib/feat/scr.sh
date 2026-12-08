@@ -505,8 +505,7 @@ sd_boost_tick() {
     # 电压红线锁存期间不插手：这时候要最少干预
     [ -f "$SD_OVP_HOLD" ] && return 0
 
-    now=$(date +%s 2>/dev/null)
-    case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    now=$(_sd_up)
     [ $((now - ${_sd_boost_at:-0})) -ge 20 ] || return 0
     _sd_boost_at=$now
 
@@ -583,7 +582,12 @@ sd_boost_tick() {
 # 保持：切片里每 2 秒补写一次。驱动按自己节拍重算 FCC，我们只比它快一点；
 # 读回已经达到目标就不写，避免无意义的 sysfs 写。
 sd_boost_hold() {
-    local tgt cur
+    # _bt_fail 以前是全局变量、只在失败时置 1、从不复位：第一次写失败之后，
+    # 之后每轮都走失败分支，换到新节点也判失败，三次就锁死。
+    local tgt cur _bt_fail=0
+    # 电压红线锁存期间不再写 FCC：这时候要的是「撤掉全部干预」，
+    # 否则 tick 停了、hold 还在每 2 秒把节点压回去。
+    [ -f "$SD_OVP_HOLD" ] && return 0
     [ -f "$SD_BOOST_TGT" ] || return 0
     sd_boost_on || return 0
     tgt=$(cat "$SD_BOOST_TGT" 2>/dev/null)

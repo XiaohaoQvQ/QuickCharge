@@ -112,6 +112,16 @@ hasq "$A/lib" "电压红线" "lib 有电压红线"
 hasq "$A/lib" "sd_boost_tick" "lib 有功率助推"
 has  "$A/service.sh" "sd_boost_tick" "主循环跑了 sd_boost_tick"
 has  "$A/service.sh" "sd_boost_hold" "2 秒切片里保持 boost 目标"
+
+# 跨开机时间戳必须用 uptime，且要能识别「now < 戳」= 上次开机写的
+hasq "$A/lib" "SD_FAKE_UP" "qc_up 支持单测覆盖"
+has  "$A/lib/feat/charge.sh" "t=\$(qc_up 2>/dev/null)" "cool.orig 用 uptime 记时间"
+has  "$A/lib/feat/ufcs.sh" 'if [ "$now" -lt "$t" ]' "UFCS 退避识别跨开机"
+has  "$A/lib/cfg/mount.sh" 'if [ "$now" -lt "$last" ]' "补挂计数识别跨开机"
+has  "$A/lib/feat/scr.sh" "local tgt cur _bt_fail=0" "boost 失败计数每轮复位"
+has  "$A/lib/feat/scr.sh" 'f "$SD_OVP_HOLD" ] && return 0' "boost 保持受红线约束"
+has  "$A/uninstall.sh" "boost.orig" "卸载还原 boost.orig"
+nhasq "$A/lib" "带 42℃ 真值熔断" "注释不再声称有 42℃ 熔断"
 nhasq "$A/lib" "boost_ma=.*-1" "boost 默认值不是关闭"
 
 # SIGHUP 必须是重载信号：daemon_kick 用它通知守护刷新，注册成 on_term 时
@@ -312,7 +322,7 @@ if [ "$FULL" = 1 ]; then
         printf '  ok   cli-test 实跑通过 %s 项\n' "${cgot:-0}"
         # 单测总数不写死：实跑五个脚本求和，再和 RELEASE 里那行比。
         ut=0
-        for t in chg-unit cool-unit ovp-unit boost-unit state-unit mount-unit zone-rank ufcs-unit; do
+        for t in chg-unit cool-unit ovp-unit boost-unit reboot-unit state-unit mount-unit zone-rank ufcs-unit; do
             n=$(sh "$A/tests/$t.sh" 2>/dev/null | sed -n 's/.*通过 \([0-9][0-9]*\)，失败.*/\1/p')
             ut=$((ut + ${n:-0}))
         done
@@ -330,7 +340,7 @@ for f in tests/tdd.sh tests/lib/case.sh docs/TDD.md tests/cli-test.sh; do
     if [ -f "$A/$f" ]; then ok "存在 $f"; else bad "缺少 $f"; fi
 done
 if sh -n "$A/tests/tdd.sh" 2>/dev/null; then ok "tdd.sh 语法"; else bad "tdd.sh 语法"; fi
-for u in chg-unit cool-unit ovp-unit state-unit mount-unit zone-rank ufcs-unit regress-3.2.3 regress-3.2.4 regress-3.2.5; do
+for u in chg-unit cool-unit ovp-unit boost-unit reboot-unit state-unit mount-unit zone-rank ufcs-unit regress-3.2.3 regress-3.2.4 regress-3.2.5; do
     if [ -f "$A/tests/$u.sh" ]; then ok "快层套件 $u"; else bad "快层缺 $u"; fi
 done
 # 快层是给改代码时用的，文档里必须写出来；否则下一个人还是只会跑 full。

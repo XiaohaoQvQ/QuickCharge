@@ -144,6 +144,12 @@ sd_uf_soft_ok() {
     case "$w" in ''|*[!0-9]*) w=120 ;; esac
     now=$(qc_up)
     case "$now" in ''|*[!0-9]*) return 0 ;; esac
+    # now < t 说明这个文件是上一次开机写的（uptime 归零），直接作废。
+    # 否则 now-t 是负数，「够了」永远不成立，重启后能卡上几小时。
+    if [ "$now" -lt "$t" ]; then
+        rm -f "$SD_UF_SOFT" 2>/dev/null
+        return 0
+    fi
     [ $((now - t)) -ge "$w" ] && return 0
     return 1
 }
@@ -161,6 +167,10 @@ sd_uf_cool_ok() {
     case "$w" in ''|*[!0-9]*) w=300 ;; esac
     now=$(qc_up)
     case "$now" in ''|*[!0-9]*) return 0 ;; esac
+    if [ "$now" -lt "$t" ]; then
+        rm -f "$SD_UF_COOL" 2>/dev/null
+        return 0
+    fi
     [ $((now - t)) -ge "$w" ] && return 0
     return 1
 }
@@ -356,6 +366,8 @@ sd_uf_tick() {
 # 开机复位：上次崩在接管中途时先撤票，再允许一切重来
 sd_uf_recover() {
     rm -f "$SD_UF_HOLD" 2>/dev/null
+    # 退避/冷却按 uptime 记，跨开机没有意义（见 sd_uf_soft_ok）
+    rm -f "$SD_UF_SOFT" "$SD_UF_COOL" 2>/dev/null
     [ -f "$SD_UF_LEASE" ] && sd_uf_release "启动自检"
     return 0
 }

@@ -257,7 +257,9 @@ sd_spoof_batt_off() {
 
 sd_batt_sp_guard() {
     local want
-    # charge 模式由 sd_charge_tick 自己管电池温区（带 42℃ 真值熔断）。
+    # charge 模式由 sd_charge_tick 自己管电池温区（目标 = min(壳温, 34)）。
+    # 注意：3.2.30 起按使用者要求取消了所有基于真实温度的自动撤销，
+    # 这里不做熔断，高温保护只剩充电 IC 的硬件层。
     [ "${_st_temp_mode:-}" = charge ] && return 0
     want=$(sd_state_get batt_spoof off)
     case "$want" in

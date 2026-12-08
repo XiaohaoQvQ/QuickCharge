@@ -58,6 +58,8 @@ sd_file_mtime() {
 # 单调时钟（秒）。
 qc_up() {
     local u=""
+    # 单测用：模拟「上一次开机写入的时间戳」与「本次开机的 uptime」，真机不会设
+    if [ -n "${SD_FAKE_UP:-}" ]; then printf '%s' "${SD_FAKE_UP%%.*}"; return 0; fi
     read -r u _ 2>/dev/null </proc/uptime || u=""
     [ -n "$u" ] || u=$(cat /proc/uptime 2>/dev/null)
     u=${u%% *}

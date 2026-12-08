@@ -139,19 +139,27 @@ sd_state_set() {
     fi
     printf '%s\n' "$$" >"$_lk/pid" 2>/dev/null
 
+    _bad=0
     if grep -q "^$k=" "$SD_STATE" 2>/dev/null; then
         _tmp="$SD_STATE.t.$$"
+        _ok=0
         if awk -v k="$k" -v v="$v" 'BEGIN{FS="="} $1==k{print k"="v;next}{print}' \
                 "$SD_STATE" >"$_tmp" 2>/dev/null && [ -s "$_tmp" ]; then
-            mv -f "$_tmp" "$SD_STATE"
+            mv -f "$_tmp" "$SD_STATE" && _ok=1
         fi
         rm -f "$_tmp" 2>/dev/null
+        [ "$_ok" = 1 ] || _bad=1
     else
-        printf '%s=%s\n' "$k" "$v" >>"$SD_STATE"
+        printf '%s=%s\n' "$k" "$v" >>"$SD_STATE" 2>/dev/null || _bad=1
     fi
     # 只删自己建的锁
     _h=""; read -r _h 2>/dev/null <"$_lk/pid"
     [ "$_h" = "$$" ] && rm -rf "$_lk" 2>/dev/null
+    # 失败要返回非 0：以前这里静默成功，界面上显示「已更新」，state.conf 还是旧值
+    if [ "$_bad" = 1 ]; then
+        sd_warn state "状态写入失败: $k=$v"
+        return 1
+    fi
     return 0
 }
 

@@ -1,63 +1,88 @@
-# 3.2.34
+# 3.2.35
 
-## KSU 后台一删，守护跟着消失
+## 按代码审计报告修了 12 条
 
-日志能对上：18:36:23 起的守护活到 18:37:36 突然没了，**没有 `收到 TERM` 那一行**——
-不是正常退出，是被整组收掉的；紧接着下一次刷新又拉起一个新的，如此循环。
+外部审计（16 项，含 3 个 P1）逐条核对后，**P1 三条全部属实**，连同 P2/P3 一共修了 12 条。
 
-### 原因
+### P1-1：UFCS 退避跨开机残留（真 bug）
 
-守护从 WebUI 里拉起时，走的是 `setsid sh service.sh --daemon &`。
+`ufcs.soft` / `ufcs.cool` 用 `qc_up`（uptime）记时间戳，落在 `/data` 上。
+重启后 uptime 归零，`now - t` 变成负数，`>= w` 永远不成立：
 
-`setsid` 只换 **session**，不换 **cgroup**。Android 的进程组由 cgroup 管
-（`/sys/fs/cgroup/uid_0/pid_<pid>/`），KSU 退出时按 cgroup 整组清理，
-守护再是新 session 也照样在里面。
+```
+上次开机用到 10 小时 → 写 cool 300 秒 → 重启 → 要再等 10 小时 5 分钟
+```
 
-### 改了三处
+日志里什么都没有，用户只看到「提流不接管」。
 
-**1. 启动时提高 oom 优先级**
+现在读到 `now < t` 就直接判定「上一次开机写的」，删文件放行；`uf_soft_ok` / `uf_cool_ok` 和启动自检都加。
+
+### P1-2：电压红线触发后 boost 仍写 FCC（真 bug）
+
+`sd_boost_tick` 检查了 `ovp.hold`，但真正写节点的 `sd_boost_hold` 没检查，
+而且 `ovp_fire` 只撤了协议票和 `cool_down`。结果日志写着「撤掉全部干预」，
+FCC 每 2 秒仍被写回目标值。
+
+- `sd_boost_hold` 开头加红线闸
+- `ovp_fire` 补 `sd_boost_reset()` + `sd_scr_release()`
+- 日志措辞改为「已撤票、还原 cool_down 与 FCC」
+
+### P1-3：cool_down 的「重启检测」是死代码（真 bug）
 
 ```sh
-[ -w /proc/self/oom_score_adj ] && printf '%s\n' -1000 >/proc/self/oom_score_adj
+now=$(_sd_now)          # date +%s，墙钟
+if [ "$now" -lt "$at" ]; then   # 注释说 uptime 归零，墙钟根本不会变负
 ```
 
-至少不会被内存回收顺手带走。
+这个分支永远进不去，`cool.orig` 跨开机残留，重启后直接走「20 秒复查」，
+拿上次开机的基准功率去比对，功率稍低就误判「写了没效果」——
+**误写回过期档位，并且整个开机周期禁用降流解锁。**
 
-**2. 尽量退出 WebUI 那个 pid 组**
+拆成两个时间基准：
 
-读 `/proc/self/cgroup` 拿自己的路径，退到上一层：
+| 函数 | 用途 |
+|---|---|
+| `_sd_now` | 墙钟，中值滤波的 60 秒窗口还在用 |
+| `_sd_up` | uptime，`cool.orig` / `ovp.hold` / boost 时间戳 |
 
-```sh
-# /uid_0/pid_1234 → /uid_0
-printf '%s\n' "$$" >"/sys/fs/cgroup$_cgup/cgroup.procs"
-```
+另外 `sd_cool_restore` 补上「当前值仍是 0 才还原」——卸载脚本一直有，
+守护这边漏了，跨开机残留时会写回过期档位。
 
-写不进去就算了，不影响启动。
+### 其余九条
 
-**3. `setsid` 改用绝对路径兜底**
+| 编号 | 问题 | 处理 |
+|---|---|---|
+| P2-4 | `_bt_fail` 不复位，一次失败后永远走失败分支 | 改成 `local _bt_fail=0` |
+| P2-5 | 卸载不还原 `boost.orig` | 补上（助推期间 scr 让位，这常是唯一记录） |
+| P2-6 | 注释声称有 42℃ 熔断，实际没有 | 注释改为「按要求不做自动撤销」 |
+| P2-8 | 阶梯解锁不看充电状态、写完不回读 | 加充电判断 + 回读校验 |
+| P2-9 | 高温 XML 翻转所有 `true`，无从核对 | 翻转前把属性名统计写进日志 |
+| P2-10 | 覆盖层补挂计数跨开机停摆 | 同 P1-1 的处理 |
+| P3-14 | `µA×µV` 在 32 位下溢出 | `sd_cool_pwr_v` 与掉功率取证改成先除后乘 |
+| P3-15 | state 写失败静默返回成功 | 返回 1 并记 W |
+| P3-16 | 卸载壳温固定按通道号写 | 按探测到的 `idx/name/plain` 格式写 |
 
-WebUI 给的 PATH 很窄，`command -v setsid` 可能找不到，一找不到就退到 `nohup`——
-而 `nohup` 不换进程组，等于白搭。现在按 `/system/bin/setsid` 等绝对路径先找一遍。
+### 没修的
 
-### 启动日志会多一个字段
+| 编号 | 原因 |
+|---|---|
+| P2-7 FCC 候选混入测量型节点 | 你的机器上 `bcc_current` 是唯一存在的候选；改成只写 `*_max` 会让它也失去候选。等真机数据再定 |
+| P3-11 按路径卸载 | 要区分挂载来源需要解析 mountinfo 的 tag，改动面大，风险高于收益 |
+| P3-12 低电量小读数当 mA | 只在插电头几秒误判，随后会被大读数纠正 |
+| P3-13 安装时打开 Q 群 | 这是你明确要求保留的 |
 
-```
-I [daemon] 守护启动 pid=1234 cgroup=/uid_0/pid_1234
-```
+### 验证
 
-下次再出问题，这一行能直接看出它当时在哪个组里。
+新增 `tests/reboot-unit.sh` **19 项**，直接模拟跨开机：
 
-### 局限（说清楚）
+- 上次开机写的 `ufcs.soft` / `ufcs.cool` 戳不能挡住这次
+- `mw.state` 被识别为上次开机
+- `cool.orig` 只在当前值仍是 0 时还原
+- `cool.orig` 跨开机走「重启过」而不是「复查功率」，且不写 `cool.bad`
+- boost 与电压红线互斥
+- `_bt_fail` 是局部变量
 
-Android 的 cgroup v2 有 **no internal process** 规则：一个 cgroup 有子组且启用了控制器时，
-不允许直接把进程放进去。如果 `/uid_0` 正好是这个状态，第 2 步会写入失败，
-此时**从 WebUI 重启的守护仍可能被 KSU 收掉**。
+单元合计 **257 项**（`chg-unit` 77、`cool-unit` 28、`ovp-unit` 20、`boost-unit` 28、
+`reboot-unit` 19、`state-unit` 18、`mount-unit` 4、`zone-rank` 7、`ufcs-unit` 56）。
 
-但**开机启动的那份守护不受影响**——它由 `service.sh` 从 magiskd/ksud 的上下文拉起，
-本来就不在 WebUI 的 pid 组里。所以：
-
-- 修好后从 WebUI 重启，看日志那行 `cgroup=` 有没有变到上一层
-- 变了 → 划掉 KSU 也不会死
-- 没变 → 只有开机那份安全，WebUI 重启的仍会被收；这种情况告诉我，我换方案
-
-**版本：3.2.34 / 3023401**
+**版本：3.2.35 / 3023501**
