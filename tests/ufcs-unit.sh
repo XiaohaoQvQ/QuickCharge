@@ -180,23 +180,26 @@ chk "上限 6000"             "$(run 'sd_uf_next 5900 3000; printf %s "$_sd_uf_n
 echo "[7] 参数边界"
 chk "目标电压越界回落 4400" "$(run 'sd_state_set ufcs_mv 5000; sd_uf_mv')" "4400"
 chk "目标电压 4300 原样"    "$(run 'sd_state_set ufcs_mv 4300; sd_uf_mv')" "4300"
-chk "熔断温度 0 = 关闭"     "$(run 'sd_state_set ufcs_t 0; sd_uf_tmax')" "0"
-chk "熔断温度 35 越界回落 0" "$(run 'sd_state_set ufcs_t 35; sd_uf_tmax')" "0"
-chk "熔断温度 101 越界回落 0" "$(run 'sd_state_set ufcs_t 101; sd_uf_tmax')" "0"
+chk "熔断温度 0 = 无上限"   "$(run 'sd_state_set ufcs_t 0; sd_uf_tmax')" "0"
+chk "熔断温度 35 越界回落 46" "$(run 'sd_state_set ufcs_t 35; sd_uf_tmax')" "46"
+chk "熔断温度 101 越界回落 46" "$(run 'sd_state_set ufcs_t 101; sd_uf_tmax')" "46"
 chk "熔断温度 50 原样"      "$(run 'sd_state_set ufcs_t 50; sd_uf_tmax')" "50"
 setup
-chk "默认（没设过）= 关闭"   "$(run 'sd_uf_tmax')" "0"
+chk "默认（没设过）= 46"    "$(run 'sd_uf_tmax')" "46"
 
-echo "[7b] 熔断线开关：默认不设墙"
+echo "[7b] 熔断线：默认 46，滑块最右（0）不设墙"
 setup; mms_on ufcs
 printf '500\n' >"$BASE/ps/battery/temp"      # 50.0℃
-chk "默认关闭：50℃ 仍接管" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.lease" && echo hold')" "hold"
+chk "默认 46：50℃ 撤票" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.lease" || echo gone')" "gone"
+setup; mms_on ufcs
+printf '450\n' >"$BASE/ps/battery/temp"      # 45.0℃，低于 46
+chk "默认 46：45℃ 正常接管" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.lease" && echo hold')" "hold"
 setup; mms_on ufcs
 printf '500\n' >"$BASE/ps/battery/temp"
-chk "手动设 42℃：50℃ 撤票" "$(run 'sd_state_set ufcs_t 42; sd_uf_tick; test -f "$SD_RUN/ufcs.lease" || echo gone')" "gone"
+chk "设 0（无上限）：50℃ 仍接管" "$(run 'sd_state_set ufcs_t 0; sd_uf_tick; test -f "$SD_RUN/ufcs.lease" && echo hold')" "hold"
 setup; mms_on ufcs
-printf '400\n' >"$BASE/ps/battery/temp"      # 40.0℃，低于 42
-chk "设 42℃：40℃ 正常接管" "$(run 'sd_state_set ufcs_t 42; sd_uf_tick; test -f "$SD_RUN/ufcs.lease" && echo hold')" "hold"
+printf '500\n' >"$BASE/ps/battery/temp"
+chk "设 42℃：50℃ 撤票" "$(run 'sd_state_set ufcs_t 42; sd_uf_tick; test -f "$SD_RUN/ufcs.lease" || echo gone')" "gone"
 
 echo "[8] 单位兼容：µA 节点写回仍是 µA"
 setup

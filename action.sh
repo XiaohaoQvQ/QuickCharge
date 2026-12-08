@@ -271,7 +271,7 @@ sd_do_json() {
     case "$_ufmv" in ''|*[!0-9]*) _ufmv=0 ;; esac
     printf '"proto":"%s","uf":"%s","uf_auto":%s,"uf_ma":%s,"uf_mv":%s,"uf_t":%s,"uf_tgt":%s,' \
         "${_sd_proto:-unknown}" "$(sd_uf_state)" "$(sd_state_int ufcs_auto 1 0 1)" \
-        "$_ufma" "$_ufmv" "$(sd_state_int ufcs_t 0 0 100)" \
+        "$_ufma" "$_ufmv" "$(sd_state_int ufcs_t 46 0 100)" \
         "$(sd_state_int ufcs_mv 4400 4000 4600)"
     printf '"log_level":%s,"tick":%s,"mounted":%s,"daemon":%s,"daemon_age":%s,"boot_count":%s,"safety":%s,' \
         "$(sd_state_int log_level 2 0 2)" "$(sd_state_int tick 15 5 300)" \
