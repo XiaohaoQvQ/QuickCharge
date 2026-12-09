@@ -85,8 +85,14 @@ printf 'cool_unlock=0\n' >>"$BASE/data/state.conf"
 run_cool 1
 chk "cool_unlock=0 → 不动" "$(cool)" "7"
 
-setup; mkdir -p "$BASE/data/run"; printf '1\n' >"$BASE/data/run/cool.bad"; run_cool 1
-chk "本次开机已拉黑 → 不动" "$(cool)" "7"
+setup; mkdir -p "$BASE/data/run"; printf '10000|3\n' >"$BASE/data/run/cool.bad"; run_cool 1
+chk "连续 3 次失败已拉黑 → 不动" "$(cool)" "7"
+
+setup; mkdir -p "$BASE/data/run"; printf '10000|2\n' >"$BASE/data/run/cool.bad"; run_cool 1
+chk "只失败 2 次 → 仍可尝试，写 0" "$(cool)" "0"
+
+setup; mkdir -p "$BASE/data/run"; printf '20000|3\n' >"$BASE/data/run/cool.bad"; run_cool 1
+chk "cool.bad 是上次开机的（uptime 超前）→ 作废，写 0" "$(cool)" "0"
 
 setup; rm -f "$ROOT/oplus/battery/cool_down"; run_cool 1
 chk "无 cool_down 节点不报错" "$?" "0"
@@ -94,8 +100,9 @@ chk "无 cool_down 节点不报错" "$?" "0"
 echo "[3] 复查：20 秒后功率没起来就还原并拉黑"
 setup; run_two 1500000
 chk "功率没变（5.1W→5.1W）→ 还原 7" "$(cool)" "7"
-chk "回退后写了 cool.bad" "$([ -f "$BASE/data/run/cool.bad" ] && echo yes || echo no)" "yes"
+chk "回退后记了失败次数" "$(cut -d'|' -f2 "$BASE/data/run/cool.bad" 2>/dev/null)" "1"
 chk "回退后清掉 orig" "$([ -f "$BASE/data/run/cool.orig" ] && echo yes || echo no)" "no"
+chk "第 1 次失败 → 写冷却 120 秒" "$(cut -d'|' -f2 "$BASE/data/run/cool.wait" 2>/dev/null)" "120"
 
 setup; run_two 2200000
 chk "功率起来（5.1W→7.5W）→ 保持 0" "$(cool)" "0"
@@ -108,6 +115,44 @@ setcool 0
 printf '%s|7|1|5\n' "$ROOT/oplus/battery/cool_down" >"$BASE/data/run/cool.orig"
 run_cool 1
 chk "跨重启复查（5.1W 没起来）→ 还原原值" "$(cool)" "7"
+
+# 系统重压：第一轮写 0 后，系统把档位改成 3；复查功率没起来也不该算我们失败
+run_repress() {
+    SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
+    SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
+    sh -c 'export SD_FAKE_UP=10000
+           . "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=1
+           sd_cool_tick
+           n=$(qc_up)
+           sed "s/^\([^|]*|[^|]*|\)[0-9]*/\1$((n - 30))/" "$SD_COOL_ORIG" >"$SD_COOL_ORIG.t" 2>/dev/null && mv "$SD_COOL_ORIG.t" "$SD_COOL_ORIG"
+           printf "3\n" >"$SD_OPLUS_CHG/cool_down"
+           printf "1500000\n" >"$SD_PS/battery/current_now"
+           sd_cool_tick' 2>/dev/null
+}
+setup; run_repress
+chk "系统重压回 3 → 保持 3（不擅自还原）" "$(cool)" "3"
+chk "系统重压不计失败" "$([ -f "$BASE/data/run/cool.bad" ] && echo yes || echo no)" "no"
+chk "系统重压 → 写 60 秒冷却" "$(cut -d'|' -f2 "$BASE/data/run/cool.wait" 2>/dev/null)" "60"
+
+# 冷却期内不再写（即使 cool_down 又被写成 3）
+SD_DATA=$BASE/data SD_PS=$ROOT/ps SD_OPLUS_CHG=$ROOT/oplus/battery \
+SD_BL=$ROOT/bl SD_FB=$ROOT/none MODDIR=$MOD \
+sh -c 'export SD_FAKE_UP=10000
+       . "$MODDIR/lib/qc.sh"; sd_state_load; _sd_st_loaded=1; _sd_screen_on=1; sd_cool_tick' 2>/dev/null
+chk "冷却期内保持 3 不再写" "$(cool)" "3"
+
+# 连续 3 次真失败才拉黑
+setup
+i=0
+while [ "$i" -lt 3 ]; do
+    i=$((i + 1))
+    run_two 1500000
+    # 清掉上一轮的冷却，模拟冷却到期后重试
+    rm -f "$BASE/data/run/cool.wait"
+    setcool 7
+done
+chk "连续 3 次失败 → 拉黑，档位保持 7" "$(cool)" "7"
+chk "拉黑文件记满 3 次" "$(cut -d'|' -f2 "$BASE/data/run/cool.bad" 2>/dev/null)" "3"
 
 echo "[4] 日志与幂等"
 run_seq() {

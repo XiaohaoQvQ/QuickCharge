@@ -598,12 +598,13 @@ case "$1" in
              case "${1:-}" in
                  on|1)
                      sd_state_set cool_unlock 1
-                     rm -f "$SD_COOL_BAD" 2>/dev/null
-                     echo "降流解锁 -> 开启（cool_down>0 时写 0，20 秒复查，没效果自动回退）"
+                     rm -f "$SD_COOL_BAD" "$SD_COOL_WAIT" 2>/dev/null
+                     echo "降流解锁 -> 开启（cool_down>0 时写 0，20 秒复查，系统重压冷却重试，连续 3 次无效才停）"
                      echo "原值备份在 $SD_COOL_ORIG；cool off 还原" ;;
                  off|0)
                      sd_state_set cool_unlock 0
                      sd_cool_restore
+                     rm -f "$SD_COOL_WAIT" 2>/dev/null
                      echo "降流解锁 -> 关闭（已还原原值）" ;;
                  *)  echo "用法: cool on|off"; exit 1 ;;
              esac ;;

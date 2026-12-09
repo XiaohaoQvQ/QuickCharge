@@ -110,7 +110,7 @@ static char g_uf_state_f[MAXPATH + 32];
 /* 配置覆盖层路径（对应 sd 版的 SD_OVERRIDES / SD_BACKUP / SD_MOUNTS / SD_BUILT / SD_NM_*） */
 static char g_overrides[300], g_backup[300], g_mounts[320], g_built[300];
 static char g_nm_list[320], g_nm_root[300];
-static char g_cool_orig[320], g_cool_bad[320];
+static char g_cool_orig[320], g_cool_bad[320], g_cool_wait[320];
 
 static volatile sig_atomic_t g_stop = 0;
 static volatile sig_atomic_t g_reload = 0;
@@ -1526,9 +1526,32 @@ static void cool_tick(void)
     }
 
     int on = g_c.cool_unlock;
-    int bad = f_exists(g_cool_bad);
+    /* cool.bad 内容：`uptime|连续失败次数`。只在同一次开机内有效（重启后 uptime 归零
+     * 即作废），且连续失败 3 次才真正拉黑：实测系统会反复把 cool_down 写回 3/6，
+     * 一次复查没起来就整机放弃，等于把本来能用的解锁废掉。 */
+    int bad = 0;
+    int bad_n = 0;
+    if (f_exists(g_cool_bad)) {
+        char bl[64] = "";
+        long bat = 0;
+        if (read_line(g_cool_bad, bl, sizeof bl) == 0) {
+            char *sep = strchr(bl, '|');
+            bat = strtol(bl, NULL, 10);
+            if (sep) bad_n = (int)strtol(sep + 1, NULL, 10);
+            if (bad_n < 0) bad_n = 0;
+        }
+        long nowb = up_ticks();
+        if (nowb < bat) {
+            unlink(g_cool_bad);           /* 重启过，作废 */
+            bad_n = 0;
+        } else if (bad_n >= 3) {
+            bad = 1;
+        }
+    }
 
-    /* 复查上一轮写入：20 秒后功率没起来（或更差）就回退，并把节点拉黑到下次开机 */
+    /* 复查上一轮写入：20 秒后功率没起来（或更差）就回退。
+     * 分清两种失败：系统重压（cool_down 又被写成非 0）不计失败、冷却重试；
+     * 只有"我们写的 0 还在、功率却没起来"才算节点没用，连续 3 次才拉黑。 */
     if (f_exists(g_cool_orig) && !bad) {
         char line[400] = "", *p = NULL, *o = NULL, *at = NULL, *pv = NULL;
         long prevp = 0;
@@ -1562,19 +1585,52 @@ static void cool_tick(void)
             long pwr = cool_pwr_w();
             if (pwr < 0) pwr = 0;
             if (pwr < prevp + 2) {
+                /* 读当前档位：非 0 说明系统已重新压制，我们的 0 被覆盖，不是节点无效 */
+                char rb[24] = "";
+                long cur2 = 0;
+                int cur_ok = 0;
+                if (read_line(node, rb, sizeof rb) == 0) {
+                    char *e = NULL;
+                    cur2 = strtol(rb, &e, 10);
+                    if (e != rb && cur2 >= 0) cur_ok = 1;
+                }
+                if (cur_ok && cur2 != 0) {
+                    char b[32];
+                    snprintf(b, sizeof b, "%ld|60\n", now);
+                    write_str(g_cool_wait, b);
+                    unlink(g_cool_orig);
+                    log_msg("I", "charge",
+                            "降流解锁：系统把档位重压回 %ld（%ldW→%ldW），冷却 60 秒再试",
+                            cur2, prevp, pwr);
+                    return;
+                }
                 char keep[16] = "?";
                 if (o) snprintf(keep, sizeof keep, "%s", o);
+                bad_n++;
                 cool_restore();
-                char b[32];
-                snprintf(b, sizeof b, "%ld\n", now);
-                write_str(g_cool_bad, b);
-                bad = 1;
-                log_msg("W", "charge",
-                        "降流解锁：写入后功率没起来（%ldW→%ldW），已还原 cool_down=%s，本次开机不再尝试",
-                        prevp, pwr, keep);
+                {
+                    char b[48];
+                    snprintf(b, sizeof b, "%ld|%d\n", now, bad_n);
+                    write_str(g_cool_bad, b);
+                }
+                if (bad_n >= 3) {
+                    bad = 1;
+                    log_msg("W", "charge",
+                            "降流解锁：写入后功率没起来（%ldW→%ldW，连续 %d 次），已还原 cool_down=%s，本次开机不再尝试",
+                            prevp, pwr, bad_n, keep);
+                } else {
+                    char b[32];
+                    snprintf(b, sizeof b, "%ld|120\n", now);
+                    write_str(g_cool_wait, b);
+                    log_msg("W", "charge",
+                            "降流解锁：写入后功率没起来（%ldW→%ldW，第 %d/3 次），已还原 cool_down=%s，2 分钟后再试",
+                            prevp, pwr, bad_n, keep);
+                }
                 return;
             }
             unlink(g_cool_orig);
+            unlink(g_cool_bad);
+            bad_n = 0;
             log_msg("I", "charge", "降流解锁生效：%ldW→%ldW", prevp, pwr);
         }
     }
@@ -1605,6 +1661,29 @@ static void cool_tick(void)
     long pwr = cool_pwr_w();
     if (pwr < 0) pwr = 0;
     if (pwr >= 15) return;
+
+    /* 冷却中不写：系统重压后立刻再写只会和它的重算节拍互相打架。
+     * 文件内容 `写入uptime|冷却秒数`，跨开机（now < at）自动作废。 */
+    if (f_exists(g_cool_wait)) {
+        char wl[48] = "";
+        long wat = 0, wcd = 60;
+        if (read_line(g_cool_wait, wl, sizeof wl) == 0) {
+            char *sep = strchr(wl, '|');
+            wat = strtol(wl, NULL, 10);
+            if (sep) {
+                wcd = strtol(sep + 1, NULL, 10);
+                if (wcd <= 0) wcd = 60;
+            }
+        }
+        long noww = up_ticks();
+        if (noww < wat) {
+            unlink(g_cool_wait);          /* 重启过，作废 */
+        } else if (noww - wat < wcd) {
+            return;
+        } else {
+            unlink(g_cool_wait);
+        }
+    }
 
     char b[32];
     snprintf(b, sizeof b, "0\n");
@@ -2731,6 +2810,7 @@ static void paths_init(void)
     snprintf(g_nm_root, sizeof g_nm_root, "%s/system", g_moddir);
     snprintf(g_cool_orig, sizeof g_cool_orig, "%s/cool.orig", g_run);
     snprintf(g_cool_bad, sizeof g_cool_bad, "%s/cool.bad", g_run);
+    snprintf(g_cool_wait, sizeof g_cool_wait, "%s/cool.wait", g_run);
 }
 
 /* core / noncore 伪装：shell 版也只在启动与配置变化时应用，不做每轮重贴。
@@ -3314,7 +3394,7 @@ static int cells_count(void)
 
 static char g_uf_dir[MAXPATH];
 static char g_uf_proto[8] = "";
-static int g_uf_on = 0, g_uf_ma = 0, g_uf_val = 0;
+static int g_uf_on = 0, g_uf_ma = 0, g_uf_val = 0, g_uf_eff = 0;
 static int g_uf_ua = -1, g_uf_miss = 0, g_uf_revive = 0;
 static int g_uf_pmiss = 0, g_uf_stmiss = 0;
 static int g_uf_vusb_mv = 0;
@@ -3376,6 +3456,31 @@ static int uf_read(void)
         write_str(p, "ua\n");
     }
     g_uf_val = (int)(g_uf_ua == 1 ? v / 1000 : v);
+    return 0;
+}
+
+/* 系统当前真正生效的票值在 status 的 effective 行（type=Min 仲裁结果）。
+ * force_val 只是"待写入的强制槽"，没人接管时恒为 0，绝不能当额度用。 */
+static int uf_effective(void)
+{
+    char p[MAXPATH + 64], line[256];
+    snprintf(p, sizeof p, "%s/status", g_uf_dir);
+    FILE *fp = fopen(p, "re");
+    if (!fp) return -1;
+    int v = -1;
+    while (fgets(line, sizeof line, fp)) {
+        char *s = strstr(line, "effective=");
+        if (!s) continue;
+        char *q = strrchr(s, 'v');
+        if (!q || q[1] != '=') continue;
+        char *e = NULL;
+        long n = strtol(q + 2, &e, 10);
+        if (e != q + 2 && n >= 0) { v = (int)n; break; }
+    }
+    fclose(fp);
+    if (v < 0) return -1;
+    if (v > 12000) v /= 1000;   /* 与 uf_read 同口径：>12A 只可能是 uA */
+    g_uf_eff = v;
     return 0;
 }
 
@@ -3547,11 +3652,18 @@ static int uf_engage(const char *p)
     }
     int orig = g_uf_val;
     if (orig < 800) {
-        char msg[96];
-        snprintf(msg, sizeof msg, "UFCS 票值 %dmA 过小，暂不接管（20 秒后重试）", orig);
-        uf_note_soft(msg);
-        uf_mark(g_uf_soft, 20);
-        return -1;
+        /* force_val=0 是"无人强制"的常态，不等于系统额度为 0；真实额度在
+         * status 的 effective 行。拿它当起点，否则这台机永远卡在门外不接管。 */
+        if (uf_effective() == 0 && g_uf_eff >= 800) {
+            orig = g_uf_eff;
+            if (orig > 6000) orig = 6000;   /* 与 uf_next 上限对齐，首拍不过冲 */
+        } else {
+            char msg[96];
+            snprintf(msg, sizeof msg, "UFCS 票值 %dmA、effective 均过小，暂不接管（20 秒后重试）", orig);
+            uf_note_soft(msg);
+            uf_mark(g_uf_soft, 20);
+            return -1;
+        }
     }
     g_uf_ma = orig;
     snprintf(g_uf_proto, sizeof g_uf_proto, "%s", p);

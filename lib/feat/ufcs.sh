@@ -11,6 +11,7 @@ _sd_uf_on=0
 _sd_uf_ma=0
 _sd_uf_mv=0
 _sd_uf_val=0
+_sd_uf_eff=0
 _sd_uf_miss=0
 _sd_uf_ua=0
 _sd_uf_revive=0
@@ -76,6 +77,24 @@ sd_uf_read() {
     fi
     if [ "${_sd_uf_ua:-0}" = 1 ]; then _sd_uf_u=ua; v=$((v / 1000)); else _sd_uf_u=ma; fi
     _sd_uf_val=$v
+    return 0
+}
+
+# 系统当前真正生效的票值在 status 的 effective 行（type=Min 仲裁结果）。
+# force_val 只是"待写入的强制槽"，没人接管时恒为 0，绝不能当额度用。
+# 这里解析 effective=... v=NNNN 的 NNNN，按与 sd_uf_read 相同口径换算成 mA，
+# 结果放 _sd_uf_eff；读不到返回 1。
+sd_uf_effective() {
+    local line v=""
+    [ -r "$1/status" ] || return 1
+    while IFS= read -r line; do
+        case "$line" in
+            *effective=*) v=${line##*v=} ;;
+        esac
+    done <"$1/status"
+    case "$v" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$v" -gt 12000 ] && v=$((v / 1000))
+    _sd_uf_eff=$v
     return 0
 }
 
@@ -235,9 +254,16 @@ sd_uf_engage() {
     fi
     orig=$_sd_uf_val
     if [ "$orig" -lt 800 ]; then
-        sd_uf_note_soft "UFCS 票值 ${orig}mA 过小，暂不接管（20 秒后重试）"
-        sd_uf_soft 20
-        return 1
+        # force_val=0 是"无人强制"的常态，不等于系统额度为 0；真实额度在
+        # status 的 effective 行。拿它当起点，否则这台机永远卡在门外不接管。
+        if sd_uf_effective "$_sd_uf_d" && [ "$_sd_uf_eff" -ge 800 ]; then
+            orig=$_sd_uf_eff
+            [ "$orig" -gt 6000 ] && orig=6000   # 与 sd_uf_next 上限对齐，首拍不过冲
+        else
+            sd_uf_note_soft "UFCS 票值 ${orig}mA、effective 均过小，暂不接管（20 秒后重试）"
+            sd_uf_soft 20
+            return 1
+        fi
     fi
     _sd_uf_ma=$orig
     printf '%s %s\n' "$p" "$orig" >"$SD_UF_LEASE" 2>/dev/null
