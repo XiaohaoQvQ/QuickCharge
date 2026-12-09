@@ -180,7 +180,7 @@ if [ -f "$SD_RUN/cool.orig" ]; then
     done <"$SD_RUN/cool.orig"
     rm -f "$SD_RUN/cool.orig"
 fi
-rm -f "$SD_RUN/cool.bad" "$SD_RUN/ovp.hold" 2>/dev/null
+rm -f "$SD_RUN/cool.bad" "$SD_RUN/cool.wait" "$SD_RUN/ovp.hold" 2>/dev/null
 
 # 功率助推：boost.orig 是写 FCC 之前的原值。助推期间 sd_scr_tick 直接让位，
 # 不会生成 scr.orig，所以这里经常是唯一记录。

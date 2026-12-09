@@ -139,6 +139,12 @@ sd_pwr_brief() {
 # 开机拉黑。原值落盘，关闭开关与卸载都会还原。
 SD_COOL_ORIG="$SD_RUN/cool.orig"
 SD_COOL_BAD="$SD_RUN/cool.bad"
+# cool.bad 内容：`uptime|连续失败次数`。只在同一次开机内有效（重启后 uptime 归零即作废），
+# 且连续失败 3 次才真正拉黑：实测系统会反复把 cool_down 写回 3/6，一次复查没起来
+# 就整机放弃等于把本来能用的解锁废掉。
+SD_COOL_WAIT="$SD_RUN/cool.wait"
+# cool.wait 内容：`写入uptime|冷却秒数`。系统重新压制后冷却 60 秒再试，
+# 避免每 15 秒和驱动的重算节拍硬碰硬。
 _sd_cool_bad=""
 _sd_cool_prev_p=0
 
@@ -178,7 +184,8 @@ sd_cool_restore() {
 }
 
 sd_cool_tick() {
-    local cur bt now on pwr p o at
+    local cur bt now on pwr p o at cur2 w_at w_cd
+    local _sd_cool_bad_n=0 _sd_cool_bad_at=0
 
     # 电压红线锁存期间不碰 cool_down：此时要的是最少干预，再写一次可能把上限重新抬开
     [ -f "$SD_RUN/ovp.hold" ] && return 0
@@ -205,9 +212,27 @@ sd_cool_tick() {
     case "$cur" in ''|*[!0-9]*) return 0 ;; esac
 
     on=$(sd_state_get cool_unlock 1)
-    [ -f "$SD_COOL_BAD" ] && _sd_cool_bad=1
+    # 拉黑只对本次开机有效：文件里记的是 uptime，重启后 now < at 必须作废。
+    _sd_cool_bad=""
+    _sd_cool_bad_n=0
+    if [ -f "$SD_COOL_BAD" ]; then
+        IFS='|' read -r _sd_cool_bad_at _sd_cool_bad_n <"$SD_COOL_BAD" 2>/dev/null
+        case "$_sd_cool_bad_at" in ''|*[!0-9]*) _sd_cool_bad_at=0 ;; esac
+        case "$_sd_cool_bad_n" in ''|*[!0-9]*) _sd_cool_bad_n=0 ;; esac
+        now=$(_sd_up)
+        if [ "$now" -lt "$_sd_cool_bad_at" ]; then
+            rm -f "$SD_COOL_BAD"
+            _sd_cool_bad_n=0
+        elif [ "$_sd_cool_bad_n" -ge 3 ]; then
+            _sd_cool_bad=1
+        fi
+    fi
 
-    # 复查上一轮写入：20 秒后功率没起来（或更差）就回退，并把节点拉黑到下次开机。
+    # 复查上一轮写入：20 秒后功率没起来（或更差）就回退。
+    # 关键是分清两种失败：
+    #   1) cool_down 又被系统写成非 0（重压）→ 不是我们写坏了，冷却后重试，不计失败；
+    #   2) cool_down 仍是我们写的 0、功率却没起来 → 本机这个节点确实没用，计一次失败。
+    # 连续 3 次第 2 种才拉黑本次开机。
     if [ -f "$SD_COOL_ORIG" ] && [ "$_sd_cool_bad" != 1 ]; then
         IFS='|' read -r p o at _sd_cool_prev_p <"$SD_COOL_ORIG" 2>/dev/null
         case "$_sd_cool_prev_p" in ''|*[!0-9]*) _sd_cool_prev_p=0 ;; esac
@@ -224,13 +249,31 @@ sd_cool_tick() {
             pwr=0
             sd_cool_pwr_v && pwr=$_sd_rv
             if [ "$pwr" -lt $((_sd_cool_prev_p + 2)) ]; then
+                # 读当前档位：非 0 说明系统已重新压制，我们的 0 被覆盖，不是节点无效。
+                cur2=""
+                sd_read1 "$p" && cur2=$_sd_rv
+                case "$cur2" in ''|*[!0-9]*) cur2="" ;; esac
+                if [ -n "$cur2" ] && [ "$cur2" != 0 ]; then
+                    rm -f "$SD_COOL_ORIG"
+                    printf '%s|60\n' "$now" >"$SD_COOL_WAIT" 2>/dev/null
+                    sd_info charge "降流解锁：系统把档位重压回 ${cur2}（${_sd_cool_prev_p}W→${pwr}W），冷却 60 秒再试"
+                    return 0
+                fi
+                # 我们写的 0 还在、功率还是没起来：这个节点在本机对功率没用，计一次失败。
+                _sd_cool_bad_n=$((_sd_cool_bad_n + 1))
                 sd_cool_restore
-                printf '%s\n' "$now" >"$SD_COOL_BAD" 2>/dev/null
-                _sd_cool_bad=1
-                sd_warn charge "降流解锁：写入后功率没起来（${_sd_cool_prev_p}W→${pwr}W），已还原 cool_down=${o:-?}，本次开机不再尝试"
+                printf '%s|%s\n' "$now" "$_sd_cool_bad_n" >"$SD_COOL_BAD" 2>/dev/null
+                if [ "$_sd_cool_bad_n" -ge 3 ]; then
+                    _sd_cool_bad=1
+                    sd_warn charge "降流解锁：写入后功率没起来（${_sd_cool_prev_p}W→${pwr}W，连续 ${_sd_cool_bad_n} 次），已还原 cool_down=${o:-?}，本次开机不再尝试"
+                else
+                    printf '%s|120\n' "$now" >"$SD_COOL_WAIT" 2>/dev/null
+                    sd_warn charge "降流解锁：写入后功率没起来（${_sd_cool_prev_p}W→${pwr}W，第 ${_sd_cool_bad_n}/3 次），已还原 cool_down=${o:-?}，2 分钟后再试"
+                fi
                 return 0
             fi
-            rm -f "$SD_COOL_ORIG"
+            rm -f "$SD_COOL_ORIG" "$SD_COOL_BAD"
+            _sd_cool_bad_n=0
             sd_info charge "降流解锁生效：${_sd_cool_prev_p}W→${pwr}W"
         fi
     fi
@@ -282,6 +325,21 @@ sd_cool_tick() {
     pwr=0
     sd_cool_pwr_v && pwr=$_sd_rv
     [ "$pwr" -ge 15 ] && return 0
+
+    # 冷却中不写：系统重压后立刻再写只会和它的重算节拍互相打架。
+    if [ -f "$SD_COOL_WAIT" ]; then
+        IFS='|' read -r w_at w_cd <"$SD_COOL_WAIT" 2>/dev/null
+        case "$w_at" in ''|*[!0-9]*) w_at=0 ;; esac
+        case "$w_cd" in ''|*[!0-9]*) w_cd=60 ;; esac
+        now=$(_sd_up)
+        if [ "$now" -lt "$w_at" ]; then
+            rm -f "$SD_COOL_WAIT"        # 重启过，作废
+        elif [ $((now - w_at)) -lt "$w_cd" ]; then
+            return 0
+        else
+            rm -f "$SD_COOL_WAIT"
+        fi
+    fi
 
     p=$SD_COOL_NODE
     if printf '0\n' >"$p" 2>/dev/null; then
