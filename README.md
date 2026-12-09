@@ -152,7 +152,7 @@ quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
 ├── action.sh             控制入口：CLI 与交互菜单，745 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 6535 行
+├── lib/                  合计 6543 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell

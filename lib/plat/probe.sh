@@ -511,7 +511,9 @@ sd_proto_resolve() {
         esac
     fi
 
-    # 2) 欧加的 charge_technology 是驱动自己维护的档位：1~13 私有，14 起公有。
+    # 2) 欧加的 charge_technology 是驱动自己维护的档位。
+    #    1~13 是私有 VOOC 各代；14/15 在 ColorOS 16 / 真我 UI 7 上是
+    #    SVOOC / UFCS（实测 14 + 8.7V×7.8A=66W，PD 的 9V 档最多 3A，不可能是 PD）。
     sd_read1 "$SD_OPLUS_CHG/charge_technology" && tech=$_sd_rv
     sd_read1 "$SD_OPLUS_CHG/voocchg_ing" && vooc=$_sd_rv
     case "$tech" in
@@ -555,13 +557,19 @@ sd_proto_resolve() {
             _sd_proto=ufcs; _sd_proto_why=${why:-type}; return 0 ;;
     esac
 
-    # 5) 到这一步 tech 只剩 ≥14：私有档已退，按公有档记
+    # 5) 到这一步 tech 只剩 14+：14=SVOOC、15=UFCS、16+ 才是公有档
     case "$tech" in
         ''|*[!0-9]*) ;;
+        14) _sd_proto=vooc
+            _sd_proto_why="tech=14"
+            return 0 ;;
+        15) _sd_proto=ufcs
+            _sd_proto_why="tech=15"
+            return 0 ;;
         *)
-            if [ -e "$SD_OPLUS_CHG/charge_technology" ] && [ "$tech" -ge 14 ]; then
+            if [ -e "$SD_OPLUS_CHG/charge_technology" ] && [ "$tech" -ge 16 ]; then
                 _sd_proto=pd
-                _sd_proto_why="tech=$tech（私有档已退）"
+                _sd_proto_why="tech=$tech"
                 return 0
             fi ;;
     esac
