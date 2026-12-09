@@ -60,7 +60,15 @@ chk "tech=14 但 PPS 票在 → pps" "$(run 'sd_proto_resolve; printf %s "$_sd_p
 setup
 printf '14\n' >"$BASE/chg/charge_technology"
 rm -rf "$BASE/vot/UFCS_CURR" "$BASE/vot/PPS_CURR"
-chk "没有 votable 时 tech=14 仍是 pd" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "pd"
+chk "没有 votable 时 tech=14 是 SVOOC" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "vooc"
+setup
+printf '15\n' >"$BASE/chg/charge_technology"
+rm -rf "$BASE/vot/UFCS_CURR" "$BASE/vot/PPS_CURR"
+chk "tech=15 是 UFCS" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "ufcs"
+setup
+printf '16\n' >"$BASE/chg/charge_technology"
+rm -rf "$BASE/vot/UFCS_CURR" "$BASE/vot/PPS_CURR"
+chk "tech=16 才是公有档（pd）" "$(run 'sd_proto_resolve; printf %s "$_sd_proto"')" "pd"
 
 echo "[2] 缓存失效：协议变了要能重判"
 setup; mms_on ufcs
