@@ -38,10 +38,10 @@ printf 'boot-3240-aaaa-bbbb-0001\n' >"$T/boot_id"
 export SD_BOOT_ID_FILE=$T/boot_id
 printf 'log_level=2\ntick=15\ntemp_mode=static\n' >"$SD_DATA/state.conf"
 
-# 一份能被改写出差异的配置：sd_xf_fps 把 fps="数字" 统一改成 144。
+# 一份能被改写出差异的配置：sd_xf_fps 把 fps="数字" 统一成文件内最大值（60/90 → 90）。
 rm -rf /vendor/etc/qc324
 mkdir -p /vendor/etc/qc324
-printf '<Thermal fps="90">\n</Thermal>\n' >/vendor/etc/qc324/thermallevel_to_fps.xml
+printf '<Thermal>\n  <Level fps="60"/>\n  <Level fps="90"/>\n</Thermal>\n' >/vendor/etc/qc324/thermallevel_to_fps.xml
 CFGDIR=/vendor/etc/qc324
 
 . "$MOD/lib/qc.sh" || { echo "无法加载 lib/qc.sh"; exit 1; }

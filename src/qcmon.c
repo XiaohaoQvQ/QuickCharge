@@ -4944,7 +4944,35 @@ static char *str_repl_g(char *s, const char *pat, const char *rep, int word_befo
     return s;
 }
 
-static char *xf_line(char *l, int kind, const char *sn)
+/* 扫整份文件取最大 fps；没有 fps 属性返回 -1。小数按数值比较（90.5 > 90）。 */
+static double xf_fps_max(const char *src)
+{
+    FILE *f = fopen(src, "r");
+    if (!f) return -1;
+    char *line = NULL;
+    size_t cap = 0;
+    double max = -1;
+    while (getline(&line, &cap, f) > 0) {
+        char *q = line;
+        while ((q = strstr(q, "fps=\""))) {
+            char *num = q + 5, *e = num;
+            while (*e >= '0' && *e <= '9') e++;
+            if (*e == '.' && e[1] >= '0' && e[1] <= '9') {
+                e++;
+                while (*e >= '0' && *e <= '9') e++;
+            }
+            if (*e != '"') { q = num; continue; }
+            double v = atof(num);
+            if (v > max) max = v;
+            q = e;
+        }
+    }
+    free(line);
+    fclose(f);
+    return max;
+}
+
+static char *xf_line(char *l, int kind, const char *sn, double fps_tgt)
 {
     switch (kind) {
     case XF_HIGHTEMP:
@@ -4959,6 +4987,12 @@ static char *xf_line(char *l, int kind, const char *sn)
     case XF_JSON:
         return str_repl_g(l, "150,450]", "150,550]", 0);
     case XF_FPS: {
+        /* 目标值是整份文件里已有的最大 fps（见 xf_fps_max），不是写死的 144：
+         * 120Hz 屏拿 144 会越界，部分 ROM 回落 90，比原厂还差。 */
+        if (fps_tgt < 0) return l;
+        char tgt[24];
+        snprintf(tgt, sizeof tgt, "%.10g", fps_tgt);
+        size_t tlen = strlen(tgt);
         char *q = l;
         while ((q = strstr(q, "fps=\""))) {
             char *num = q + 5, *e = num;
@@ -4969,14 +5003,14 @@ static char *xf_line(char *l, int kind, const char *sn)
             }
             if (*e != '"') { q = num; continue; }
             size_t pre = (size_t)(num - l), suf = strlen(e);
-            char *nl = malloc(pre + 3 + suf + 1);
+            char *nl = malloc(pre + tlen + suf + 1);
             if (!nl) return l;
             memcpy(nl, l, pre);
-            memcpy(nl + pre, "144", 3);
-            memcpy(nl + pre + 3, e, suf + 1);
+            memcpy(nl + pre, tgt, tlen);
+            memcpy(nl + pre + tlen, e, suf + 1);
             free(l);
             l = nl;
-            q = l + pre + 3;
+            q = l + pre + tlen;
         }
         return l;
     }
@@ -5258,6 +5292,8 @@ static int transform_one(const char *src, const char *dst)
         }
         char sn[16] = "xo-therm";
         if (g_c.batt_spoof > 0) snprintf(sn, sizeof sn, "battery");
+        double fps_tgt = -1;
+        if (kind == XF_FPS) fps_tgt = xf_fps_max(src);
         char *raw = NULL, *line = NULL;
         size_t cap = 0;
         ssize_t n;
@@ -5266,7 +5302,7 @@ static int transform_one(const char *src, const char *dst)
              * getline 的缓冲区始终归自己管 */
             line = strdup(raw);
             if (!line) break;
-            line = xf_line(line, kind, sn);
+            line = xf_line(line, kind, sn, fps_tgt);
             fputs(line, out);
             free(line);
         }
