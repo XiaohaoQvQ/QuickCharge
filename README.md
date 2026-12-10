@@ -48,11 +48,22 @@ sh $A temp off      # 完全关掉
 
 | 条件 | 动作 |
 |---|---|
-| 电池电压低于目标 80mV 以上 | 加流，单拍最多 +400mA |
-| 高于目标 | 减流，单拍最多 −800mA |
-| 落在 ±80mV 内 | 不动（死区，避免锯齿） |
-| 电池温度 ≥ 熔断线（默认 42℃） | 立即交还，冷却 5 分钟 |
+| 落在 ±50mV 内 | 不动（死区，避免锯齿） |
+| 低于目标 50mV 以上 | 加流，每 1mV 加 0.25mA，单拍最多 +200mA |
+| 高于目标 50mV 以上 | 减流，每 1mV 减 10mA，单拍最多 −3000mA |
+| 高于目标 120mV | 票值直接压到 1500mA（不等比例调节） |
+| 逼近电压红线（`ovp_mv−35`） | 主动交还 + 冷却 60 秒，不锁存到拔线 |
+| 电池温度 ≥ 熔断线（默认 46℃） | 立即交还，冷却 5 分钟 |
 | 协议变了 / 拔线 / 系统收回 `force_active` | 立即交还，原票值写回 |
+
+降流比升流快 40 倍，是因为端电压 = OCV + I×R：双芯串联内阻约 50mΩ 时，
+6A 光 IR 抬升就有 300mV，慢降追不上电压上涨。
+
+接管条件（三条同时满足才会动手）：
+
+- `force_val ≥ 800mA`（系统已有强制票），或 `effective < 3000mA`（额度被 voter 压着）
+- 电量 < 70%
+- 亮屏
 
 只在**亮屏**时接管：息屏系统本来就给满，插一脚反而提前收流。接管期间电池侧 FCC
 回写（[docs/BRIGHT-SCREEN.md](docs/BRIGHT-SCREEN.md)）自动让位，避免两道闸互相压。
@@ -150,9 +161,9 @@ A=/data/adb/modules/quickcharge/action.sh
 ```
 quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
-├── action.sh             控制入口：CLI 与交互菜单，746 行
+├── action.sh             控制入口：CLI 与交互菜单，758 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 6700 行
+├── lib/                  合计 6718 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell
@@ -161,7 +172,7 @@ quickcharge/
 │   ├── daemon/ctl.sh     守护生命周期
 │   ├── thermal/spoof.sh  温度伪装
 │   └── ui/report.sh      读数与报装
-├── src/qcmon.c           C 版源码（8509 行，仅仓库内，不打包）
+├── src/qcmon.c           C 版源码（8519 行，仅仓库内，不打包）
 └── tests/                单测、回归、仿真、C 冒烟、preflight
 ```
 

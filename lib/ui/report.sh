@@ -304,7 +304,8 @@ sd_chg_line_fill() {
         ibm=$((ibm / 1000))
         sd_power_median "$ibm" "$pwc" && ibm=$_sd_rv
         case "$ibm" in ''|*[!0-9]*) ibm=0 ;; esac
-        pwk=$(( ibm * vbat / 1000000000 * ${pmult:-1} ))
+        # 先落到 mA×mV 再乘：ibm(6A)×vbat(4.4e6µV) 已到 2.6e10，32 位会溢出
+        pwk=$(( ibm * (vbat / 1000) / 1000000 * ${pmult:-1} ))
     fi
 
     usbk=-1

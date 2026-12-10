@@ -85,12 +85,19 @@ sd_uf_read() {
 # 这里解析 effective=... v=NNNN 的 NNNN，按与 sd_uf_read 相同口径换算成 mA，
 # 结果放 _sd_uf_eff；读不到返回 1。
 sd_uf_effective() {
-    local line v=""
+    local line rest tmp v=""
     [ -r "$1/status" ] || return 1
     while IFS= read -r line; do
-        case "$line" in
-            *effective=*) v=${line##*v=} ;;
+        case "$line" in *effective=*) ;; *) continue ;; esac
+        # 只在 effective= 之后的片段里找，别把行内别的键的 v= 读进来
+        rest=${line#*effective=}
+        case "$rest" in
+            # 优先取独立成字段的 v=NNNN（真机格式：`type=Min v=7300`）
+            *" v="*) tmp=${rest#* v=}; v=${tmp%%[!0-9]*} ;;
+            # 兜底：至少限制在 effective 段内，不跨到别的键
+            *v=*)    tmp=${rest##*v=}; v=${tmp%%[!0-9]*} ;;
         esac
+        [ -n "$v" ] && break
     done <"$1/status"
     case "$v" in ''|*[!0-9]*) return 1 ;; esac
     [ "$v" -gt 12000 ] && v=$((v / 1000))
@@ -212,20 +219,24 @@ sd_uf_cool_ok() {
 }
 
 sd_uf_release() {
-    local p orig v now=0
+    local p orig start v now=0
     [ -f "$SD_UF_LEASE" ] || { _sd_uf_on=0; return 0; }
-    read -r p orig <"$SD_UF_LEASE" 2>/dev/null
+    read -r p orig start <"$SD_UF_LEASE" 2>/dev/null
+    # 旧格式只有两个字段：那时的第二字段既当原值又当起点，退回旧语义
+    case "$start" in ''|*[!0-9]*) start=$orig ;; esac
     if sd_uf_locate "${p:-ufcs}"; then
         # 先读当前值再关 active：关掉之后多数驱动会把 force_val 归 0，
-        # 那时再读到的 0 永远不大于原值，「写回原值」这一步就静默跳过了。
+        # 那时再读到的 0 永远不等于原值，「写回原值」这一步就静默跳过了。
         sd_uf_read "$_sd_uf_d" && now=$_sd_uf_val
         printf '0\n' >"$_sd_uf_d/force_active" 2>/dev/null
         case "$orig" in
-            ''|0|*[!0-9]*) ;;
+            ''|*[!0-9]*) ;;
             *)
                 v=$orig
                 [ "$_sd_uf_u" = ua ] && v=$((orig * 1000))
-                [ "$now" -gt "$orig" ] && printf '%s\n' "$v" >"$_sd_uf_d/force_val" 2>/dev/null
+                # 原值是 0（接管前本来就没人强制）也必须写回去：留着模块抬上去的值，
+                # 下次接管读到 ≥800 会把它当成系统额度，绕过「额度够就不接管」的判断。
+                [ "$now" != "$orig" ] && printf '%s\n' "$v" >"$_sd_uf_d/force_val" 2>/dev/null
                 ;;
         esac
     fi
@@ -249,7 +260,7 @@ sd_uf_note_soft() {
 }
 
 sd_uf_engage() {
-    local p="$1" orig=0
+    local p="$1" orig=0 start=0
     sd_uf_locate "$p" || return 1
     [ -w "$_sd_uf_d/force_val" ] || return 1
     # 拔线或刚插上还没协商出 5V：此刻票值必然是 0，不能当成「额度太小」去记一次退避，
@@ -270,6 +281,7 @@ sd_uf_engage() {
         return 1
     fi
     orig=$_sd_uf_val
+    start=$orig
     if [ "$orig" -lt 800 ]; then
         # force_val=0 是"无人强制"的常态，不等于系统额度为 0；真实额度在
         # status 的 effective 行。拿它当起点，否则这台机永远卡在门外不接管。
@@ -283,16 +295,20 @@ sd_uf_engage() {
                 sd_uf_soft 300
                 return 1
             fi
-            orig=$_sd_uf_eff
-            [ "$orig" -gt 6000 ] && orig=6000   # 与 sd_uf_next 上限对齐，首拍不过冲
+            start=$_sd_uf_eff
+            [ "$start" -gt 6000 ] && start=6000   # 与 sd_uf_next 上限对齐，首拍不过冲
         else
             sd_uf_note_soft "UFCS 票值 ${orig}mA、effective 均过小，暂不接管（20 秒后重试）"
             sd_uf_soft 20
             return 1
         fi
     fi
-    _sd_uf_ma=$orig
-    printf '%s %s\n' "$p" "$orig" >"$SD_UF_LEASE" 2>/dev/null
+    _sd_uf_ma=$start
+    # 租约记三字段：路径、接管前的真实值、起点。
+    # 原值必须单独存——接管前 force_val 可能就是 0，若把 effective 当原值写进租约，
+    # 交还时会往强制槽里留下一个几百上千的残值，下次接管读到它 ≥800 就绕过
+    # 「额度够就不接管」的判断，等于规则只在每次开机第一次有效。
+    printf '%s %s %s\n' "$p" "$orig" "$start" >"$SD_UF_LEASE" 2>/dev/null
     if ! sd_uf_put "$_sd_uf_d" "$_sd_uf_ma"; then
         rm -f "$SD_UF_LEASE" 2>/dev/null
         printf '1\n' >"$SD_UF_HOLD" 2>/dev/null

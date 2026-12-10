@@ -3484,10 +3484,12 @@ static int uf_effective(void)
     if (!fp) return -1;
     int v = -1;
     while (fgets(line, sizeof line, fp)) {
-        char *s = strstr(line, "effective=");
-        if (!s) continue;
-        char *q = strrchr(s, 'v');
-        if (!q || q[1] != '=') continue;
+        char *seg = strstr(line, "effective=");
+        if (!seg) continue;
+        /* 只在 effective= 之后的片段里找，且优先认独立成字段的 v=NNNN */
+        char *q = strstr(seg, " v=");
+        if (q) q += 1;
+        else { q = strstr(seg, "v="); if (!q) continue; }
         char *e = NULL;
         long n = strtol(q + 2, &e, 10);
         if (e != q + 2 && n >= 0) { v = (int)n; break; }
@@ -3603,7 +3605,7 @@ static void uf_release(const char *why)
 {
     if (access(g_uf_lease, F_OK) != 0) { g_uf_on = 0; return; }
     char b[128] = "", proto[8] = "ufcs";
-    long orig = 0;
+    long orig = 0, start = 0;
     FILE *f = fopen(g_uf_lease, "r");
     if (f) {
         if (fgets(b, sizeof b, f)) {
@@ -3611,7 +3613,10 @@ static void uf_release(const char *why)
             if (sp) {
                 *sp = 0;
                 snprintf(proto, sizeof proto, "%s", b);
+                char *sp2 = strchr(sp + 1, ' ');
+                if (sp2) *sp2 = 0;
                 orig = strtol(sp + 1, NULL, 10);
+                start = sp2 ? strtol(sp2 + 1, NULL, 10) : orig;  /* 两字段旧格式 */
             }
         }
         fclose(f);
@@ -3624,9 +3629,10 @@ static void uf_release(const char *why)
         char p[MAXPATH + 64];
         snprintf(p, sizeof p, "%s/force_active", g_uf_dir);
         write_str(p, "0\n");
-        if (orig > 0) {
+        if (orig >= 0) {
             long v = g_uf_ua == 1 ? orig * 1000 : orig;
-            if (now > orig) {
+            /* 原值是 0 也要写回去：留着模块抬上去的值，下次接管会把它当成系统额度 */
+            if (now != orig) {
                 snprintf(p, sizeof p, "%s/force_val", g_uf_dir);
                 char nb[32];
                 snprintf(nb, sizeof nb, "%ld\n", v);
@@ -3680,7 +3686,8 @@ static int uf_engage(const char *p)
         uf_mark(g_uf_soft, 120);
         return -1;
     }
-    int orig = g_uf_val;
+    int orig = g_uf_val;      /* 接管前强制槽的真实值，交还时要原样写回 */
+    int start = orig;         /* 起点：可能来自 effective，与 orig 不是一回事 */
     if (orig < 800) {
         /* force_val=0 是"无人强制"的常态，不等于系统额度为 0；真实额度在
          * status 的 effective 行。拿它当起点，否则这台机永远卡在门外不接管。 */
@@ -3695,8 +3702,8 @@ static int uf_engage(const char *p)
                 uf_mark(g_uf_soft, 300);
                 return -1;
             }
-            orig = g_uf_eff;
-            if (orig > 6000) orig = 6000;   /* 与 uf_next 上限对齐，首拍不过冲 */
+            start = g_uf_eff;
+            if (start > 6000) start = 6000;   /* 与 uf_next 上限对齐，首拍不过冲 */
         } else {
             char msg[96];
             snprintf(msg, sizeof msg, "UFCS 票值 %dmA、effective 均过小，暂不接管（20 秒后重试）", orig);
@@ -3705,11 +3712,14 @@ static int uf_engage(const char *p)
             return -1;
         }
     }
-    g_uf_ma = orig;
+    g_uf_ma = start;
     snprintf(g_uf_proto, sizeof g_uf_proto, "%s", p);
     {
-        char b[64];
-        snprintf(b, sizeof b, "%s %d\n", p, orig);
+        /* 三字段：路径、接管前真实值、起点。原值单独存——接管前 force_val 可能就是 0，
+         * 若把 effective 当原值写进租约，交还时会在强制槽里留个几百上千的残值，
+         * 下次接管读到它 >=800 就绕过「额度够就不接管」的判断。 */
+        char b[80];
+        snprintf(b, sizeof b, "%s %d %d\n", p, orig, start);
         write_str(g_uf_lease, b);
     }
     if (uf_put(g_uf_ma) < 0) {
