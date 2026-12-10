@@ -249,12 +249,20 @@ sd_uf_note_soft() {
 }
 
 sd_uf_engage() {
-    local p="$1" orig=0 tgt=0 cap=0
+    local p="$1" orig=0
     sd_uf_locate "$p" || return 1
     [ -w "$_sd_uf_d/force_val" ] || return 1
     # 拔线或刚插上还没协商出 5V：此刻票值必然是 0，不能当成「额度太小」去记一次退避，
     # 否则插上后要白等一整轮才允许接管，中间只能跑最低档。
     sd_uf_vusb || return 1
+    # 高电量不接管：原厂在这个区间本来就收流，接管只会把电流压得更低
+    # （71% 实测：接管后 3.9W，不接管 15.9W）。70% 以上接管没有收益，只有副作用。
+    if sd_ps_attr_v capacity; then
+        case "$_sd_rv" in
+            ''|*[!0-9]*) ;;
+            *) [ "$_sd_rv" -ge 70 ] && return 0 ;;
+        esac
+    fi
     # 票值读不出来就不接管：拿不到系统当前允许值，任何猜测都可能把电流压到 1A 以下
     if ! sd_uf_read "$_sd_uf_d"; then
         sd_uf_note_soft "UFCS 票值读不到，暂不接管（2 分钟后重试）"
@@ -266,6 +274,15 @@ sd_uf_engage() {
         # force_val=0 是"无人强制"的常态，不等于系统额度为 0；真实额度在
         # status 的 effective 行。拿它当起点，否则这台机永远卡在门外不接管。
         if sd_uf_effective "$_sd_uf_d" && [ "$_sd_uf_eff" -ge 800 ]; then
+            # 额度本来就够（≥3000）说明系统愿意给，别插手：原厂会按电量、温度合理收流，
+            # 模块强行拉满只会把电压顶到红线，或者把电流压得比原厂还低
+            # （71% 实测：接管后 3.9W，不接管 15.9W）。只有额度被 voter 压到 3000
+            # 以下时，接管才有意义——那正是「系统不让充」的场景。
+            if [ "$_sd_uf_eff" -ge 3000 ]; then
+                sd_uf_note_soft "UFCS 额度 ${_sd_uf_eff}mA 由系统自管，不接管"
+                sd_uf_soft 300
+                return 1
+            fi
             orig=$_sd_uf_eff
             [ "$orig" -gt 6000 ] && orig=6000   # 与 sd_uf_next 上限对齐，首拍不过冲
         else
@@ -275,21 +292,6 @@ sd_uf_engage() {
         fi
     fi
     _sd_uf_ma=$orig
-    # 起点按当前端电压限幅：高电量插上直接 6A，IR 抬升会瞬间顶到红线，
-    # 15 秒一拍的 P 控制根本来不及降。越接近目标电压，起始电流越小。
-    if sd_uf_batt_mv; then
-        tgt=$(sd_uf_mv)
-        if [ "$_sd_uf_mv" -ge "$tgt" ]; then
-            cap=1200
-        elif [ "$_sd_uf_mv" -gt $((tgt - 200)) ]; then
-            cap=$(( (tgt - _sd_uf_mv) * 20 ))
-            [ "$cap" -lt 1200 ] && cap=1200
-        else
-            cap=6000
-        fi
-        [ "$cap" -lt "$_sd_uf_ma" ] && _sd_uf_ma=$cap
-        [ "$_sd_uf_ma" -lt 800 ] && _sd_uf_ma=800
-    fi
     printf '%s %s\n' "$p" "$orig" >"$SD_UF_LEASE" 2>/dev/null
     if ! sd_uf_put "$_sd_uf_d" "$_sd_uf_ma"; then
         rm -f "$SD_UF_LEASE" 2>/dev/null

@@ -152,7 +152,7 @@ quickcharge/
 ├── module.prop / customize.sh / post-fs-data.sh / service.sh / uninstall.sh
 ├── action.sh             控制入口：CLI 与交互菜单，746 行
 ├── webroot/index.html    WebUI
-├── lib/                  合计 6704 行
+├── lib/                  合计 6700 行
 │   ├── qc.sh             聚合入口
 │   ├── core/             util / log / state
 │   ├── plat/             probe / zones / shell
@@ -161,7 +161,7 @@ quickcharge/
 │   ├── daemon/ctl.sh     守护生命周期
 │   ├── thermal/spoof.sh  温度伪装
 │   └── ui/report.sh      读数与报装
-├── src/qcmon.c           C 版源码（8508 行，仅仓库内，不打包）
+├── src/qcmon.c           C 版源码（8509 行，仅仓库内，不打包）
 └── tests/                单测、回归、仿真、C 冒烟、preflight
 ```
 

@@ -19,6 +19,7 @@ setup() {
     printf '9000000\n'          >"$BASE/chg/voltage_now"
     printf '4150000\n'          >"$BASE/ps/battery/voltage_now"
     printf '330\n'              >"$BASE/ps/battery/temp"
+    printf '50\n'               >"$BASE/ps/battery/capacity"
     printf '1500\n'             >"$BASE/vot/UFCS_CURR/force_val"
     printf '0\n'                >"$BASE/vot/UFCS_CURR/force_active"
     printf '1500\n'             >"$BASE/vot/PPS_CURR/force_val"
@@ -129,6 +130,24 @@ setup; mms_on ufcs
 chk "状态行显示实际票值" "$(run 'sd_uf_tick; sd_uf_line')" "ufcs 接管中 1500mA"
 
 echo "[4] 不该接管的情形"
+setup; mms_on ufcs
+printf '71\n' >"$BASE/ps/battery/capacity"
+chk "71% 高电量不接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+setup; mms_on ufcs
+printf '70\n' >"$BASE/ps/battery/capacity"
+chk "70% 边界不接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+setup; mms_on ufcs
+printf '69\n' >"$BASE/ps/battery/capacity"
+chk "69% 仍接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "1"
+setup; mms_on ufcs
+printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
+printf 'UFCS_CURR: effective=MAX_VOTER type=Min v=5000\n' >"$BASE/vot/UFCS_CURR/status"
+chk "额度 5000 由系统自管不接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
+setup; mms_on ufcs
+printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
+printf 'UFCS_CURR: effective=COOL_DOWN_VOTER type=Min v=1200\n' >"$BASE/vot/UFCS_CURR/status"
+chk "额度被压到 1200 才接管" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"; cat "$SD_VOTABLE/UFCS_CURR/force_val"')" "1
+1200"
 setup; mms_on vooc
 chk "私有快充不写" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "0"
 setup; mms_on ufcs

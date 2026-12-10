@@ -271,9 +271,9 @@ n=$(find "$OV" -type f 2>/dev/null | wc -l | tr -d ' ')
 eq "$n" "8" "生成 8 个覆盖文件"
 
 # 取文件内已有最大值（120/90.5/60 → 120）：硬写 144 在 120Hz 屏上越界，部分 ROM 回落 90。
-eq "$(grep -c 'fps="120"' "$OV/vendor/etc/thermallevel_to_fps.xml" 2>/dev/null)" "3" "fps 统一为原厂最高档 120"
+eq "$(grep -c 'fps="144"' "$OV/vendor/etc/thermallevel_to_fps.xml" 2>/dev/null)" "3" "fps 统一写 144（越界值 = 不限制）"
 eq "$(grep -c 'fps="90.5"' "$OV/vendor/etc/thermallevel_to_fps.xml" 2>/dev/null)" "0" "小数 fps 也被替换"
-eq "$(grep -c 'fps="144"' "$OV/vendor/etc/thermallevel_to_fps.xml" 2>/dev/null)" "0" "不再越界写 144"
+eq "$(grep -c 'fps="120"' "$OV/vendor/etc/thermallevel_to_fps.xml" 2>/dev/null)" "0" "不再写 120（3.2.42 曾因此锁 60）"
 eq "$(grep -c 'enable="true"' "$OV/vendor/etc/sys_high_temp_protect_0.xml" 2>/dev/null)" "0" "高温保护 true→false"
 grep -q 'threshold="65000"' "$OV/vendor/etc/sys_high_temp_protect_0.xml" && ok "高温阈值未被改动" || ng "高温阈值被改"
 eq "$(grep -c 'enable="true"' "$OV/vendor/etc/sys_thermal_control_config.xml" 2>/dev/null)" "0" "温控开关 true→false"
@@ -303,7 +303,7 @@ grep -q '^wall=' "$SDD/state.conf" && ng "默认配置里仍有 wall" || ok "默
 echo "===== T1b 覆盖安装不叠加 ====="
 MODPATH=/opt/qc sh -c 'MODPATH=/opt/qc . /opt/qc/customize.sh' >/tmp/install2.log 2>&1
 eq "$(head -1 "$OV/vendor/etc/charging_0.txt")" "470,3000,4500" "二次安装曲线未叠加"
-eq "$(grep -c 'fps="120"' "$OV/vendor/etc/thermallevel_to_fps.xml")" "3" "二次安装 fps 未叠加"
+eq "$(grep -c 'fps="144"' "$OV/vendor/etc/thermallevel_to_fps.xml")" "3" "二次安装 fps 未叠加"
 
 echo "===== T1c 非欧加真拒绝 ====="
 FAKE_MFR=Xiaomi MODPATH=/opt/qc sh -c 'MODPATH=/opt/qc . /opt/qc/customize.sh' >/tmp/install3.log 2>&1
@@ -349,7 +349,7 @@ eq "$?" "0" "post-fs-data 退出码 0"
 m=$(grep -c ' /vendor/etc/' /proc/mounts)
 eq "$m" "8" "8 个 vendor 配置已挂载"
 eq "$(cat "$SDD/run/chcon.fail" 2>/dev/null | wc -l | tr -d ' ')" "0" "chcon 走显式上下文兜底，无失败清单"
-grep -q 'fps="120"' /vendor/etc/thermallevel_to_fps.xml && ok "挂载后读到的是覆盖层内容" || ng "挂载未生效"
+grep -q 'fps="144"' /vendor/etc/thermallevel_to_fps.xml && ok "挂载后读到的是覆盖层内容" || ng "挂载未生效"
 eq "$(cat "$SDD/boot.count")" "1" "开机计数 1"
 
 echo "===== T2b overrides 开关 ====="
