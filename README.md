@@ -180,4 +180,5 @@ sh tests/preflight.sh --full --self
 [docs/TDD.md](docs/TDD.md)。
 
 设计细节见 [docs/TECH.md](docs/TECH.md)，ColorOS 降流链路见
-[docs/COLOROS-CHARGING.md](docs/COLOROS-CHARGING.md)。
+[docs/COLOROS-CHARGING.md](docs/COLOROS-CHARGING.md)。发版流程与版号/tag/release
+标题的对应关系见 [docs/RELEASE.md](docs/RELEASE.md)（版号、tag、release 标题必须一致）。
