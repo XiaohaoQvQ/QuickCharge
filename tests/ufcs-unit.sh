@@ -17,7 +17,7 @@ setup() {
     ln -sfn "$SRC/lib" "$MOD/lib"
     printf 'Charging\n'         >"$BASE/ps/battery/status"
     printf '9000000\n'          >"$BASE/chg/voltage_now"
-    printf '4400000\n'          >"$BASE/ps/battery/voltage_now"
+    printf '4150000\n'          >"$BASE/ps/battery/voltage_now"
     printf '330\n'              >"$BASE/ps/battery/temp"
     printf '1500\n'             >"$BASE/vot/UFCS_CURR/force_val"
     printf '0\n'                >"$BASE/vot/UFCS_CURR/force_active"
@@ -172,17 +172,21 @@ chk "系统抢票后的冷却只有 60 秒" "$(run 'sd_uf_tick
             printf "0\n" >"$SD_VOTABLE/UFCS_CURR/force_active"; sd_uf_tick; i=$((i+1))
         done; awk "{print \$2}" "$SD_RUN/ufcs.cool"')" "60"
 setup; mms_on ufcs
+# 切协议要抖够 4 拍才真交还；只切一拍时票值还在，读到的不是「写回值」
 chk "原票值写回" "$(run 'sd_uf_tick; sd_uf_tick
         printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
-        sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_val"')" "1500"
+        sd_uf_tick; sd_uf_tick; sd_uf_tick; sd_uf_tick
+        cat "$SD_VOTABLE/UFCS_CURR/force_val"')" "1500"
 
 echo "[6] 控制律：比例步进与边界"
 chk "死区不动"             "$(run 'sd_uf_next 2000 4400; printf %s "$_sd_uf_next"')" "2000"
-chk "低于目标 400mV 升 200" "$(run 'sd_uf_next 2000 4000; printf %s "$_sd_uf_next"')" "2200"
-chk "超压 200mV 降 100"     "$(run 'sd_uf_next 2000 4600; printf %s "$_sd_uf_next"')" "1900"
-chk "升流单步封顶 400"      "$(run 'sd_uf_next 1000 3000; printf %s "$_sd_uf_next"')" "1400"
-chk "降流单步封顶 800"      "$(run 'sd_uf_next 3000 6400; printf %s "$_sd_uf_next"')" "2200"
-chk "下限 1000"             "$(run 'sd_uf_next 1200 6400; printf %s "$_sd_uf_next"')" "1000"
+chk "死区边缘 +50 不动"     "$(run 'sd_uf_next 3000 4350; printf %s "$_sd_uf_next"')" "3000"
+chk "低于目标 400mV 升 100" "$(run 'sd_uf_next 2000 4000; printf %s "$_sd_uf_next"')" "2100"
+chk "超压 100mV 快降 1000"  "$(run 'sd_uf_next 6000 4500; printf %s "$_sd_uf_next"')" "5000"
+chk "超压 200mV 降到下限"   "$(run 'sd_uf_next 2000 4600; printf %s "$_sd_uf_next"')" "800"
+chk "升流单步封顶 200"      "$(run 'sd_uf_next 1000 3000; printf %s "$_sd_uf_next"')" "1200"
+chk "降流单步封顶 3000"     "$(run 'sd_uf_next 5000 6400; printf %s "$_sd_uf_next"')" "2000"
+chk "下限 800"              "$(run 'sd_uf_next 1200 6400; printf %s "$_sd_uf_next"')" "800"
 chk "上限 6000"             "$(run 'sd_uf_next 5900 3000; printf %s "$_sd_uf_next"')" "6000"
 
 echo "[7] 参数边界"

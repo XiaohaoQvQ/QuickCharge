@@ -142,17 +142,26 @@ sd_uf_batt_mv() {
     return 1
 }
 
-# 比例步进：离目标越远动得越多，贴住目标不动
+# 比例步进：离目标越远动得越多，贴住目标不动。
+# 端电压 = OCV + I×R，双芯串联 R 约 50mΩ：6A 时 IR 抬升能到 300mV。
+# 所以「超目标」必须快降（-1mV 约 -10mA，单拍最多 -3000），慢降追不上电压上涨——
+# 3.2.43 就是每拍只降几十 mA，5 分钟被顶到 4578mV 触发红线，撤票后 8W 锁死到拔线。
 sd_uf_next() {
     local ma="$1" mv="$2" tgt err raw
     tgt=$(sd_uf_mv)
     err=$((tgt - mv))
-    if [ "$err" -le 80 ] && [ "$err" -ge -80 ]; then _sd_uf_next=$ma; return 0; fi
-    raw=$((err / 2))
-    [ "$raw" -gt 400 ] && raw=400
-    [ "$raw" -lt -800 ] && raw=-800
+    # 死区收窄到 ±50：±80 会让端电压 4.48V 还按兵不动，而 6A 下每拍还能再涨几十 mV
+    if [ "$err" -le 50 ] && [ "$err" -ge -50 ]; then _sd_uf_next=$ma; return 0; fi
+    if [ "$err" -lt 0 ]; then
+        raw=$((err * 10))
+        [ "$raw" -lt -3000 ] && raw=-3000
+    else
+        # 升流保持温和：宁可慢一点，也别自己把电压顶上去
+        raw=$((err / 4))
+        [ "$raw" -gt 200 ] && raw=200
+    fi
     raw=$((ma + raw))
-    [ "$raw" -lt 1000 ] && raw=1000
+    [ "$raw" -lt 800 ] && raw=800
     [ "$raw" -gt 6000 ] && raw=6000
     _sd_uf_next=$raw
     return 0
@@ -240,7 +249,7 @@ sd_uf_note_soft() {
 }
 
 sd_uf_engage() {
-    local p="$1" orig=0
+    local p="$1" orig=0 tgt=0 cap=0
     sd_uf_locate "$p" || return 1
     [ -w "$_sd_uf_d/force_val" ] || return 1
     # 拔线或刚插上还没协商出 5V：此刻票值必然是 0，不能当成「额度太小」去记一次退避，
@@ -266,6 +275,21 @@ sd_uf_engage() {
         fi
     fi
     _sd_uf_ma=$orig
+    # 起点按当前端电压限幅：高电量插上直接 6A，IR 抬升会瞬间顶到红线，
+    # 15 秒一拍的 P 控制根本来不及降。越接近目标电压，起始电流越小。
+    if sd_uf_batt_mv; then
+        tgt=$(sd_uf_mv)
+        if [ "$_sd_uf_mv" -ge "$tgt" ]; then
+            cap=1200
+        elif [ "$_sd_uf_mv" -gt $((tgt - 200)) ]; then
+            cap=$(( (tgt - _sd_uf_mv) * 20 ))
+            [ "$cap" -lt 1200 ] && cap=1200
+        else
+            cap=6000
+        fi
+        [ "$cap" -lt "$_sd_uf_ma" ] && _sd_uf_ma=$cap
+        [ "$_sd_uf_ma" -lt 800 ] && _sd_uf_ma=800
+    fi
     printf '%s %s\n' "$p" "$orig" >"$SD_UF_LEASE" 2>/dev/null
     if ! sd_uf_put "$_sd_uf_d" "$_sd_uf_ma"; then
         rm -f "$SD_UF_LEASE" 2>/dev/null
@@ -315,7 +339,7 @@ sd_uf_charging() {
 
 # 一拍：先看要不要交还，再看要不要接管，最后才调电流
 sd_uf_tick() {
-    local p rv
+    local p rv _sd_uf_warn
 
     # 电压红线锁存期间不再接管：撤票后马上重夺，等于红线没拉
     [ -f "$SD_RUN/ovp.hold" ] && return 0
@@ -372,6 +396,24 @@ sd_uf_tick() {
             _sd_uf_revive=0
         fi
         sd_uf_batt_mv || return 0
+        # 逼近红线就别再指望 P 控制慢慢追：票值直接压到 1500，让 IR 抬升立刻消失。
+        # 真到硬线附近主动交还（带冷却、不写 ovp.hold），比 OVP 锁存到拔线温和得多。
+        _sd_uf_warn=$(sd_state_int ovp_mv 4575 4300 4650)
+        if [ "$_sd_uf_mv" -ge $((_sd_uf_warn - 35)) ]; then
+            sd_uf_release "端电压 ${_sd_uf_mv}mV 逼近红线"
+            sd_uf_cool 60
+            return 0
+        fi
+        if [ "$_sd_uf_mv" -ge $(( $(sd_uf_mv) + 120 )) ] && [ "$_sd_uf_ma" -gt 1500 ]; then
+            _sd_uf_ma=1500
+            if sd_uf_put "$_sd_uf_d" "$_sd_uf_ma"; then
+                printf '%s %s %s\n' "$p" "$_sd_uf_ma" "$_sd_uf_mv" >"$SD_UF_STATE" 2>/dev/null
+                sd_info charge "UFCS 逼近红线：端电压 ${_sd_uf_mv}mV，票值压到 1500mA"
+                return 0
+            fi
+            sd_uf_release "票值写不进"
+            return 1
+        fi
         # 还在恒流段就守住票值：仲裁把 force_val 改小、或驱动自己回写，功率都会悄悄掉档
         if [ "$_sd_uf_mv" -lt $(( $(sd_uf_mv) - 80 )) ] &&
            sd_uf_read "$_sd_uf_d" && [ "$_sd_uf_val" -lt "$_sd_uf_ma" ]; then
