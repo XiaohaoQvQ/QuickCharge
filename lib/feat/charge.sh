@@ -149,8 +149,11 @@ _sd_cool_bad=""
 _sd_cool_prev_p=0
 
 # 电池侧功率（W，取绝对值）。读不到返回 1。
+# 双电芯机型的 battery/voltage_now 报单芯、current_now 报串联电流（整包），
+# 直接相乘只有实际一半：电压 < 6V 时按电芯数补乘（≥6V 说明已经是整包口径，
+# 再乘就重复了）。sd_power_json 走的是 sd_volt_pack，本来就没这个问题。
 sd_cool_pwr_v() {
-    local v="" i=""
+    local v="" i="" n=1
     sd_ps_attr_v voltage_now && v=$_sd_rv
     sd_chg_current_v && i=$_sd_rv
     case "$v" in ''|*[!0-9]*) return 1 ;; esac
@@ -158,8 +161,11 @@ sd_cool_pwr_v() {
     sd_uv_norm "$v" || return 1
     v=$_sd_rv
     [ "$i" -lt 0 ] && i=$((-i))
+    if [ "$v" -lt 6000000 ]; then
+        sd_cells_resolve "" "" >/dev/null 2>&1 && [ "$_sd_rv" -ge 2 ] && n=$_sd_rv
+    fi
     # 先除到 mA/mV 再乘：µA×µV 在 6A×9V 时已到 5e13，32 位 shell 会溢出
-    _sd_rv=$(( (i / 1000) * (v / 1000) / 1000000 ))
+    _sd_rv=$(( (i / 1000) * (v / 1000) / 1000000 * n ))
 }
 
 # 把我们写的 0 还原成原值；没有备份就什么都不做。
@@ -693,7 +699,7 @@ _sd_pwr_detail() {
 }
 
 sd_pwr_drop_watch() {
-    local st="" vbat="" ibat="" pb=0 prev="${_sd_pwr_prev:-0}" now chg=0
+    local st="" vbat="" ibat="" pb=0 prev="${_sd_pwr_prev:-0}" now chg=0 pn=1
     local vusb="" imax="" bt="" cool="" band=0 pband="${_sd_vband_prev:-0}" pv="${_sd_vprev:-0}"
 
     sd_batt_status_v && st=$_sd_rv
@@ -739,8 +745,13 @@ sd_pwr_drop_watch() {
     sd_uv_norm "$vbat" && vbat=$_sd_rv
     case "$vbat$ibat" in *[!0-9-]*) return 0 ;; esac
     [ "$ibat" -lt 0 ] && ibat=$((-ibat))
+    # 双电芯：电压是单芯口径，功率要乘芯数（同 sd_cool_pwr_v）
+    pn=1
+    if [ "$vbat" -lt 6000000 ]; then
+        sd_cells_resolve "" "" >/dev/null 2>&1 && [ "$_sd_rv" -ge 2 ] && pn=$_sd_rv
+    fi
     # 同 sd_cool_pwr_v：先落到 mA/mV 再乘，别让 32 位 shell 溢出
-    pb=$(( (ibat / 1000) * (vbat / 1000) / 1000000 ))
+    pb=$(( (ibat / 1000) * (vbat / 1000) / 1000000 * pn ))
     _sd_pwr_prev=$pb
 
     # 相对降幅：80W 掉到 8W 以前不算「掉功率」（旧判据要 <4W），正好漏掉用户抱怨的那一段。

@@ -479,7 +479,7 @@ sd_boost_reset() {
 # 电池侧功率，单位 0.1W。拿不到返回 1，调用方用「跳过这一轮」处理，
 # 不能当 0 去比——0 会被当成「功率掉了」而误回退。
 sd_boost_pwr() {
-    local v i
+    local v i n=1
     sd_ps_attr_v voltage_now || return 1
     sd_uv_norm "$_sd_rv" || return 1
     v=$((_sd_rv / 1000))                 # mV
@@ -488,8 +488,12 @@ sd_boost_pwr() {
     i=$_sd_rv                            # µA，带符号
     [ "$i" -lt 0 ] && i=$((-i))
     [ "$i" -ge 100000 ] || return 1
+    # 双电芯：电压报单芯、电流报串联，乘积只有实际一半（同 sd_cool_pwr_v）
+    if [ "$v" -lt 6000 ]; then
+        sd_cells_resolve "" "" >/dev/null 2>&1 && [ "$_sd_rv" -ge 2 ] && n=$_sd_rv
+    fi
     # mA × mV = µW；/100000 得 0.1W。先除再乘，避免 4.2e3 × 8e6 溢出 32 位。
-    _sd_rv=$(( (i / 1000) * v / 100000 ))
+    _sd_rv=$(( (i / 1000) * v / 100000 * n ))
 }
 
 # 决策：只在主循环调，20 秒一档。

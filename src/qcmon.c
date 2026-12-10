@@ -1457,6 +1457,8 @@ static int cool_node(char *out, size_t n)
 }
 
 /* 电池侧功率（W）。读不到返回 -1，调用方按 0 处理。 */
+static int cells_count(void);   /* 定义在文件后部 */
+
 static long cool_pwr_w(void)
 {
     long v = 0;
@@ -1465,7 +1467,14 @@ static long cool_pwr_w(void)
     if (i == 0) return -1;
     if (i < 0) i = -i;
     v = uv_norm(v);
-    return i * v / 1000000000000LL;
+    /* 双电芯机型的 voltage_now 报单芯、current_now 报串联电流，直接相乘只有实际一半。
+     * 电压已是整包口径（≥6V）就不再乘，避免重复。 */
+    long n = 1;
+    if (v < 6000000) {
+        int c = cells_count();
+        if (c >= 2) n = c;
+    }
+    return i * v / 1000000000000LL * n;
 }
 
 /* 把写下去的 0 还原成原值；没有备份就什么都不做。 */
@@ -2040,13 +2049,19 @@ static void chg_line(char *out, size_t n, char *sig, size_t sn)
     if (iusb > 0 && vusb > 0) snprintf(pins, sizeof pins, "%.1f", (double)iusb * (double)vusb / 1e12);
     if (ibat != -1 && vbat > 0) {
         long iabs = ibat < 0 ? -ibat : ibat;
-        snprintf(pbs, sizeof pbs, "%.1f", (double)iabs * (double)vbat / 1e12);
+        /* 双电芯：电压单芯口径，功率乘芯数（与 cool_pwr_w 同规则） */
+        long pn = 1;
+        if (vbat < 6000000) {
+            int c = cells_count();
+            if (c >= 2) pn = c;
+        }
+        snprintf(pbs, sizeof pbs, "%.1f", (double)iabs * (double)vbat * (double)pn / 1e12);
     }
     snprintf(out, n,
-             "vusb=%sV iusb=%sA imax=%sA vbat=%sV ibat=%s pin=%sW pb=%sW %ld%% %s cool=%ld vooc=%ld tech=%ld type=%s rtype=%s scr=%d cells=? status=%s",
+             "vusb=%sV iusb=%sA imax=%sA vbat=%sV ibat=%s pin=%sW pb=%sW %ld%% %s cool=%ld vooc=%ld tech=%ld type=%s rtype=%s scr=%d cells=%d status=%s",
              a, ibs, b2, b3, ib, pins, pbs,
              cap, tb,
-             cool, vooc, tech, type[0] ? type : "?", rtype[0] ? rtype : "?", g_screen_on, st);
+             cool, vooc, tech, type[0] ? type : "?", rtype[0] ? rtype : "?", g_screen_on, cells_count(), st);
     if (sig && sn) {
         /* 判重不看 vbat/ibat 瞬时值：bcc 电流会在两档间脉动（4.4V 电芯 ~60mΩ 内阻，
          * ±600mA 正好对应 ±40mV），按 100mV/200mA 分档照样每轮跨档，日志被灌成 3 秒一条。

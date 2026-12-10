@@ -250,7 +250,14 @@ sd_chg_line_fill() {
         pin=$(awk -v i="$iusb" -v v="$vusb" 'BEGIN{ printf "%.1f", (i<0?-i:i)*v/1e12 }' 2>/dev/null)
     fi
     if [ -n "$ibat" ] && [ -n "$vbat" ]; then
-        pb=$(awk -v i="$ibat" -v v="$vbat" 'BEGIN{ printf "%.1f", -i*v/1e12 }' 2>/dev/null)
+        # 双电芯：voltage_now 报单芯、current_now 报串联电流，直接相乘只有实际一半。
+        # 电压已是整包口径（≥6V）就不再乘，避免重复（与 sd_cool_pwr_v 同规则）。
+        pmult=1
+        case "$vbat" in
+            ''|*[!0-9]*) ;;
+            *) [ "$vbat" -lt 6000000 ] && [ "${cells:-1}" -ge 2 ] && pmult=$cells ;;
+        esac
+        pb=$(awk -v i="$ibat" -v v="$vbat" -v n="$pmult" 'BEGIN{ printf "%.1f", -i*v*n/1e12 }' 2>/dev/null)
     fi
     case "$pin" in ''|*[!0-9.]*) pin="?" ;; esac
     case "$pb"  in ''|*[!0-9.-]*) pb="?"  ;; esac
@@ -297,7 +304,7 @@ sd_chg_line_fill() {
         ibm=$((ibm / 1000))
         sd_power_median "$ibm" "$pwc" && ibm=$_sd_rv
         case "$ibm" in ''|*[!0-9]*) ibm=0 ;; esac
-        pwk=$(( ibm * vbat / 1000000000 ))
+        pwk=$(( ibm * vbat / 1000000000 * ${pmult:-1} ))
     fi
 
     usbk=-1
