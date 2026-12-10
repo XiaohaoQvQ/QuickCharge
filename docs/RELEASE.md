@@ -20,16 +20,17 @@
 | 项 | 规则 | 示例 |
 |---|---|---|
 | git tag | shell 仓带 `v` 前缀；C 仓不带 | `v3.2.44` / `3.3.18-c` |
-| **release 标题（name）** | **等于 tag 去掉 `v` 前缀；不要加 "Quick Charge" 前缀** | `3.2.44` / `3.3.18-c` |
+| **release 标题（name）** | **`Quick Charge v` + 版号**，两个仓库都是这个格式 | `Quick Charge v3.2.44` / `Quick Charge v3.3.18-c` |
 | release 说明 | 两仓各一份 `RELEASE.md`，首行 `# 版号` | `# 3.2.44` |
 
-反例（2026-12-10 之前的历史遗留，已全部改正）：
+反例：
 
 ```
-✗ Quick Charge v3.2.40     ← 带产品名前缀
-✗ V3.2.44                  ← 大写 V
-✗ v3.2.44                  ← release 标题不要带 v（tag 才带）
-✓ 3.2.44
+✗ 3.2.44                   ← 少了产品名前缀
+✗ V3.2.44 / v3.2.44        ← release 标题用大写 V 或直接以 v 开头
+✗ QuickCharge v3.2.44      ← 产品名是 Quick Charge，中间有空格
+✓ Quick Charge v3.2.44
+✓ Quick Charge v3.3.18-c
 ```
 
 ## 3. 一次发版的固定动作
@@ -42,7 +43,7 @@
 6. 打包：
    - shell 包：`META-INF action.sh customize.sh lib module.prop post-fs-data.sh service.sh uninstall.sh update.json webroot`，**不含 `bin/`**
    - C 包：同上（不含 `lib/`），**加 `bin/qcmon`（arm64 静态）**
-7. 建 release：`name` 用纯版号，上传 `zip` + `update.json` + `RELEASE.md`
+7. 建 release：`name` 用 `Quick Charge v<版号>`，上传 `zip` + `update.json` + `RELEASE.md`
 8. 验证四个通道 `200`：
    - `<repo>/releases/download/<tag>/<zip>`
    - `<repo>/releases/latest/download/update.json`
@@ -50,5 +51,5 @@
 
 ## 4. 历史整理记录
 
-- **2026-12-10**：两仓共 248 个历史 release 标题统一为纯版号
-  （shell 173 个、C 75 个）；`tag=QuickCharge` 这个非版号 tag 保持原样。
+- **2026-12-10**：两仓全部 release 标题统一为 `Quick Charge v<版号>`
+  （shell 179 个、C 79 个，C 仓按 `Quick Charge v3.3.18-c` 形式）。
