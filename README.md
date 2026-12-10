@@ -181,4 +181,5 @@ sh tests/preflight.sh --full --self
 
 设计细节见 [docs/TECH.md](docs/TECH.md)，ColorOS 降流链路见
 [docs/COLOROS-CHARGING.md](docs/COLOROS-CHARGING.md)。发版流程与版号/tag/release
-标题的对应关系见 [docs/RELEASE.md](docs/RELEASE.md)（版号、tag、release 标题必须一致）。
+标题的对应关系见 [docs/RELEASE.md](docs/RELEASE.md)（release 标题统一为
+`Quick Charge v<版号>`，两仓同发）。
