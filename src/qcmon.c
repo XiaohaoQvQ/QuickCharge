@@ -3554,12 +3554,21 @@ static int uf_next(int ma, int mv, int *out)
 {
     int tgt = g_c.ufcs_mv;
     int err = tgt - mv;
-    if (err <= 80 && err >= -80) { *out = ma; return 0; }
-    int raw = err / 2;
-    if (raw > 400) raw = 400;
-    if (raw < -800) raw = -800;
+    /* 端电压 = OCV + I×R，双芯串联 R 约 50mΩ：6A 时 IR 抬升能到 300mV。
+     * 所以「超目标」必须快降（-1mV 约 -10mA，单拍最多 -3000），慢降追不上电压上涨——
+     * 3.2.43 每拍只降几十 mA，5 分钟被顶到 4578mV 触发红线，撤票后 8W 锁死到拔线。 */
+    if (err <= 50 && err >= -50) { *out = ma; return 0; }
+    int raw;
+    if (err < 0) {
+        raw = err * 10;
+        if (raw < -3000) raw = -3000;
+    } else {
+        /* 升流保持温和：宁可慢一点，也别自己把电压顶上去 */
+        raw = err / 4;
+        if (raw > 200) raw = 200;
+    }
     raw += ma;
-    if (raw < 1000) raw = 1000;
+    if (raw < 800) raw = 800;
     if (raw > 6000) raw = 6000;
     *out = raw;
     return 0;
@@ -3681,6 +3690,22 @@ static int uf_engage(const char *p)
         }
     }
     g_uf_ma = orig;
+    /* 起点按当前端电压限幅：高电量插上直接 6A，IR 抬升会瞬间顶到红线，
+     * 15 秒一拍的 P 控制根本来不及降。越接近目标电压，起始电流越小。 */
+    {
+        int mv0 = 0;
+        if (uf_batt_mv(&mv0) == 0) {
+            int cap = 6000;
+            if (mv0 >= g_c.ufcs_mv) {
+                cap = 1200;
+            } else if (mv0 > g_c.ufcs_mv - 200) {
+                cap = (g_c.ufcs_mv - mv0) * 20;
+                if (cap < 1200) cap = 1200;
+            }
+            if (cap < g_uf_ma) g_uf_ma = cap;
+            if (g_uf_ma < 800) g_uf_ma = 800;
+        }
+    }
     snprintf(g_uf_proto, sizeof g_uf_proto, "%s", p);
     {
         char b[64];
@@ -3810,6 +3835,29 @@ static void uf_tick(void)
         }
         int mv;
         if (uf_batt_mv(&mv) < 0) return;
+        /* 逼近红线就别再指望 P 控制慢慢追：票值直接压到 1500，让 IR 抬升立刻消失。
+         * 真到硬线附近主动交还（带冷却、不写 ovp.hold），比 OVP 锁存到拔线温和。 */
+        {
+            int warn = g_c.ovp_mv;
+            if (warn < 4300 || warn > 4650) warn = OVP_WARN_DEF;
+            if (mv >= warn - 35) {
+                uf_release("端电压逼近红线");
+                uf_mark(g_uf_cool, 60);
+                return;
+            }
+            if (mv >= g_c.ufcs_mv + 120 && g_uf_ma > 1500) {
+                g_uf_ma = 1500;
+                if (uf_put(g_uf_ma) == 0) {
+                    char b[64];
+                    snprintf(b, sizeof b, "%s %d %d\n", p, g_uf_ma, mv);
+                    write_str(g_uf_state_f, b);
+                    log_msg("I", "charge", "UFCS 逼近红线：端电压 %dmV，票值压到 1500mA", mv);
+                    return;
+                }
+                uf_release("票值写不进");
+                return;
+            }
+        }
         /* 还在恒流段就守住票值：仲裁改小 force_val 会悄悄掉档 */
         if (mv < g_c.ufcs_mv - 80 && uf_read() == 0 && g_uf_val < g_uf_ma)
             uf_put(g_uf_ma);
