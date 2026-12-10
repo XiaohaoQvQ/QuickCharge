@@ -107,8 +107,20 @@ sd_do_status() {
         printf '阶梯解锁  关闭（系统按温度分档；unlock on 可解除）\n'
     fi
     if [ "$(sd_state_get cool_unlock 1)" = 1 ]; then
-        if [ -f "$SD_COOL_BAD" ]; then
-            printf '降流解锁  已开启 · 本机写着有反噬，本次开机已停手\n'
+        # cool.bad 是 `uptime|连续失败次数`：只有连续 3 次真失败才算停手，
+        # 上次开机留下的文件（uptime 超前）不算。
+        _cb=0
+        if [ -s "$SD_COOL_BAD" ]; then
+            _cbt=0
+            IFS='|' read -r _cbt _cb <"$SD_COOL_BAD" 2>/dev/null
+            case "$_cb" in ''|*[!0-9]*) _cb=0 ;; esac
+            case "$_cbt" in ''|*[!0-9]*) _cbt=0 ;; esac
+            _cnow=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
+            case "$_cnow" in ''|*[!0-9]*) _cnow=0 ;; esac
+            [ "$_cnow" -lt "$_cbt" ] && _cb=0
+        fi
+        if [ "$_cb" -ge 3 ]; then
+            printf '降流解锁  已开启 · 本机写着有反噬，本次开机已停手（连续 %s 次无效）\n' "$_cb"
         else
             printf '降流解锁  已开启（cool_down>0 时写 0，20 秒复查，没效果自动还原）\n'
         fi

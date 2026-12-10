@@ -84,7 +84,7 @@ echo "[3] 自动接管：检测到公有快充就写票，不需要开关"
 setup; mms_on ufcs
 chk "force_active 置 1" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/UFCS_CURR/force_active"')" "1"
 chk "lease 落盘" "$(run 'sd_uf_tick; test -f "$SD_RUN/ufcs.lease" && echo yes')" "yes"
-chk "lease 记了原始票值" "$(run 'sd_uf_tick; cat "$SD_RUN/ufcs.lease"')" "ufcs 1500"
+chk "lease 记了三字段（路径 原值 起点）" "$(run 'sd_uf_tick; cat "$SD_RUN/ufcs.lease"')" "ufcs 1500 1500"
 setup; mms_on pps
 chk "PPS 走 PPS 节点" "$(run 'sd_uf_tick; cat "$SD_VOTABLE/PPS_CURR/force_active"')" "1"
 setup; mms_on ufcs
@@ -196,6 +196,25 @@ chk "原票值写回" "$(run 'sd_uf_tick; sd_uf_tick
         printf "0\n" >"$SD_MMS/ufcs/data"; printf "1\n" >"$SD_MMS/vooc/data"
         sd_uf_tick; sd_uf_tick; sd_uf_tick; sd_uf_tick
         cat "$SD_VOTABLE/UFCS_CURR/force_val"')" "1500"
+
+# 交还后强制槽必须回到接管前的原值（通常是 0），不能留 effective 的残值：
+# 留了残值，下次接管读到 >=800 会把它当成系统额度，绕过「额度够就不接管」。
+setup; mms_on ufcs
+printf '0\n' >"$BASE/vot/UFCS_CURR/force_val"
+printf 'UFCS_CURR: effective=COOL_DOWN_VOTER type=Min v=1200\n' >"$BASE/vot/UFCS_CURR/status"
+run 'sd_uf_engage ufcs'
+chk "租约记「原值 起点」两段" "$(cat "$BASE/data/run/ufcs.lease" 2>/dev/null)" "ufcs 0 1200"
+printf '5400\n' >"$BASE/vot/UFCS_CURR/force_val"
+run 'sd_uf_release'
+chk "交还写回原值 0（不是 effective 1200）" "$(cat "$BASE/vot/UFCS_CURR/force_val")" "0"
+printf 'UFCS_CURR: effective=MAX_VOTER type=Min v=5000\n' >"$BASE/vot/UFCS_CURR/status"
+run 'sd_uf_engage ufcs'
+chk "交还后额度 5000 → 不再接管" "$([ -f "$BASE/data/run/ufcs.lease" ] && echo yes || echo no)" "no"
+
+# effective 解析：只认独立成字段的 v=NNNN，行尾带别的键不能读串
+setup; mms_on ufcs
+printf 'UFCS_CURR: effective=MAX_VOTER type=Min v=7300 extra=1\n' >"$BASE/vot/UFCS_CURR/status"
+chk "effective 行尾多字段仍读 7300" "$(run 'sd_uf_effective "$SD_VOTABLE/UFCS_CURR"; printf %s "$_sd_uf_eff"')" "7300"
 
 echo "[6] 控制律：比例步进与边界"
 chk "死区不动"             "$(run 'sd_uf_next 2000 4400; printf %s "$_sd_uf_next"')" "2000"

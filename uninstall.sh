@@ -67,8 +67,10 @@ done
 
 # 守护活着时 TERM 会走 trap 里的 sd_uf_release；守护已经死了（崩溃/被系统杀）
 # 就没人撤票了，force_active 会一直留在 1。这里兜一层，不依赖守护是否还活着。
-_up=""; _orig=""
-[ -s "$SD_RUN/ufcs.lease" ] && read -r _up _orig <"$SD_RUN/ufcs.lease" 2>/dev/null
+_up=""; _orig=""; _start=""
+[ -s "$SD_RUN/ufcs.lease" ] && read -r _up _orig _start <"$SD_RUN/ufcs.lease" 2>/dev/null
+# 租约三字段：路径、接管前真实值、起点。旧格式只有两字段，第二字段按原值用。
+case "$_start" in ''|*[!0-9]*) _start=$_orig ;; esac
 case "$_up" in ufcs) _vd=/proc/oplus-votable/UFCS_CURR ;; pps) _vd=/proc/oplus-votable/PPS_CURR ;; *) _vd="" ;; esac
 # 先读原值再关 active：关掉之后驱动可能把 force_val 归零，那时判不出节点量纲。
 _raw=""
