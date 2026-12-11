@@ -2178,7 +2178,14 @@ eq "$(t42 sh /opt/qc/action.sh batt 35 2>&1 | grep -c '电池 NTC 伪装')" \
 eq "$(t42 sh -c '. /opt/qc/lib/qc.sh
 sd_state_set temp_mode static
 sd_batt_sp_guard >/dev/null 2>&1; echo "$?"')" \
-   "0" "守护不因真实 47℃ 撤销电池伪装"
+   "1" "真实 47℃ ≥ 熔断线 40 → 撤销电池伪装"
+
+# 熔断线设 0 时恢复「不撤销」：给要极限速度的人留口子
+eq "$(t42 sh -c '. /opt/qc/lib/qc.sh
+sd_state_set temp_mode static
+sd_state_set batt_stop 0
+sd_batt_sp_guard >/dev/null 2>&1; echo "$?"')" \
+   "0" "熔断线 0 = 关闭，47℃ 也继续伪装"
 
 eq "$(t42 cat /sys/class/thermal/thermal_zone0/temp)" \
    "35000" "47℃ 下伪装保持 35℃"
@@ -2998,7 +3005,7 @@ case "$O" in
     *) ng "电池温区伪装没生效：$O" ;;
 esac
 
-# (4) 真值 43℃：没有上限，继续压（作者明确取消基于真值的撤手）
+# (4) 真值 43℃ ≥ 熔断线 40：撤销伪装交还原厂（硬件保护拉闸比主动降流更糟）
 printf '430\n' >"$_v61/ps/battery/temp"
 O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/ps" \
     SD_SPOOF_DIR="$_v61/sp" sh -c '
@@ -3008,8 +3015,8 @@ sd_charge_batt_spoof >/dev/null 2>&1
 sd_charge_batt_spoof
 printf "on=%s emul=%s" "${_sd_batt_sp_on:-0}" "$(cat "$1/z/batt/emul_temp" 2>/dev/null)"' _ "$_v61" 2>/dev/null)
 case "$O" in
-    on=1*) ok "电池真值 43℃ 仍继续伪装（无上限）" ;;
-    *) ng "高温被撤手了：$O" ;;
+    on=0*) ok "电池真值 43℃ ≥ 40 → 撤销伪装" ;;
+    *) ng "43℃ 应当撤销却没有：$O" ;;
 esac
 
 # (5) 本来就比目标凉：不许往上写（那等于加热）
@@ -3038,7 +3045,7 @@ O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d7" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/p
     SD_SPOOF_DIR="$_v61/sp" sh -c '
 . /opt/qc/lib/qc.sh
 sd_state_set shell_temp 30 >/dev/null 2>&1; sd_state_load
-printf "400\n" >"$1/ps/battery/temp"
+printf "360\n" >"$1/ps/battery/temp"
 sd_charge_batt_spoof >/dev/null 2>&1
 r1=$(test -f "$SD_RUN/batt.real" && echo keep || echo none)
 sd_spoof_batt_off >/dev/null 2>&1
@@ -3051,13 +3058,13 @@ O=$(SD_MODDIR=/opt/qc SD_DATA="$_v61/d8" SD_ZONE_GLOB="$_v61/z/*" SD_PS="$_v61/p
     SD_SPOOF_DIR="$_v61/sp" sh -c '
 . /opt/qc/lib/qc.sh
 sd_state_set shell_temp 30 >/dev/null 2>&1; sd_state_load
-printf "400\n" >"$1/ps/battery/temp"
+printf "360\n" >"$1/ps/battery/temp"
 sd_charge_batt_spoof >/dev/null 2>&1
 sd_read_real; a=$_sd_rr_real
-printf "410\n" >"$1/ps/battery/temp"
+printf "370\n" >"$1/ps/battery/temp"
 sd_read_real; b=$_sd_rr_real
 printf "%s %s %s" "$a" "$b" "${_sd_rr_src:-}"' _ "$_v61" 2>/dev/null)
-eq "$O" "40 41 live" "电池伪装中面板真实温度 = 电量计实时值"
+eq "$O" "36 37 live" "电池伪装中面板真实温度 = 电量计实时值"
 
 # (9) normal_current_now 是读数语义：bcc_max 存在时不该抢 FCC 写入口
 mkdir -p "$_v61/oc9"

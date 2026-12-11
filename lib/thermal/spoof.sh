@@ -256,7 +256,7 @@ sd_spoof_batt_off() {
 }
 
 sd_batt_sp_guard() {
-    local want
+    local want _bs
     # charge 模式由 sd_charge_tick 自己管电池温区（目标 = min(壳温, 34)）。
     # 注意：3.2.30 起按使用者要求取消了所有基于真实温度的自动撤销，
     # 这里不做熔断，高温保护只剩充电 IC 的硬件层。
@@ -271,10 +271,19 @@ sd_batt_sp_guard() {
     [ "$want" -ge 20 ] && [ "$want" -le 45 ] || { sd_spoof_batt_off; return 1; }
     [ "${_st_temp_mode:-}" = off ] && { sd_spoof_batt_off; return 0; }
 
-    # 不看真实温度：开着就一直伪装，满速优先。
-    # 作者明确要求不做任何基于真值的自动撤销——伪装到什么温度、什么时候关，
-    # 都由使用者自己决定。代价是真实 45℃ 以上继续压 30℃ 时，系统不会主动降流，
-    # 由电池/充电器的硬件保护兜底（可能表现为功率反复拉闸）。
+    # 真实温度到线就撤销：伪装把系统看到的电池温度压低，系统就不主动降流，
+    # 最后只能由充电 IC / 电池保护板硬件拉闸——功率从 60W+ 掉到 30-40W 且不会自己恢复。
+    # 实测 RMX5200：真实 41℃、伪装 30℃ 时只有 38W；撤掉伪装后回到 50-65W。
+    # 阈值可调：`batt stop 0` = 不熔断（要极限速度、自己承担硬件拉闸），默认 40。
+    _bs=$(sd_state_int batt_stop 40 0 50)
+    if [ "$_bs" -gt 0 ] && sd_batt_temp_v && [ "$_sd_rv" -ge "$_bs" ]; then
+        if [ "${_sd_batt_sp_on:-0}" = 1 ]; then
+            sd_spoof_batt_off
+            sd_warn thermal "电池真实 ${_sd_rv}℃ ≥ ${_bs}℃，撤销电池温区伪装（交还原厂，避免硬件拉闸）"
+        fi
+        return 1
+    fi
+
     [ "$want" = "$_sd_batt_sp_last" ] && [ "${_sd_batt_sp_on:-0}" = 1 ] && return 0
     if sd_spoof_apply batt "$want" >/dev/null 2>&1; then
         _sd_batt_sp_last=$want
