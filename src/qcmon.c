@@ -627,6 +627,8 @@ static int batt_status(char *out, size_t n)
 }
 
 /* 与 sd_batt_temp_v 一致：四个 temp 节点，再退到 uevent 的 TEMP= */
+static int pick_batt_zone(int *zi);   /* 定义在本文件后部 */
+
 static int batt_temp_ps(void)
 {
     char b[128], p[MAXPATH + 96];
@@ -647,6 +649,15 @@ static int batt_temp_ps(void)
             }
         }
         fclose(f);
+    }
+    /* MTK 机型（mt6991 的 PKB110）power_supply 下没有温度节点，只有热区里有。
+     * 退到电池类温区，否则电池温区伪装整个失效。 */
+    {
+        int zi = -1;
+        if (pick_batt_zone(&zi) == 0) {
+            int v = zone_temp(&g_z[zi]);
+            if (v >= 10 && v <= 120) return v;
+        }
     }
     return -1000;
 }/* ------------------------------------------------------------------ 哨兵 */
