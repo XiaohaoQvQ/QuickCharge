@@ -19,7 +19,8 @@ Quick Charge (QC) 控制入口。
   shell <℃|off>                等同 temp static
   core <off|20-100>            CPU/GPU/DDR 固定伪装
   noncore <off|20-100>         其它温区固定伪装（电池 NTC 要单独用 batt 开）
-  batt <off|20-45>             电池 NTC 伪装（默认关；开着就一直伪装）
+  batt <off|20-45>             电池 NTC 伪装（默认关）
+  batt stop <0|36-50>          真实电池温度到线就自动撤销伪装（默认 40，0 = 不熔断）
   base <20-33>                 伪装温度（只改数值，不切换模式，供 WebUI 用）
   restart                      重启守护进程（改完参数后强制立即生效）
   hz <60-185|off> [soft|hard]  设置刷新率；hard 额外锁定内容帧率匹配
@@ -435,9 +436,14 @@ sd_set_batt() {
     sd_state_set batt_spoof "$v"
     if sd_spoof_apply batt "$v" >/dev/null 2>&1; then
         sd_info cmd "电池 NTC 伪装 → ${v}℃（真实 ${real}℃）"
-        echo "电池 NTC 伪装 -> ${v}℃（真实 ${real}℃；不按温度撤销）"
+        _bs=$(sd_state_int batt_stop 40 0 50)
+        if [ "$_bs" -eq 0 ]; then
+            echo "电池 NTC 伪装 -> ${v}℃（真实 ${real}℃；熔断已关，不会自动撤销）"
+        else
+            echo "电池 NTC 伪装 -> ${v}℃（真实 ${real}℃；真实到 ${_bs}℃ 会自动撤销）"
+        fi
         echo "  注意：系统读到的电池温度被钉在 ${v}℃，与真实 ${real}℃ 不一致；"
-        echo "        按温区判档的策略会据此重新算电流，功率可能跟着抖。"
+        echo "        伪装压太低会让系统不降流，最后由硬件保护拉闸（功率掉到 30-40W）。"
         _sd_batt_rebuild_overrides
     else
         echo "电池伪装写入失败：本机电池温区没有可挂载的 temp 节点"
@@ -592,7 +598,18 @@ case "$1" in
              echo ;;
     snap)    sd_chg_snapshot 1; echo "已写入日志：$(sd_chg_line)" ;;
     pscale)  shift; sd_set_pscale "${1:-100}" ;;
-    batt)     shift; sd_set_batt "${1:-off}" ;;
+    batt)     shift
+              case "${1:-}" in
+                  stop) shift
+                        sd_state_set batt_stop "${1:-40}"
+                        _bs=$(sd_state_int batt_stop 40 0 50)
+                        if [ "$_bs" -eq 0 ]; then
+                            echo "电池伪装熔断 -> 关闭（真实温度再高也不撤销，硬件保护可能拉闸）"
+                        else
+                            echo "电池伪装熔断 -> ${_bs}℃（真实电池到这条线就撤销伪装、交还原厂）"
+                        fi ;;
+                  *) sd_set_batt "${1:-off}" ;;
+              esac ;;
     unlock)  shift
              case "${1:-}" in
                  on|1)

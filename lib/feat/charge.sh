@@ -20,6 +20,18 @@ sd_charge_batt_spoof() {
     [ "$base" -lt "$tgt" ] && tgt=$base
     _sd_batt_sp_real=$real
 
+    # 真实温度到线就撤销（同 sd_batt_sp_guard）：伪装压低温度会让系统不降流，
+    # 最后由硬件保护拉闸，功率掉到 30-40W 且不恢复。实测 RMX5200 41℃ 时 38W，
+    # 撤掉伪装后 50-65W。`batt stop 0` 可关闭，默认 40。
+    _bs=$(sd_state_int batt_stop 40 0 50)
+    if [ "$_bs" -gt 0 ] && [ "$real" -ge "$_bs" ]; then
+        if [ "${_sd_batt_sp_on:-0}" = 1 ]; then
+            sd_spoof_batt_off
+            sd_warn charge "电池真实 ${real}℃ ≥ ${_bs}℃，撤销电池温区伪装（交还原厂，避免硬件拉闸）"
+        fi
+        return 0
+    fi
+
     # 本来就比目标凉：不需要压，也别把值往上写（那会变成「加热」）。
     if [ "$real" -le "$tgt" ]; then
         [ "${_sd_batt_sp_on:-0}" = 1 ] && sd_spoof_batt_off

@@ -59,6 +59,7 @@ typedef struct {
     int core_temp;
     int noncore_temp;
     int batt_spoof;      /* 0=off */
+    int batt_stop;       /* 真实电池到这条线撤销伪装；0=关闭 */
     int tick;
     int chg_unlock;       /* 1=压 0 解除 HAL 阶梯限流 */
     int cool_unlock;      /* 1=亮屏降流时写 cool_down=0（带复查） */
@@ -328,6 +329,7 @@ static void conf_defaults(void)
     g_c.ufcs_t = 42;
     g_c.ovp_guard = 1;
     g_c.ovp_mv = 4575;
+    g_c.batt_stop = 40;    /* 真实电池到 40℃ 撤销伪装；0 关闭 */
     /* 默认事件级：0 只留 E，日志面板会空得没法排查 */
     g_c.log_level = 2;
 }
@@ -367,6 +369,10 @@ static void conf_load(void)
         else if (!strcmp(k, "core_temp")) g_c.core_temp = parse_i(v, 0);
         else if (!strcmp(k, "noncore_temp")) g_c.noncore_temp = parse_i(v, 0);
         else if (!strcmp(k, "batt_spoof")) g_c.batt_spoof = parse_i(v, 0);
+        else if (!strcmp(k, "batt_stop")) {
+            int n = parse_i(v, 40);
+            g_c.batt_stop = (n == 0 || (n >= 36 && n <= 50)) ? n : 40;
+        }
         else if (!strcmp(k, "tick")) g_c.tick = parse_i(v, 15);
         else if (!strcmp(k, "chg_unlock")) g_c.chg_unlock = parse_i(v, 0);
         else if (!strcmp(k, "cool_unlock")) g_c.cool_unlock = parse_i(v, 1);
@@ -2239,7 +2245,22 @@ static void batt_sp_guard(void)
     if (want < 20 || want > 45) { batt_sp_off(); return; }
     if (!strcmp(g_c.temp_mode, "off")) { batt_sp_off(); return; }
 
-    /* 不看真实温度：开着就一直伪装，满速优先 */
+    /* 真实温度到线就撤销：伪装压低温度会让系统不降流，最后由硬件保护拉闸，
+     * 功率掉到 30-40W 且不自己恢复。实测 RMX5200 41℃ 时 38W，撤掉后 50-65W。
+     * g_c.batt_stop = 0 关闭，默认 40。 */
+    if (g_c.batt_stop > 0) {
+        int real = batt_temp_ps();
+        if (real >= 0 && real >= g_c.batt_stop) {
+            if (g_batt_sp_on) {
+                batt_sp_off();
+                log_msg("W", "thermal",
+                        "电池真实 %d℃ ≥ %d℃，撤销电池温区伪装（交还原厂，避免硬件拉闸）",
+                        real, g_c.batt_stop);
+            }
+            return;
+        }
+    }
+
     if (want == g_batt_sp_last && g_batt_sp_on) return;
     if (spoof_apply(SC_BATT, want, 1) == 0) {
         g_batt_sp_last = want;
@@ -2274,6 +2295,17 @@ static void charge_batt_spoof(int shell_out)
 
     int tgt = shell_out < BATT_SPOOF_MAX ? shell_out : BATT_SPOOF_MAX;
     if (tgt < 20) tgt = 20;
+
+    /* 真实温度到线就撤销（同 batt_sp_guard） */
+    if (g_c.batt_stop > 0 && real >= g_c.batt_stop) {
+        if (g_batt_sp_on) {
+            batt_sp_off();
+            log_msg("W", "thermal",
+                    "电池真实 %d℃ ≥ %d℃，撤销电池温区伪装（交还原厂，避免硬件拉闸）",
+                    real, g_c.batt_stop);
+        }
+        return;
+    }
 
     /* 本来就比目标凉：不压，也别把值往上写（那会变成加热） */
     if (real <= tgt) {
