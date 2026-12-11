@@ -84,7 +84,7 @@ _sd_up() {
 }
 
 sd_pwr_cause() {
-    local cool="${1:-}" mode
+    local cool="${1:-}" mode _bt
     _sd_pwr_cause=""
     mode=$(sd_state_get temp_mode off)
     case "$mode" in off|'') _sd_pwr_cause=spoof_off; return 0 ;; esac
@@ -299,13 +299,15 @@ sd_cool_tick() {
         case "$_sd_pwr_cause" in
             thermal)
                 # 壳温压住了还在降流：把另一个可能的触发源摆到明面上。
-                sd_info charge "壳温已压住，降流来源不在壳温：电池温度 ${_sd_batt_sp_real:-?}℃（电池温区伪装=${_sd_batt_sp_last:-off}）" ;;
+                _bt="?"
+                sd_batt_temp_v && _bt=$_sd_rv
+                sd_info charge "壳温已压住，降流来源不在壳温：电池温度 ${_bt}℃（电池温区伪装=${_sd_batt_sp_last:-off}）" ;;
             spoof_failed)
                 sd_warn charge "壳温没压住，降流是它触发的：target=$(sd_state_get shell_temp 30)℃ 实测=${_sd_sh_st_max:-?}℃ reason=${_sd_sh_st_why:-?}" ;;
             low_power)
                 sd_warn charge "cool_down=1 = ColorOS 的「仅 10W 充电」开关被打开，与温度无关；关掉它才会恢复" ;;
             odd)
-                sd_info charge "cool_down=${cur} 但电池电流仍很大，未见限流；本机该节点语义与预期不同，不介入" ;;
+                sd_info charge "cool_down=${cur} 但电池电流仍 ≥2.5A，按设计不介入（避免把正常充电误判成降流）" ;;
         esac
     fi
 

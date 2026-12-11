@@ -354,17 +354,11 @@ sd_batt_temp_v() {
             esac
         done <"$p"
     done
-    # MTK 机型（如 mt6991 的 PKB110）power_supply 下根本没有 temp/uevent 温度，
-    # 只有热区里能找到电池温区。退到电池类哨兵温区读——读不到温度的后果不只是
-    # 日志里一个「?」：电池温区伪装会整个失效（不知道该不该压、压到多少），
-    # 系统继续按真实电池温度设 cool_down，功率一路被压。
-    # 只认 battery 类：拿不到电池温区时宁可返回失败，也不要用主板温度冒充。
-    if sd_pick_sentinel_v; then
-        sd_zone_class "${_sd_sent_type:-}"
-        if [ "$_sd_zc" = battery ] && sd_sentinel_temp_v "$_sd_rv"; then
-            [ "$_sd_rv" -ge 10 ] && [ "$_sd_rv" -le 120 ] && return 0
-        fi
-    fi
+    # 不要退到热区去读：电池温区伪装就是把假值挂到热区 temp 上，退过去会读到自己
+    # 写进去的 30℃，于是「看起来不用压」→ 卸载 → 下一拍又读到真实值 → 再挂，
+    # 每两拍反复挂载卸载，系统看到的电池温度也在一半时间失真。
+    # 3.2.47 曾加过这个兜底，3.2.48 撤掉：实测 PKB110（mt6991）的 power_supply
+    # 电池温度是可读的（日志里 batt=33 就是这里返回的），前提本身不成立。
     return 1
 }
 
