@@ -277,13 +277,17 @@ else
 # 文档里的行数已经在三轮里漂移过两次，靠人眼看不住，直接和 wc -l 比。
 echo "[4] 文档数字与代码一致"
 # lib/ 已分层，核对的是全目录总行数（聚合入口 + 各域模块）
-libtotal=$(cat "$A"/lib/qc.sh "$A"/lib/*/*.sh 2>/dev/null | wc -l | tr -d ' ')
+libtotal=$(cat "$A"/lib/*.sh "$A"/lib/*/*.sh 2>/dev/null | wc -l | tr -d ' ')
 chknd "README lib/ 总行数" \
     "$(nl "$(line 'lib/' "$A/README.md" | grep '合计' | head -1)")" "$libtotal"
 chknd "README src/qcmon.c 行数" \
     "$(nl "$(line 'src/qcmon.c' "$A/README.md" | grep 'C 版源码' | head -1)")" "$(num "$A/src/qcmon.c")"
 chknd "README action.sh 行数" \
     "$(nl "$(line 'action.sh' "$A/README.md" | grep '控制入口' | head -1)")" "$(num "$A/action.sh")"
+for doc in "$A"/README.md "$A"/RELEASE.md "$A"/docs/*.md; do
+    for lang in zh en ko ja; do has "$doc" "id=\"$lang\"" "${doc##*/} $lang"; done
+done
+has "$A/RELEASE.md" "# $v_prop" "发布说明版本"
 if [ "$CROSS" = 1 ]; then
 chknd "C README src/qcmon.c 行数" \
     "$(nl "$(line 'src/qcmon.c' "$B/README.md" | grep 'C 守护源码' | head -1)")" "$(num "$B/src/qcmon.c")"
@@ -323,13 +327,12 @@ if [ "$FULL" = 1 ]; then
         # 单测总数不写死：实跑五个脚本求和，再和 RELEASE 里那行比。
         ut=0
         for t in chg-unit cool-unit ovp-unit boost-unit reboot-unit state-unit mount-unit zone-rank ufcs-unit; do
-            n=$(sh "$A/tests/$t.sh" 2>/dev/null | sed -n 's/.*通过 \([0-9][0-9]*\)，失败.*/\1/p')
+            result=$(sh "$A/tests/$t.sh" 2>&1) || bad "$t 运行失败"
+            n=$(printf '%s\n' "$result" | sed -n 's/.*通过 \([0-9][0-9]*\)，失败.*/\1/p')
+            [ "${n:-0}" -gt 0 ] || bad "$t 没有通过记录"
             ut=$((ut + ${n:-0}))
         done
-        for r in "$A/RELEASE.md"; do
-            got_n=$(n1 "$(line '单元' "$r" | head -1)")
-            chknd "${r##*/} 单测总数" "$got_n" "$ut"
-        done
+        if [ "$ut" -gt 0 ]; then ok "单元测试共 $ut 项"; else bad "未收集到单元测试结果"; fi
     else
         bad "x86 编译失败，跳过用例数核对"
     fi

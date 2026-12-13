@@ -51,6 +51,16 @@ SD_MTK_CMD="${SD_MTK_CMD:-/proc/mtk_battery_cmd}"
 SD_VOTABLE="${SD_VOTABLE:-/proc/oplus-votable}"
 SD_MMS="${SD_MMS:-/sys/class/oplus_mms}"
 
+_sd_ps_nodes="battery mtk-battery mtk-gauge bms"
+if [ "${_qc_read_power:-0}" = 1 ] && [ "${1:-}" = power ]; then
+    [ -d "$SD_RUN" ] || mkdir -p "$SD_RUN"
+    _sd_lv=0; _sd_rot=0; _sd_st_loaded=0
+    for _qc_m in core/util.sh core/log.sh core/state.sh power.sh; do
+        . "$QC_LIBDIR/lib/$_qc_m"
+    done
+    unset _qc_m
+    return 0
+fi
 SD_OVERRIDES="$MODDIR/files"
 if mkdir -p "$SD_OVERRIDES/.wtest" 2>/dev/null; then
     rmdir "$SD_OVERRIDES/.wtest" 2>/dev/null
@@ -67,7 +77,7 @@ done
 _sd_lv=0
 _sd_rot=0
 
-for _qc_m in core/util.sh core/log.sh core/state.sh plat/probe.sh plat/zones.sh \
+for _qc_m in core/util.sh core/log.sh core/state.sh power.sh plat/probe.sh plat/zones.sh \
              plat/shell.sh thermal/spoof.sh cfg/transform.sh cfg/mount.sh daemon/ctl.sh \
              feat/scr.sh feat/hz.sh feat/charge.sh feat/ufcs.sh ui/report.sh; do
     . "$QC_LIBDIR/lib/$_qc_m"

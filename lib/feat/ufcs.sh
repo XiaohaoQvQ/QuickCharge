@@ -21,7 +21,7 @@ _sd_uf_d=""
 _sd_uf_u=""
 
 # 参数：auto=0 手动停用；mv 目标电压；t 熔断温度
-sd_uf_auto()  { [ "$(sd_state_get ufcs_auto 1)" = 0 ] && return 1; return 0; }
+sd_uf_auto()  { [ "${_st_ufcs_auto:-1}" = 0 ] && return 1; return 0; }
 sd_uf_mv()    { sd_state_int ufcs_mv 4400 4000 4600; }
 # 提流熔断温度：默认 46℃，0 = 不设温度墙，36~100 才是熔断线。
 # 3.2.30 起整机没有温度上限，这是唯一一条「UFCS/PPS 专用」的保护线；
@@ -29,7 +29,7 @@ sd_uf_mv()    { sd_state_int ufcs_mv 4400 4000 4600; }
 # 1~35 不是有效线（比人体还低），按默认 46 处理。
 sd_uf_tmax() {
     local t
-    t=$(sd_state_int ufcs_t 46 0 100)
+    _sd_clamp "${_st_ufcs_t:-46}" 0 100 46; t=$_sd_rv
     if [ "$t" -eq 0 ] || [ "$t" -ge 36 ]; then printf '%s' "$t"; else printf '46'; fi
 }
 
@@ -416,7 +416,7 @@ sd_uf_tick() {
         sd_uf_batt_mv || return 0
         # 逼近红线就别再指望 P 控制慢慢追：票值直接压到 1500，让 IR 抬升立刻消失。
         # 真到硬线附近主动交还（带冷却、不写 ovp.hold），比 OVP 锁存到拔线温和得多。
-        _sd_uf_warn=$(sd_state_int ovp_mv 4575 4300 4650)
+        _sd_clamp "${_st_ovp_mv:-4575}" 4300 4650 4575; _sd_uf_warn=$_sd_rv
         if [ "$_sd_uf_mv" -ge $((_sd_uf_warn - 35)) ]; then
             sd_uf_release "端电压 ${_sd_uf_mv}mV 逼近红线"
             sd_uf_cool 60
@@ -479,7 +479,7 @@ sd_uf_line() {
         printf '%s 接管中 %smA' "${p:-?}" "$ma"
         return 0
     fi
-    [ "$(sd_state_get ufcs_auto 1)" = 0 ] && { printf '已停用（action.sh ufcs on 可恢复）'; return 0; }
+    [ "${_st_ufcs_auto:-1}" = 0 ] && { printf '已停用（action.sh ufcs on 可恢复）'; return 0; }
     [ -f "$SD_UF_HOLD" ] && { printf '本机节点不可写'; return 0; }
     printf '待协议'
 }

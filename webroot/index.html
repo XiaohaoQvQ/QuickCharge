@@ -6,28 +6,74 @@
 <meta name="color-scheme" content="dark light">
 <title>Quick Charge</title>
 <style>
+  /* 主题：默认暗色；未显式设置 data-theme 时跟随系统，显式设置后压过系统 */
   :root{
     --bg:#0f1115; --card:#171a21; --line:#232833; --fg:#e8ecf3; --dim:#8b95a8;
     --accent:#ff6b35; --accent-2:#ffab73; --ok:#3ddc84; --warn:#ffb020; --err:#ff5c5c;
-    --r:16px;
+    --r:24px; --r-in:11px; color-scheme:dark;
+    --track:rgba(255,255,255,.16);
+    --bg-mask:rgba(4,5,8,.30); --card-a:rgba(23,26,33,.74);
+    --pop-bg:rgba(32,34,41,.62);
+    --dock-bg:rgba(23,26,33,.40); --dock-sh:0 0 10px rgba(0,0,0,.20);
+    --pill-bg:rgba(255,255,255,.10); --pill-ring:rgba(255,255,255,.06);
+    --pill-press:rgba(255,255,255,.16);
   }
   @media (prefers-color-scheme: light){
-    :root{ --bg:#f5f6f8; --card:#fff; --line:#e3e6ec; --fg:#15181e; --dim:#6b7280; }
+    :root:not([data-theme]){
+      --bg:#f5f6f8; --card:#fff; --line:#e3e6ec; --fg:#15181e; --dim:#6b7280;
+      color-scheme:light;
+      --r:24px; --r-in:11px;
+      --track:rgba(0,0,0,.12);
+      --bg-mask:rgba(246,247,250,.40); --card-a:rgba(255,255,255,.80);
+      --pop-bg:rgba(255,255,255,.66);
+      --bg-mask:rgba(246,247,250,.40); --card-a:rgba(255,255,255,.80);
+    --pop-bg:rgba(255,255,255,.66);
+    --dock-bg:rgba(255,255,255,.40); --dock-sh:0 0 10px rgba(0,0,0,.10);
+      --pill-bg:rgba(0,0,0,.10); --pill-ring:rgba(0,0,0,.04);
+      --pill-press:rgba(0,0,0,.15);
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#f5f6f8; --card:#fff; --line:#e3e6ec; --fg:#15181e; --dim:#6b7280;
+    color-scheme:light;
+    --r:24px; --r-in:11px;
+    --track:rgba(0,0,0,.12);
+    --bg-mask:rgba(246,247,250,.40); --card-a:rgba(255,255,255,.80);
+    --pop-bg:rgba(255,255,255,.66);
+    --dock-bg:rgba(255,255,255,.40); --dock-sh:0 0 10px rgba(0,0,0,.10);
+    --pill-bg:rgba(0,0,0,.10); --pill-ring:rgba(0,0,0,.04);
+    --pill-press:rgba(0,0,0,.15);
+  }
+  :root[data-theme="dark"]{
+    --bg:#0f1115; --card:#171a21; --line:#232833; --fg:#e8ecf3; --dim:#8b95a8;
+    color-scheme:dark;
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;overscroll-behavior:none}
   body{
-    margin:0 auto;
-    padding:16px 14px calc(28px + env(safe-area-inset-bottom));
-    background:var(--bg);color:var(--fg);
+    margin:0;background:var(--bg);color:var(--fg);
     font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC",sans-serif;
-    max-width:560px;
   }
-  header{display:flex;align-items:baseline;gap:8px;margin:4px 0 16px}
+  /* 滚动放进独立容器：根滚动在 Android WebView 里带系统 overscroll 拉伸，
+     顶部继续下拉 / 底部继续上推会把整页拽变形。容器滚动 + contain 把回弹
+     挡在边界内，根不产生 overscroll，页面就不会跟着糊。 */
+  .vp{
+    position:absolute;left:0;right:0;top:0;bottom:0;z-index:1;
+    max-width:560px;margin:0 auto;
+    overflow-y:scroll;overflow-x:hidden;
+    overscroll-behavior:contain;
+    -webkit-overflow-scrolling:touch;
+    padding:14px 12px calc(100px + env(safe-area-inset-bottom));
+  }
+  /* 滚动条不占宽：切页时内容高度变化，滚动条一出一进会把整页左右推一下 */
+  .vp::-webkit-scrollbar{width:0;height:0}
+  .vp.lock{overflow:hidden}
+  header{display:flex;align-items:baseline;gap:8px;margin:2px 0 12px}
   header h1{font-size:20px;margin:0;letter-spacing:.2px}
   header .ver{font-size:12px;color:var(--dim)}
   .dot{width:7px;height:7px;border-radius:50%;background:var(--dim);margin-left:auto;align-self:center}
   .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:12px;margin-bottom:12px}
   .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;text-align:center}
   .grid>div{min-width:0}
   .grid .k{font-size:11px;color:var(--dim);margin-bottom:3px}
@@ -36,13 +82,26 @@
   .sum{margin-top:11px;padding-top:10px;border-top:1px solid var(--line);
        font-size:12px;color:var(--dim);line-height:1.55}
   .sum b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
-  h2{font-size:13px;color:var(--dim);font-weight:600;margin:0 0 10px;letter-spacing:.3px}
+  h2{font-size:12.5px;color:var(--dim);font-weight:600;margin:0 0 8px;letter-spacing:.3px}
   .row{display:flex;align-items:center;justify-content:space-between;margin:14px 0 6px}
   .row:first-of-type{margin-top:4px}
   .row label{font-size:14px}
   .row .val{font-size:14px;font-weight:600;color:var(--accent-2);font-variant-numeric:tabular-nums}
-  input[type=range]{width:100%;margin:0;accent-color:var(--accent);height:28px;background:transparent}
-  .rw{position:relative;padding:4px 0;border-radius:10px;
+  /* 自定义滑块：系统默认轨道在浅色下是一条纯黑杠，太扎眼 */
+  input[type=range]{
+    -webkit-appearance:none;appearance:none;
+    width:100%;margin:0;height:28px;background:transparent;
+  }
+  input[type=range]::-webkit-slider-runnable-track{
+    height:6px;border-radius:3px;background:var(--track);
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none;width:22px;height:22px;margin-top:-8px;
+    border:0;border-radius:50%;background:var(--accent);
+    box-shadow:0 1px 4px rgba(0,0,0,.28);
+  }
+  input[type=range]:disabled{opacity:.45}
+  .rw{position:relative;padding:4px 0;
       -webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
   .rw input[type=range]{pointer-events:none}
   .rw .hitz{position:absolute;left:0;right:0;top:0;bottom:0;z-index:2;touch-action:pan-y}
@@ -58,13 +117,16 @@
   .ticks span:nth-child(6){left:100%}
   .ticks .on{color:var(--accent-2);font-weight:600}
   .ticks .na{opacity:.38}
-  .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:6px}
-  .seg4{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}
-  .seg button,.seg4 button{
-    padding:11px 0;border-radius:11px;border:1px solid var(--line);background:transparent;
+  /* 分段贴合组（Miuix Segment）：容器 1px 边 + 2px 内衬，段圆角 8 =
+     11 − 1 − 2，与容器圆弧同心；段间无 gap，靠容器细缝分隔 */
+  .seg{display:grid;grid-template-columns:repeat(3,1fr);gap:0;margin-top:6px;
+    padding:2px;border:1px solid var(--line);border-radius:var(--r-in);
+    background:rgba(127,127,127,.06)}
+  .seg button{
+    padding:10px 0;border-radius:8px;border:0;background:transparent;
     color:var(--dim);font-size:14px;font-weight:600
   }
-  .seg button.on,.seg4 button.on{background:rgba(255,107,53,.14);border-color:var(--accent);color:var(--accent)}
+  .seg button.on{background:rgba(255,107,53,.14);color:var(--accent)}
   .tag{float:right;font-size:10px;font-weight:400;color:var(--dim);border:1px solid var(--line);
     border-radius:6px;padding:1px 6px;letter-spacing:0}
   .pwr{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:center;margin:2px 0 8px}
@@ -76,10 +138,12 @@
   .switch input{width:18px;height:18px;accent-color:var(--accent)}
   /* 纯文字提示走 block：flex 容器里的长中文串不收缩，会顶出卡片右边 */
   #shellHint,#battSpHint,#thermalHint,#coreHint,#hzHint{display:block;line-height:1.55}
-  .acts{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:4px}
+  .acts{display:grid;grid-template-columns:repeat(2,1fr);gap:0;margin-top:4px;
+    padding:2px;border:1px solid var(--line);border-radius:var(--r-in);
+    background:rgba(127,127,127,.06)}
   .acts.acts3{grid-template-columns:repeat(3,1fr)}
   .acts button{
-    padding:12px 0;border-radius:12px;border:1px solid var(--line);background:transparent;
+    padding:11px 0;border-radius:8px;border:0;background:transparent;
     color:var(--fg);font-size:13px;font-weight:600
   }
   .acts button:active{background:var(--line)}
@@ -91,43 +155,42 @@
     animation:sp .7s linear infinite;vertical-align:-1px}
   .acts button.on{background:rgba(255,107,53,.14);border-color:var(--accent);color:var(--accent)}
   @keyframes sp{to{transform:rotate(360deg)}}
-  .bigbtn{display:block;width:100%;margin-top:24px;padding:16px 10px;border-radius:14px;
+  .bigbtn{display:block;width:100%;margin-top:16px;padding:14px 10px;border-radius:var(--r-in);
     border:1px solid var(--line);background:transparent;color:var(--fg);
     font-size:15px;font-weight:700;letter-spacing:.4px;line-height:1.3}
   .bigbtn:active{background:var(--line)}
   .bigbtn.on{background:rgba(255,107,53,.14);border-color:var(--accent);color:var(--accent)}
-  footer{margin-top:18px;text-align:center;font-size:12px;color:var(--dim);line-height:1.9}
+  footer{margin-top:16px;text-align:center;font-size:12px;color:var(--dim);line-height:1.9}
   footer a,footer .lnk{color:var(--accent-2);text-decoration:none}
   footer .lnk{cursor:pointer}
   footer .lnk:active{opacity:.55}
-  footer .lk{color:var(--accent-2);text-decoration:underline}
-  footer .lic{margin-top:2px;font-size:11px;opacity:.75}
+  /* 提示放顶部：底部有悬浮胶囊，原来 bottom:36px 正好被压住 */
   #toast{
-    position:fixed;left:50%;bottom:36px;transform:translate(-50%,20px);
-    background:#000d;color:#fff;padding:10px 16px;border-radius:12px;font-size:13px;
-    opacity:0;pointer-events:none;transition:.22s;max-width:86vw;text-align:center;z-index:9
+    position:fixed;left:50%;top:calc(52px + env(safe-area-inset-top));
+    transform:translate(-50%,-16px);
+    background:#000d;color:#fff;padding:10px 16px;border-radius:16px;font-size:13px;
+    opacity:0;pointer-events:none;transition:.22s;max-width:86vw;text-align:center;z-index:70
   }
   #toast.show{opacity:1;transform:translate(-50%,0)}
   #toast.bad{background:#7a1d1dee}
   .banner{display:none;background:rgba(255,92,92,.12);border:1px solid var(--err);color:var(--err);
-    border-radius:12px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.6;word-break:break-all}
+    border-radius:16px;padding:10px 12px;font-size:13px;margin-bottom:12px;line-height:1.6;word-break:break-all}
   .banner.info{background:rgba(127,127,127,.10);border-color:var(--line);color:var(--dim)}
   .safety{display:none;background:rgba(255,176,32,.12);border:1px solid var(--warn);color:var(--warn);
-    border-radius:12px;padding:10px 12px;font-size:13px;margin-bottom:12px}
+    border-radius:16px;padding:10px 12px;font-size:13px;margin-bottom:12px}
   .mask{position:fixed;top:0;left:0;right:0;bottom:0;background:#000a;display:none;
     align-items:center;justify-content:center;z-index:20;padding:24px}
   .mask.show{display:flex}
-  html.lock,body.lock{overflow:hidden;overscroll-behavior:none}
-  .mask .box{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;
+  .mask .box{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:16px;
     max-width:340px;width:100%}
   .mask p{margin:0 0 14px;font-size:14px;line-height:1.7}
   .mask .b{display:flex;gap:8px}
-  .mask .b button{flex:1;padding:11px 0;border-radius:11px;border:1px solid var(--line);
+  .mask .b button{flex:1;padding:11px 0;border-radius:7px;border:1px solid var(--line);
     background:transparent;color:var(--fg);font-size:14px;font-weight:600}
   .mask .b button.pri{background:var(--accent);border-color:var(--accent);color:#fff}
-  
-  .card.fold{padding:0}
-  .card.fold .hd{display:flex;align-items:center;gap:10px;padding:14px 14px 12px;
+
+  .card.fold{padding:0;overflow:hidden}
+  .card.fold .hd{display:flex;align-items:center;gap:10px;padding:12px 12px 10px;
     cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
   .card.fold .hd h2{margin:0;flex:1;min-width:0;white-space:nowrap;overflow:hidden;
     text-overflow:ellipsis;line-height:1.4;font-size:14px;color:var(--fg)}
@@ -143,23 +206,193 @@
   .card.fold .bd{overflow:hidden;transition:max-height .3s cubic-bezier(.4,0,.2,1),
     opacity .22s ease}
   .card.fold.closed .bd{max-height:0;opacity:0}
-  .card.fold .bd-in{padding:0 14px 14px}
+  .card.fold .bd-in{padding:0 12px 12px}
   
   @keyframes rise{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
   @keyframes pop{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
-  body>header,body>.card,body>.banner,body>.safety{animation:rise .32s cubic-bezier(.4,0,.2,1) both}
+  body>header,.vp>header,.banner,.safety{animation:rise .32s cubic-bezier(.4,0,.2,1) both}
   .mask.show .box{animation:pop .2s cubic-bezier(.34,1.4,.64,1) both}
-  .acts button,.seg button,.seg4 button,.mask .b button{
+  .acts button,.seg button,.mask .b button{
     transition:background .16s ease,border-color .16s ease,transform .12s ease}
-  .acts button:active,.seg button:active,.seg4 button:active,.mask .b button:active{
+  .acts button:active,.seg button:active,.mask .b button:active{
     transform:scale(.97)}
   .banner,.safety{animation:rise .22s cubic-bezier(.4,0,.2,1) both}
   @media (prefers-reduced-motion: reduce){
     *,*::before,*::after{animation-duration:.001s!important;transition-duration:.001s!important}
   }
+  /* 单页显示。三页同时横排会让文档宽度变成 3 倍，Android WebView 的
+     overview 模式据此把整页缩小（真机表现为三列挤在一起、字全都变小），
+     所以只留当前页在流里，切换时用方向性平移动画补回翻页手感。 */
+  .pages{position:relative;width:100%}
+  .page{display:none}
+  .page.on{display:block}
+  .page.on.pg-r,.page.on.pg-l{animation:pgIn .14s ease-out both}
+  /* 切页只做淡入：横向位移在低端 WebView 上会掉帧，看起来像整页抽一下；
+     方向感由底栏胶囊的滑动给，页面本身不动位置。 */
+  @keyframes pgIn{from{opacity:.3}to{opacity:1}}
+
+  /* QuickCharge WebView glass. Reference: tiann/KernelSU 64b6919,
+     FloatingBottomBar.kt and liquid/Lens.kt. No native runtime required. */
+  .dock{position:fixed;left:0;right:0;margin:auto;bottom:calc(12px + env(safe-area-inset-bottom));
+    z-index:60;width:260px;max-width:calc(100% - 24px);height:64px;border-radius:999px;
+    padding:4px;display:flex;touch-action:pan-y;user-select:none;-webkit-user-select:none;
+    -webkit-tap-highlight-color:transparent;box-shadow:var(--dock-sh);transition:transform .32s cubic-bezier(.2,1.4,.4,1)}
+  .dockGlass,.dockPill,.dock::after{position:absolute;border-radius:inherit;pointer-events:none}
+  .dockGlass{inset:0;background:var(--card);overflow:hidden;
+    box-shadow:inset 0 1px 2px #ffffff45,inset 0 -1px 2px #0002}
+  @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+    .dockGlass{background:var(--dock-bg);-webkit-backdrop-filter:saturate(175%) blur(4px);backdrop-filter:saturate(175%) blur(4px)}
+  }
+  .dock::after{content:"";inset:0;padding:1px;background:linear-gradient(var(--light-angle,155deg),#fff9,#fff1 34%,#ffffff08 63%,#fff6);
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    -webkit-mask-composite:xor;mask-composite:exclude}
+  .dockPill{top:4px;left:4px;width:calc((100% - 8px)/3);height:56px;background:var(--pill-bg);
+    box-shadow:inset 0 0 0 1px var(--pill-ring);transition:background .18s,box-shadow .2s;will-change:transform}
+  .dock.pressing{transform:translateX(var(--pull,0px)) scale(1.055);transition:transform .13s ease-out}
+  .dock.pressing .dockPill{background:radial-gradient(ellipse at 32% 0%,#ffffff45,transparent 58%),#00000008;
+    box-shadow:0 3px 8px #0002,inset 0 1px 1px #fff9,inset 0 -1px 2px #fff5,inset 0 -5px 8px #0001;
+    -webkit-backdrop-filter:brightness(1.08);backdrop-filter:brightness(1.08)}
+  .dock.refract.pressing .dockPill{backdrop-filter:brightness(1.08) url("#qcDrop")}
+  .dock button{position:relative;z-index:1;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:2px;border:0;background:none;color:var(--fg);opacity:.74;font:inherit;font-size:11px;
+    font-weight:500;line-height:1.2;padding:0;transition:color .15s,opacity .15s,transform .24s cubic-bezier(.25,1.5,.4,1)}
+  .dock button svg{width:23px;height:23px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .dock:not(.pressing) button.on,.dock.pressing button.hovered{opacity:1;color:var(--accent-2);font-weight:650}
+  .dock.pressing button.hovered{transform:scale(1.12)}
+  .dock button.on svg{stroke-width:2}
+  .dock button:focus-visible{border-radius:999px;outline-offset:-2px}
+  @media(prefers-reduced-motion:reduce){.dock,.dock button,.dockPill,.page.on{transition:none!important;animation:none!important}.dock.pressing,.dock.pressing button.hovered{transform:none}}
+  @media(prefers-reduced-transparency:reduce){.dockGlass{background:var(--card);backdrop-filter:none!important;-webkit-backdrop-filter:none!important}}
+  .bigbtn.danger{color:var(--err);border-color:rgba(255,92,92,.35)}
+
+  /* 设置页列表行：Miuix 的 SegmentedListItem 视觉（左侧图标块、两行文字、右侧箭头） */
+  /* 自定义背景：固定层 + 遮罩；有背景时卡片半透明，让图透出来 */
+  #bgimg{position:fixed;inset:0;z-index:0;display:none;
+    background:#0b0c10 center/cover no-repeat;opacity:var(--bg-o,1)}
+  #bgimg span{position:absolute;inset:0;background:var(--bg-mask)}
+  body.hasbg #bgimg{display:block}
+  body.hasbg .card{background:var(--card-a);
+    -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+  /* 二级页：iOS push，从右滑入，盖住底栏 */
+  .subpage{
+    position:fixed;inset:0;z-index:70;background:var(--bg);
+    transform:translateX(100%);visibility:hidden;
+    transition:transform .32s cubic-bezier(.32,.72,.28,1),visibility .32s;
+    overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
+    padding:14px 12px calc(100px + env(safe-area-inset-bottom));
+    box-shadow:-12px 0 32px rgba(0,0,0,.18);
+  }
+  .subpage.show{transform:none;visibility:visible}
+  /* 有背景图时二级页直接透出背景，滑块调强度立即看到效果；
+     打开期间把主页内容和底栏收起来，只留背景层 */
+  body.hasbg .subpage{background:transparent;box-shadow:none}
+  body.subopen .vp, body.subopen .dock{visibility:hidden}
+  .subHead{display:flex;align-items:center;gap:10px;margin:2px 0 12px}
+  .subHead h1{font-size:20px;margin:0;letter-spacing:.2px}
+  .backBtn{width:38px;height:38px;border-radius:19px;border:0;background:none;color:var(--fg);
+    display:flex;align-items:center;justify-content:center;padding:0;margin-left:-8px}
+  .backBtn svg{width:24px;height:24px;display:block;fill:none;stroke:currentColor;
+    stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .backBtn:active{background:rgba(127,127,127,.12)}
+  .bgPrev{height:150px;border-radius:var(--r-in);
+    background:rgba(127,127,127,.10) center/cover no-repeat;
+    display:flex;align-items:center;justify-content:center;
+    color:var(--dim);font-size:13px;overflow:hidden}
+  /* 弹出面板 = KSU GlassDropdownPopup 1:1：几何（宽/高比/圆角）跑尺寸弹簧，
+     中心跑更快的位置弹簧（行程为弧线），alpha 50/200ms 线性，blur 只在关闭
+     时起（打开 snap=0，没有任何拖影）。动画由 rAF 阻尼弹簧的解析解驱动，
+     连点只是改弹簧 target，位置/速度连续，无跳变、无对象堆积。 */
+  .pop{
+    position:fixed;z-index:80;display:block;pointer-events:none;
+    visibility:hidden;
+  }
+  .pop.show,.pop.closing{visibility:visible}
+  .pop.show{pointer-events:auto}
+  .pop.closing{pointer-events:none}
+  .popIn{
+    padding:8px;overflow:hidden;
+    background:var(--pop-bg);
+    -webkit-backdrop-filter:blur(18px) saturate(1.5);
+    backdrop-filter:blur(18px) saturate(1.5);
+    box-shadow:0 16px 48px rgba(0,0,0,.22), 0 1px 0 rgba(255,255,255,.4) inset;
+    will-change:width,height;
+  }
+  /* 内容层：KSU 前景 place 在 (0,0)，scale 0.69→1，TransformOrigin(0,0)，
+     面板小的时候它不重排、只被 overflow:hidden 裁切 */
+  .popInC{transform-origin:0 0;will-change:transform;
+    min-width:190px;max-width:calc(100vw - 32px)}
+  .popInC button{
+    display:flex;align-items:center;justify-content:space-between;gap:14px;
+    width:100%;padding:12px 12px;border:0;border-radius:16px;background:none;
+    color:var(--fg);font:inherit;font-size:15px;font-weight:500;text-align:left;
+  }
+  .popInC button:first-child{padding-top:16px}
+  .popInC button:last-child{padding-bottom:16px}
+  .popInC button:active{background:rgba(127,127,127,.10)}
+  .popInC button.on{color:var(--accent)}
+  .popInC .ck{opacity:0;font-size:15px;line-height:1}
+  .popInC button.on .ck{opacity:1}
+  .legend{display:flex;gap:14px;font-size:11px;color:var(--dim);margin:2px 0 6px}
+  .legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:0}
+  .legend .lw i{background:var(--accent)}
+  .legend .lt i{background:#38bdf8}
+  #spark{height:76px}
+
+  /* 列表行按 KSU 设置页：无图标、无分隔线；当前值放右侧，不在标题下面 */
+  .listRow{
+    display:flex;align-items:center;gap:8px;width:100%;
+    border:0;background:none;color:var(--fg);font:inherit;text-align:left;
+    padding:10px 2px;border-radius:var(--r-in);
+  }
+  .listRow:active{background:rgba(127,127,127,.09)}
+  .listTx{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+  .listT{font-size:14.5px;line-height:1.3}
+  .listS{font-size:11.5px;color:var(--dim);line-height:1.4;word-break:break-all}
+  .listVal{font-size:13px;color:var(--dim);flex:0 1 auto;max-width:46%;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .listUpDown{width:16px;height:16px;flex:0 0 auto;color:var(--dim)}
+  .listUpDown svg{width:16px;height:16px;display:block;fill:none;stroke:currentColor;
+    stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .listChev{color:var(--dim);font-size:18px;line-height:1;flex:0 0 auto;margin-top:-2px}
+  /* 列表行里的开关按 KSU 用 switch，不再用方块 checkbox */
+  .listCb{
+    -webkit-appearance:none;appearance:none;width:44px;height:26px;margin:0;flex:0 0 auto;
+    border:0;border-radius:13px;background:rgba(127,127,127,.28);
+    position:relative;transition:background .2s;
+  }
+  .listCb::after{
+    content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.24);
+    transition:transform .2s cubic-bezier(.3,1.2,.5,1);
+  }
+  .listCb:checked{background:var(--accent)}
+  .listCb:checked::after{transform:translateX(18px)}
+  .telemetry h2{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .telemetry .tag{font-size:11px;max-width:100%;white-space:normal;line-height:1.55}
+  .telemetry .pwr{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:14px 0;border-block:1px solid var(--line);margin:10px 0 12px}
+  .telemetry .pwr>div+div{border-left:1px solid var(--line)}
+  .telemetry .pwr .v{font-size:clamp(13px,3.8vw,20px);overflow-wrap:anywhere;line-height:1.5}
+  .telemetry .pwr .k{font-size:12px;margin-bottom:5px}
+  .telemetry #pw{color:var(--accent);font-weight:750}
+  .telemetry .legend{flex-wrap:wrap;gap:6px 12px;align-items:center}
+  #sampleTime{margin-left:auto;font-variant-numeric:tabular-nums}
+  .telemetry.stale .pwr,.telemetry.stale canvas{opacity:.55}
+  .telemetry.stale .tag{color:var(--fg);border-color:var(--accent)}
+  button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+  @media(max-width:360px){.telemetry .pwr .v{font-size:12px}.telemetry .legend{font-size:10px}}
 </style>
+<script>
+/* 在首帧前应用主题，避免先闪一下系统配色再切过来 */
+try {
+  var _qcT = localStorage.getItem("qc.theme") || "system";
+  if (_qcT === "light" || _qcT === "dark")
+    document.documentElement.setAttribute("data-theme", _qcT);
+} catch (e) {}
+</script>
 </head>
 <body>
+
+<div class="vp" id="vp">
 
 <header>
   <h1>Quick Charge</h1>
@@ -169,6 +402,10 @@
 
 <div class="banner" id="banner"></div>
 <div class="safety" id="safety">⚠ 安全模式：连续多次开机未完成，本次未挂载配置。可在下方“重挂”退出。</div>
+
+<div class="pages" id="pages">
+
+<div class="page on" id="page1">
 
 <div class="card">
   <div class="grid">
@@ -180,14 +417,15 @@
   <div class="sum" id="sum"></div>
 </div>
 
-<div class="card">
-  <h2>实时功耗 <span class="tag" id="psrc"></span></h2>
+<div class="card telemetry" id="telemetry">
+  <h2>电池监测 <span class="tag" id="psrc" role="status">等待读数</span></h2>
   <div class="pwr">
     <div><div class="k">电流</div><div class="v" id="pma">—</div></div>
     <div><div class="k">功率</div><div class="v" id="pw">—</div></div>
-    <div><div class="k">电池</div><div class="v" id="ptemp">—</div></div>
+    <div><div class="k">电池温度</div><div class="v" id="ptemp">—</div></div>
   </div>
-  <canvas id="spark"></canvas>
+  <div class="legend"><span class="lw"><i></i>功率 W</span><span class="lt"><i></i>温度 ℃</span><span id="sampleTime">尚未采样</span></div>
+  <canvas id="spark" role="img" aria-label="功率和温度趋势，分别缩放"></canvas>
 </div>
 
 <div class="card">
@@ -210,15 +448,14 @@
   <div class="rw"><input type="range" id="shell" min="20" max="33" step="1"></div>
   <div class="switch" id="shellHint">恒定上报这个值：不设温度墙、不设熔断线、不按电量退出</div>
 
-  <div class="row" style="margin-top:24px"><label>UFCS / PPS 自动提流</label><span class="val" id="ufV">—</span></div>
-  <div class="switch" id="ufHint">检测到公有快充就接管，拔线与超温自动交还</div>
+  <div class="row" style="display:none;margin-top:16px"><label>UFCS / PPS 自动提流</label><span class="val" id="ufV">—</span></div>
+  <div class="switch" id="ufHint" style="display:none">检测到公有快充就接管，拔线与超温自动交还</div>
 
-  <div class="row" style="margin-top:22px"><label for="ufT">提流熔断温度</label><span class="val" id="ufTV">—</span></div>
+  <div class="row" style="margin-top:16px"><label for="ufT">提流熔断温度</label><span class="val" id="ufTV">—</span></div>
   <div class="rw"><input type="range" id="ufT" min="36" max="51" step="1"></div>
   <div class="ticks" id="ufTTicks">
-    <span style="left:0">36</span><span style="left:46%">43</span><span style="left:86%">50</span><span style="left:100%">无上限</span>
+    <span style="left:0">36</span><span style="left:86%">50</span><span style="left:100%">无上限</span>
   </div>
-  <div class="switch" id="ufTHint">UFCS / PPS 接管中超过这条线就撤票；拖到最右不设温度墙</div>
   </div></div>
 </div>
 
@@ -234,20 +471,32 @@
 
   <div class="row"><label for="battSp">电池 NTC 上报</label><span class="val" id="battSpV">—</span></div>
   <div class="rw"><input type="range" id="battSp" min="20" max="45" step="1"></div>
-  <div class="switch" style="margin-top:2px">
-    <input type="checkbox" id="battSpOff"><label for="battSpOff">关闭电池 NTC 伪装（电池温度保持真实）</label>
-  </div>
-  <div class="switch" id="battSpHint" style="margin-top:2px">按此值上报；不按真实温度撤销</div>
+  <label class="listRow" for="battSpOff" style="margin-top:2px">
+    <span class="listTx">
+      <span class="listT">关闭电池 NTC 伪装</span>
+      <span class="listS">电池温度保持真实</span>
+    </span>
+    <input type="checkbox" id="battSpOff" class="listCb">
+  </label>
+  <div class="switch" id="battSpHint" style="margin-top:2px">按此值上报；真实到下面的温度墙会撤销</div>
 
-  <div class="row" style="margin-top:22px"><label>CPU 伪装</label><span class="val" id="cpuNow">—</span></div>
+  <div class="row" style="margin-top:16px"><label for="battStop">电池伪装温度墙</label><span class="val" id="battStopV">—</span></div>
+  <div class="rw"><input type="range" id="battStop" min="36" max="51" step="1"></div>
+  <div class="ticks" id="battStopTicks">
+    <span>36℃</span><span>50℃</span><span>无上限</span>
+  </div>
+  <div class="switch" id="battStopHint">真实电池到这条线就撤销伪装、交还原厂；拖到最右不设墙</div>
+
+  <div class="row" style="margin-top:16px"><label>CPU 伪装</label><span class="val" id="cpuNow">—</span></div>
   <div class="rw"><input type="range" id="coreT" min="20" max="100" step="1" value="45"></div>
-  <div class="switch" style="margin-top:2px">
-    <input type="checkbox" id="coreOff"><label for="coreOff">关闭伪装（交回真实温度）</label>
-  </div>
-  <div class="switch" id="coreHint" style="margin-top:4px"></div>
+  <label class="listRow" for="coreOff" style="margin-top:2px">
+    <span class="listTx">
+      <span class="listT">关闭伪装</span>
+      <span class="listS" id="coreHint" style="margin-top:0">交回真实温度</span>
+    </span>
+    <input type="checkbox" id="coreOff" class="listCb">
+  </label>
 
-  <button id="unlockBtn" class="bigbtn">取消充电阶梯限流</button>
-  <div class="switch" id="thermalHint" style="margin-top:8px">写 0 解除 HAL 限流；不按温度撤销，要还原得手动关</div>
   </div></div>
 </div>
 
@@ -260,9 +509,13 @@
   <div class="row" style="margin-top:2px"><label for="hz">锁定档位</label><span class="val" id="hzV">—</span></div>
   <div class="rw"><input type="range" id="hz" min="0" max="5" step="1" value="0"></div>
   <div class="ticks" id="hzTicks"><span>关</span><span>90</span><span>120</span><span>144</span><span>165</span><span>185</span></div>
-  <div class="switch" style="margin-top:2px">
-    <input type="checkbox" id="hzHard"><label for="hzHard">强制锁定（不接受内容帧率切换）</label>
-  </div>
+  <label class="listRow" for="hzHard" style="margin-top:2px">
+    <span class="listTx">
+      <span class="listT">强制锁定</span>
+      <span class="listS">不接受内容帧率切换</span>
+    </span>
+    <input type="checkbox" id="hzHard" class="listCb">
+  </label>
   <div class="switch" id="hzHint" style="margin-top:4px;display:none"></div>
   </div></div>
 </div>
@@ -289,11 +542,221 @@
   </div>
 </div>
 
+</div><!-- /page1 -->
+
+<div class="page" id="page2">
+
+<div class="card">
+  <h2>功耗采样</h2>
+  <button class="listRow" id="rateRow" type="button" aria-haspopup="menu">
+    <span class="listTx">
+      <span class="listT">刷新间隔</span>
+      <span class="listS">功耗曲线采样频率</span>
+    </span>
+    <span class="listVal" id="rateVal">每 3 秒</span>
+    <span class="listUpDown"><svg viewBox="0 0 24 24"><path d="m8 9 4-4 4 4"/><path d="m16 15-4 4-4-4"/></svg></span>
+  </button>
+</div>
+
+<div class="card">
+  <h2>充电保护</h2>
+  <label class="listRow" for="ovpOn">
+    <span class="listTx">
+      <span class="listT">电压红线</span>
+      <span class="listS" id="ovpHint">单芯触及阈值连两拍就撤票交还原厂</span>
+    </span>
+    <input type="checkbox" id="ovpOn" class="listCb">
+  </label>
+  <div class="row" style="margin-top:16px"><label for="ovpMv">红线阈值</label><span class="val" id="ovpMvV">—</span></div>
+  <div class="rw"><input type="range" id="ovpMv" min="4300" max="4650" step="5"></div>
+  <div class="ticks"><span style="left:0">4300</span><span style="left:100%">4650</span></div>
+  <div class="switch" id="ovpMvHint">硬线 4610mV 不随这个值变，始终锁存到拔线</div>
+
+  <div class="row" style="margin-top:16px"><label for="chgStop">充电温度墙</label><span class="val" id="chgStopV">—</span></div>
+  <div class="rw"><input type="range" id="chgStop" min="36" max="51" step="1"></div>
+  <div class="switch" id="chgStopHint">纯充电时的撤销线，默认 40℃；拖到最右不设</div>
+
+  <label class="listRow" for="coolOn" style="margin-top:12px">
+    <span class="listTx">
+      <span class="listT">降流解锁</span>
+      <span class="listS" id="coolHint">亮屏被压流时写 cool_down=0，20 秒复查</span>
+    </span>
+    <input type="checkbox" id="coolOn" class="listCb">
+  </label>
+</div>
+
+<div class="card">
+  <h2>功率调节</h2>
+  <label class="listRow" for="ufcsOn">
+    <span class="listTx">
+      <span class="listT">UFCS / PPS 自动提流</span>
+      <span class="listS" id="ufcsOnHint">检测到公有快充就接管票值</span>
+    </span>
+    <input type="checkbox" id="ufcsOn" class="listCb">
+  </label>
+
+  <label class="listRow" for="boostOn">
+    <span class="listTx">
+      <span class="listT">功率助推</span>
+      <span class="listS">自动逐档加电流，找当前功率上限</span>
+    </span>
+    <input type="checkbox" id="boostOn" class="listCb">
+  </label>
+
+  <label class="listRow" for="unlockOn">
+    <span class="listTx">
+      <span class="listT">取消充电阶梯限流</span>
+      <span class="listS" id="thermalHint">写 0 解除 HAL 限流；不按温度撤销</span>
+    </span>
+    <input type="checkbox" id="unlockOn" class="listCb">
+  </label>
+  <div class="row" style="margin-top:14px"><label for="boostMa">固定电流</label><span class="val" id="boostMaV">—</span></div>
+  <div class="rw"><input type="range" id="boostMa" min="0" max="12000" step="250"></div>
+  <div class="switch" id="boostHint">0 = 自动逐档加；给数字则固定压到该值</div>
+
+  <div class="row" style="margin-top:16px"><label for="ufMv">UFCS 目标电压</label><span class="val" id="ufMvV">—</span></div>
+  <div class="rw"><input type="range" id="ufMv" min="4000" max="4600" step="10"></div>
+  <div class="switch" id="ufMvHint">提流按这个端电压收敛；调高更激进，调低更保守</div>
+
+  <div class="row" style="margin-top:16px"><label for="pscale">功率系数</label><span class="val" id="pscaleV">—</span></div>
+  <div class="rw"><input type="range" id="pscale" min="50" max="200" step="5"></div>
+  <div class="switch" id="pscaleHint">显示功率 = 实测 × 系数；读数偏低时往上调</div>
+</div>
+
+<div class="card">
+  <h2>温度与硬件</h2>
+  <label class="listRow" for="ncOff">
+    <span class="listTx">
+      <span class="listT">关闭非核心温区伪装</span>
+      <span class="listS">pa / gpu / ddr 等温区交回真实</span>
+    </span>
+    <input type="checkbox" id="ncOff" class="listCb">
+  </label>
+  <div class="row" style="margin-top:14px"><label for="ncT">非核心温区</label><span class="val" id="ncTV">—</span></div>
+  <div class="rw"><input type="range" id="ncT" min="20" max="100" step="1"></div>
+  <div class="switch" id="ncHint">pa / gpu / ddr 等温区统一上报这个值</div>
+
+  <button class="listRow" id="cellsRow" type="button" style="margin-top:12px">
+    <span class="listTx">
+      <span class="listT">电芯数</span>
+      <span class="listS">功率计算口径</span>
+    </span>
+    <span class="listVal" id="cellsV">自动</span>
+    <span class="listUpDown"><svg viewBox="0 0 24 24"><path d="m8 9 4-4 4 4"/><path d="m16 15-4 4-4-4"/></svg></span>
+  </button>
+</div>
+
+<div class="card">
+  <h2>维护</h2>
+  <label class="listRow" for="ovOn">
+    <span class="listTx">
+      <span class="listT">配置覆盖层</span>
+      <span class="listS" id="ovHint">关闭只卸覆盖层，温度伪装照常</span>
+    </span>
+    <input type="checkbox" id="ovOn" class="listCb">
+  </label>
+  <button id="resetBtn" class="bigbtn danger">恢复初始设置</button>
+</div>
+
+</div><!-- /page2 -->
+
+<div class="page" id="page3">
+  <div class="card">
+    <h2>外观</h2>
+    <button class="listRow" id="themeRow" type="button" aria-haspopup="menu">
+      <span class="listTx">
+        <span class="listT">深色模式</span>
+        <span class="listS">选择界面深浅色</span>
+      </span>
+      <span class="listVal" id="themeVal">跟随系统</span>
+    <span class="listUpDown"><svg viewBox="0 0 24 24"><path d="m8 9 4-4 4 4"/><path d="m16 15-4 4-4-4"/></svg></span>
+    </button>
+    <button class="listRow" id="bgRow" type="button" aria-haspopup="page">
+      <span class="listTx">
+        <span class="listT">背景图片</span>
+        <span class="listS">选一张图作为页面背景</span>
+      </span>
+      <span class="listVal" id="bgVal">未设置</span>
+      <span class="listChev">›</span>
+    </button>
+  </div>
+
+  <div class="card">
+    <h2>关于</h2>
+    <label class="listRow" for="updOn">
+      <span class="listTx">
+        <span class="listT">模块更新检查</span>
+        <span class="listS" id="updSub">交给管理器检测新版本</span>
+      </span>
+      <input type="checkbox" id="updOn" class="listCb">
+    </label>
+  </div>
+</div>
+
+</div><!-- /pages -->
+
 <footer>
   By.Xiaohao · <span class="lnk" id="joinQun" role="link">加入群聊</span> · <span class="lnk" id="followAuthor" role="link">关注作者</span>
 </footer>
 
+</div><!-- /vp -->
+
+<svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="qcLens" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage id="qcMap" width="100%" height="100%" preserveAspectRatio="none" result="field"/>
+      <feDisplacementMap in="SourceGraphic" in2="field" scale="48" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <filter id="qcDrop" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feImage id="qcDropMap" width="100%" height="100%" preserveAspectRatio="none" result="field"/>
+      <feDisplacementMap in="SourceGraphic" in2="field" scale="28" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
+<nav class="dock" id="dock" role="tablist" aria-label="主导航">
+  <span class="dockGlass" id="dockGlass" aria-hidden="true"></span>
+  <span class="dockPill" id="dockPill" aria-hidden="true"></span>
+  <button data-page="page1" class="on" aria-selected="true">
+    <svg viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V21h13V9.5"/></svg>
+    <span>主页</span>
+  </button>
+  <button data-page="page2" aria-selected="false">
+    <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="12" r="2.2"/><circle cx="8" cy="17" r="2.2"/></svg>
+    <span>进阶</span>
+  </button>
+  <button data-page="page3" aria-selected="false">
+    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/></svg>
+    <span>设置</span>
+  </button>
+</nav>
+
+<div id="bgimg" aria-hidden="true"><span></span></div>
+<div class="subpage" id="bgPage">
+  <div class="subHead">
+    <button class="backBtn" id="bgBack" type="button" aria-label="返回">
+      <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
+    </button>
+    <h1>背景图片</h1>
+  </div>
+
+  <div class="card">
+    <div class="bgPrev" id="bgPrev"><span id="bgPrevEmpty">还没有选择图片</span></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-top:0"><label for="bgOp">显示强度</label><span class="val" id="bgOpV">100%</span></div>
+    <div class="rw"><input type="range" id="bgOp" min="10" max="100" step="5" value="100"></div>
+  </div>
+
+  <div class="card">
+    <button class="bigbtn" id="bgPick" style="margin-top:0">选择图片</button>
+    <button class="bigbtn danger" id="bgReset" style="margin-top:22px">恢复默认背景</button>
+  </div>
+</div>
+
 <div id="toast"></div>
+<input type="file" id="bgFile" accept="image/*" style="display:none">
+<div class="pop" id="pop" role="menu"><div class="popIn" id="popIn"><div class="popInC" id="popInC"></div></div></div>
 
 <div class="mask" id="ask">
   <div class="box">
@@ -316,11 +779,20 @@
   var hzAt = 0;
   var timer = null;
   var pwr = [];
+  var tempArr = [];
   var pwrTimer = null;
   var pwrBusy = false;
+  var pwrMs = 3000;
+  try {
+    var _pm = Number(localStorage.getItem("qc.pwrms"));
+    if (_pm === 1000 || _pm === 3000 || _pm === 5000) pwrMs = _pm;
+  } catch (e) {}
   /* 伪装关掉之后再打开，滑块要回到上一次的值，不能弹回 30/45 */
   var lastBatt = 30;
   var lastCore = 45;
+  var lastNc = 45;
+  var curPage = "page1";
+  var cellsNow = "auto";
   var CAND = ["/data/adb/modules/quickcharge", "/data/adb/modules_update/quickcharge"];
   var QUN_URL = "https://qun.qq.com/universal-share/share?ac=1&authKey=sxretTuuUbT6DSq6WUsRcAhqpzEtEmLd" +
     "UgjcJW5EFkih769NPI7mFOtBWBsiLb56&busi_data=eyJncm91cENvZGUiOiIxMDAzNDgxNjYwIiwidG9rZW4" +
@@ -724,15 +1196,21 @@
       ? "系统读到 " + bsp + "℃" +
         (d.batt_real !== null && d.batt_real !== undefined
           ? " · 真实 " + d.batt_real + "℃" : " · 真实温度读不到") +
-        "；不按真实温度撤销，按温区判档的策略会据此重算电流，功率可能跟着抖"
+        "；真实到温度墙会自动撤销，避免硬件拉闸"
       : "电池温度保持真实；开启后才改写";
-    $("unlockBtn").className = d.unlock === true ? "bigbtn on" : "bigbtn";
-    $("unlockBtn").textContent = d.unlock === true
-      ? "阶梯限流已解除 · 点击还原"
-      : "取消充电阶梯限流";
+    var bstop = (d.batt_stop === null || d.batt_stop === undefined) ? 44 : Number(d.batt_stop);
+    if (rngPush("battStop", bstop > 0 ? bstop : 51)) {
+      $("battStopV").textContent = bstop > 0 ? bstop + "℃" : "无上限";
+    }
+    $("battStopHint").textContent = bstop > 0
+      ? (bstop <= 40
+          ? "真实电池到 " + bstop + "℃ 撤销伪装；充电也按这条线收手"
+          : "真实电池到 " + bstop + "℃ 撤销伪装；充电仍按 40℃ 先收手（保功率）")
+      : "不设墙：日常真实温度再高也不撤销；充电仍按 40℃ 收手，batt stop chg 0 可一起关";
+    $("unlockOn").checked = d.unlock === true;
     $("thermalHint").textContent = d.unlock === true
       ? "已解锁：HAL 限流节点写 0；不按温度撤销"
-      : "写 0 解除 HAL 限流；不按温度撤销，要还原得手动关";
+      : "写 0 解除 HAL 限流；不按温度撤销";
     var ct = (d.core && d.core !== "off") ? Number(d.core) : 0;
     var xp = [];
     if (bsp > 0) xp.push("电池 " + bsp + "℃");
@@ -782,6 +1260,82 @@
     $("sumMain").textContent = d.mode === "off"
       ? "未改写 · 系统读真实温度"
       : "恒定 " + d.shell_temp + "℃ · 不看真实温度";
+
+    /* ---------------- 第二页：进阶参数 ---------------- */
+    var ovpOn = Number(d.ovp) !== 0;
+    var ovpMv = Number(d.ovp_mv) || 4575;
+    $("ovpOn").checked = ovpOn;
+    $("ovpMv").disabled = !ovpOn;
+    if (rngPush("ovpMv", ovpMv)) $("ovpMvV").textContent = ovpMv + "mV";
+    $("ovpHint").textContent = ovpOn
+      ? "开着：单芯触及阈值连两拍就撤票交还原厂，锁存到拔线"
+      : "已关闭：过压只靠驱动自身保护";
+    $("ovpMvHint").textContent = ovpOn
+      ? "超 " + ovpMv + "mV 连两拍撤票；硬线 4610mV 始终锁存"
+      : "开启后才生效；硬线 4610mV 始终锁存";
+
+    var cs = Number(d.batt_stop_chg);
+    if (isNaN(cs)) cs = 40;
+    if (rngPush("chgStop", cs > 0 ? cs : 51)) $("chgStopV").textContent = cs > 0 ? cs + "℃" : "不设";
+    $("chgStopHint").textContent = cs > 0
+      ? "纯充电时的撤销线（" + cs + "℃）；拖主页温度墙会把它重置"
+      : "纯充电也不撤销；拖主页温度墙会把它重置";
+
+    $("coolOn").checked = Number(d.cool) !== 0;
+    $("coolHint").textContent = Number(d.cool) !== 0
+      ? "开着：亮屏被压流时写 cool_down=0，20 秒复查，没效果自动还原"
+      : "已关闭：不写 cool_down，亮屏降流交给系统";
+
+    var ufcsAuto = Number(d.uf_auto) !== 0;
+    $("ufcsOn").checked = ufcsAuto;
+    $("ufcsOnHint").textContent = ufcsAuto
+      ? "开着：检测到 UFCS / PPS 就接管票值，拔线与超温自动交还"
+      : "已停用：不写票值，功率全按原厂";
+
+    var bOn = Number(d.boost) !== 0, bMa = Number(d.boost_ma) || 0;
+    $("boostOn").checked = bOn;
+    $("boostMa").disabled = !bOn;
+    if (rngPush("boostMa", bMa)) $("boostMaV").textContent = bMa > 0 ? bMa + "mA" : "自动";
+    $("boostHint").textContent = !bOn
+      ? "已关闭：不写 FCC，功率全按原厂曲线"
+      : (bMa > 0 ? "固定压到 " + bMa + "mA，不逐档试探"
+                 : "自动：FCC ×1.3 起步，20 秒看功率，不涨回退");
+
+    var ufMv = Number(d.uf_mv) || 4400;
+    if (rngPush("ufMv", ufMv)) $("ufMvV").textContent = ufMv + "mV";
+    $("ufMvHint").textContent = "提流按这个端电压收敛；当前目标 " + ufMv + "mV";
+
+    var ps = Number(d.pscale) || 100;
+    if (rngPush("pscale", ps)) $("pscaleV").textContent = ps + "%";
+    $("pscaleHint").textContent = ps === 100
+      ? "显示功率 = 实测 × 系数；读数偏低时往上调"
+      : "显示功率 = 实测 × " + ps + "%";
+
+    var nct = (d.noncore && d.noncore !== "off") ? Number(d.noncore) : 0;
+    $("ncOff").checked = !(nct > 0);
+    $("ncT").disabled = !(nct > 0);
+    if (nct > 0) lastNc = nct;
+    rngPush("ncT", nct > 0 ? nct : lastNc);
+    $("ncTV").textContent = nct > 0 ? "上报 " + nct + "℃" : "未伪装";
+    $("ncHint").textContent = nct > 0
+      ? "pa / gpu / ddr 等温区统一上报 " + nct + "℃"
+      : "未伪装：非核心温区读真实值";
+
+    var cm = String(d.cells || "auto");
+    cellsNow = cm;
+    $("cellsV").textContent = cm === "auto" ? "自动" : (cm === "2" ? "双芯" : "单芯");
+
+    var updOn = Number(d.upd_check) !== 0;
+    $("updOn").checked = updOn;
+    $("updSub").textContent = updOn
+      ? "开启 · 由 KernelSU / Magisk 检测新版本"
+      : "已关闭 · 管理器不再提示更新";
+
+    var ovOn = Number(d.ov_off) !== 1;
+    $("ovOn").checked = ovOn;
+    $("ovHint").textContent = ovOn
+      ? "开着：按当前参数生成并注入配置"
+      : "已关：只用原厂配置，温度伪装照常";
   }
   function hzParse(v) {
     var a = [], p = String(v || "").split(/[ ,]+/), i, n;
@@ -818,34 +1372,67 @@
     var i, n = el.children;
     for (i = 0; i < n.length; i++) fn(n[i], i);
   }
-  /* 平滑在守护侧做（5 点中值），这里直接画后端给的值。
-     再叠一层三点中值会让降档晚 2 个点才显示，看起来像"反应慢"。 */
+  /* 功率 + 温度双曲线。功率用左轴自适应，温度用右轴自适应；
+     温度断点用上一个有效值补齐，避免曲线整段消失。 */
   function drawSpark() {
     var c = $("spark");
     if (!c || !c.getContext) return;
     var dpr = window.devicePixelRatio || 1;
-    var w = c.clientWidth || 320, h = c.clientHeight || 56;
-    if (c.width !== Math.round(w * dpr)) {
+    var w = c.clientWidth || 320, h = c.clientHeight || 76;
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) {
       c.width = Math.round(w * dpr);
       c.height = Math.round(h * dpr);
     }
     var g = c.getContext("2d");
+    if (!g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     if (pwr.length < 2) return;
-    var pts = pwr;
-    var max = Math.max.apply(null, pts), min = Math.min.apply(null, pts);
-    /* 纵轴至少留 10W 跨度：原来贴着 min~max 画，±0.3W 的读数抖动
-       会被放大成整屏锯齿，看着像功率在乱跳。 */
+    var i, x, y, n = pwr.length;
+    var max = Math.max.apply(null, pwr), min = Math.min.apply(null, pwr);
     var mid = (max + min) / 2, span = Math.max(max - min, 10);
     var lo = mid - span * 0.62, hi = mid + span * 0.62;
     if (lo < 0) { hi -= lo; lo = 0; }
     if (hi - lo < 1) hi = lo + 1;
-    var pad = 3, i, x, y;
+    var pad = 4;
+
+    /* 温度序列：缺失处断线，全空就不画 */
+    var tv = [], last = null, tmin = 1e9, tmax = -1e9;
+    for (i = 0; i < n; i++) {
+      var t = tempArr[i];
+      if (t === null || t === undefined || !isFinite(Number(t))) t = null;
+      else { t = Number(t); last = t; }
+      tv.push(t);
+      if (t !== null) { if (t < tmin) tmin = t; if (t > tmax) tmax = t; }
+    }
+    var hasT = last !== null;
+    if (hasT) {
+      var tspan = Math.max(tmax - tmin, 10);
+      var tmid = (tmax + tmin) / 2;
+      tmin = tmid - tspan * 0.62; tmax = tmid + tspan * 0.62;
+    }
+
+    /* 温度线在下层 */
+    if (hasT) {
+      g.beginPath();
+      var started = false;
+      for (i = 0; i < n; i++) {
+        if (tv[i] === null) { started = false; continue; }
+        x = pad + (w - pad * 2) * i / (n - 1);
+        y = h - pad - (h - pad * 2) * (tv[i] - tmin) / (tmax - tmin);
+        if (started) g.lineTo(x, y); else { g.moveTo(x, y); started = true; }
+      }
+      g.strokeStyle = "#38bdf8";
+      g.lineWidth = 1.6;
+      g.lineJoin = "round";
+      g.stroke();
+    }
+
+    /* 功率线 + 填充 */
     g.beginPath();
-    for (i = 0; i < pts.length; i++) {
-      x = pad + (w - pad * 2) * i / (pts.length - 1);
-      y = h - pad - (h - pad * 2) * (pts[i] - lo) / (hi - lo);
+    for (i = 0; i < n; i++) {
+      x = pad + (w - pad * 2) * i / (n - 1);
+      y = h - pad - (h - pad * 2) * (pwr[i] - lo) / (hi - lo);
       if (i) g.lineTo(x, y); else g.moveTo(x, y);
     }
     var accent = getComputedStyle(document.documentElement).getPropertyValue("--accent");
@@ -857,53 +1444,77 @@
     g.lineTo(w - pad, h - pad);
     g.lineTo(pad, h - pad);
     g.closePath();
-    g.fillStyle = "rgba(255,107,53,.12)";
+    g.fillStyle = "rgba(255,107,53,.10)";
     g.fill();
-    /* 末点圆点：曲线末端是当前值，一眼能对上上面的数字 */
+
+    /* 两个末点 */
     g.beginPath();
-    g.arc(w - pad, h - pad - (h - pad * 2) * (pts[pts.length - 1] - lo) / (hi - lo), 2.4, 0, Math.PI * 2);
+    g.arc(w - pad, h - pad - (h - pad * 2) * (pwr[n - 1] - lo) / (hi - lo), 2.4, 0, Math.PI * 2);
     g.fillStyle = accent;
     g.fill();
+    if (hasT && tv[n - 1] !== null) {
+      g.beginPath();
+      g.arc(w - pad, h - pad - (h - pad * 2) * (tv[n - 1] - tmin) / (tmax - tmin), 2.2, 0, Math.PI * 2);
+      g.fillStyle = "#38bdf8";
+      g.fill();
+    }
+  }
+  var sampleEpoch = 0, lastSample = "";
+  function metricNumber(x) {
+    if (typeof x !== "number" && (typeof x !== "string" || !x.trim())) return null;
+    return isFinite(Number(x)) ? Number(x) : null;
   }
   function samplePower() {
-    if (!MOD || document.hidden || pwrBusy) return;
+    if (!MOD || document.hidden || curPage !== "page1" || pwrBusy) return;
+    var epoch = sampleEpoch;
     pwrBusy = true;
     run("power", function (r) {
+      if (epoch !== sampleEpoch) return;
       pwrBusy = false;
-      var d = parseJSON(r.out);
-      if (!d) {
-        $("psrc").textContent = "读数失败 · 显示的是上次结果";
-        $("psrc").style.display = "";
+      var d = parseJSON(r.out), w = metricNumber(d && d.w);
+      var ma = metricNumber(d && d.ma), t = metricNumber(d && d.temp);
+      if (!d || (w === null && t === null && ma === null)) {
+        $("telemetry").classList.add("stale");
+        $("psrc").textContent = lastSample ? "读取失败 · 上次读数" : "暂无读数 · 自动重试";
+        pwr = []; tempArr = []; drawSpark();
         return;
       }
-      var tag = [];
+      $("telemetry").classList.remove("stale");
+      lastSample = new Date().toTimeString().slice(0, 8);
+      $("sampleTime").textContent = lastSample + " 更新";
+      var status = d.status === "Charging" ? "充电中" : d.status === "Full" ? "已充满" :
+        d.status === "Discharging" ? "放电中" : d.status === "Not charging" ? "未在充电" : "状态未知";
+      var tag = [status], cap = metricNumber(d.cap);
+      if (cap !== null && cap >= 0 && cap <= 100) tag.push(cap + "%");
       if (d.cells === 2) tag.push("双电芯");
       if (d.plat === "mtk") tag.push("MTK");
       else if (d.plat === "qcom") tag.push("高通");
-      var stt = d.status || "Unknown";
-      if (stt !== "Charging" && stt !== "Full") tag.push("未接充电器");
       $("psrc").textContent = tag.join(" · ");
-      $("psrc").style.display = tag.length ? "" : "none";
-      $("pma").textContent = d.ma === null ? "—" : d.ma + " mA";
-      $("pw").textContent = d.w === null ? "—" : d.w + " W";
-      $("ptemp").textContent = d.temp === null ? "—" : d.temp + "℃";
-      if (d.w !== null && d.w !== undefined) {
-        pwr.push(Number(d.w));
-        if (pwr.length > 60) pwr.shift();
+      $("pma").textContent = ma === null ? "—" : ma + " mA";
+      $("pw").textContent = w === null ? "—" : w.toFixed(2) + " W";
+      $("ptemp").textContent = t === null ? "—" : t + "℃";
+      if (w === null) { pwr = []; tempArr = []; drawSpark(); }
+      else {
+        pwr.push(w);
+        tempArr.push(t);
+        var keep = Math.max(20, Math.round(180000 / pwrMs));
+        while (pwr.length > keep) { pwr.shift(); tempArr.shift(); }
         drawSpark();
       }
     });
   }
   function startPower() {
-    if (pwrTimer || !MOD) return;
+    if (pwrTimer || !MOD || document.hidden || curPage !== "page1") return;
     samplePower();
-    pwrTimer = setInterval(samplePower, 3000);
+    pwrTimer = setInterval(samplePower, pwrMs);
   }
   function stopPower() {
+    sampleEpoch++; pwrBusy = false;
+    $("telemetry").classList.add("stale");
+    $("psrc").textContent = "等待刷新";
     if (pwrTimer) { clearInterval(pwrTimer); pwrTimer = null; }
-    pwr = [];
-    var c = $("spark");
-    if (c && c.getContext) c.getContext("2d").clearRect(0, 0, c.width, c.height);
+    pwr = []; tempArr = [];
+    drawSpark();
   }
   var _laterT = null;
   function _later(fn, ms) { clearTimeout(_laterT); _laterT = setTimeout(fn, ms); }
@@ -920,14 +1531,15 @@
     /* 同一条命令还在跑就不再发：连点按钮会并发起多个 shell 进程，
      * 它们互相排队，比只跑一次慢得多。滑块的值不同（base 28 / base 29），
      * 所以不受这个影响。 */
-    if (_inflight[arg]) return;
-    _inflight[arg] = 1;
+    if (_inflight[arg]) { if (opts.done) _inflight[arg].push(opts.done); return; }
+    _inflight[arg] = opts.done ? [opts.done] : [];
     var fired = false;
     function fin(ok) {
-      delete _inflight[arg];
       if (fired) return;
       fired = true;
-      if (opts.done) { try { opts.done(ok); } catch (e) {} }
+      var callbacks = _inflight[arg];
+      delete _inflight[arg];
+      callbacks.forEach(function (done) { try { done(ok); } catch (e) {} });
       /* 失败也要刷一次：滑块已经显示新值，得让真实状态尽快把它纠正回来 */
       if (opts.quiet) _later(function () { load(); }, ok ? 900 : 300);
       else load();
@@ -988,10 +1600,9 @@
     };
   }
   function lockScroll(on) {
-    var h = document.documentElement, b = document.body;
-    if (!h) return;
-    if (on) { h.classList.add("lock"); if (b) b.classList.add("lock"); }
-    else    { h.classList.remove("lock"); if (b) b.classList.remove("lock"); }
+    var v = $("vp");
+    if (!v) return;
+    if (on) v.classList.add("lock"); else v.classList.remove("lock");
   }
   var RNG = {};
   var EVO = false;
@@ -1030,12 +1641,12 @@
     if (el && String(el.value) !== s) el.value = s;
     return true;
   }
-  function bindRange(id, labelId, fmt, cmd, clamp) {
+  function bindRange(id, labelId, fmt, cmd, clamp, local) {
     var el = $(id);
     if (!el) return;
     var wrap = el.parentNode;
     var r = { el: el, label: $(labelId), fmt: fmt, cmd: cmd, clamp: clamp || null,
-              hold: 0, drag: 0, t: null };
+              hold: 0, drag: 0, t: null, local: local || null };
     RNG[id] = r;
     function show(v) { if (r.label) r.label.textContent = fmt(v); }
     el.addEventListener("input", function () {
@@ -1047,6 +1658,7 @@
     });
     el.addEventListener("change", function () {
       var v = el.value;
+      if (r.local) { r.local(num(v)); return; }
       clearTimeout(r.t);
       /* 以前固定锁 2.2 秒：调完一个值，这个滑块连同整块面板在这段时间里
        * 都不接受新数据，用户看到的就是「卡住」。现在锁到命令真正返回，
@@ -1236,6 +1848,9 @@
     });
     bindRange("battSp", "battSpV", function (v) { return v + "℃"; },
       function (v) { return "batt " + v; });
+    bindRange("battStop", "battStopV",
+      function (v) { return Number(v) >= 51 ? "无上限" : v + "℃"; },
+      function (v) { return Number(v) >= 51 ? "batt stop 0" : "batt stop " + v; });
     $("battSpOff").addEventListener("change", function () {
       var el = this, off = el.checked;
       if (!off) {
@@ -1250,9 +1865,9 @@
       $("battSp").disabled = true;
       apply("batt off", "电池 NTC 伪装已关闭");
     });
-    $("unlockBtn").addEventListener("click", function () {
-      var el = this;
-      if (!hasCls(el, "on")) {
+    $("unlockOn").addEventListener("change", function () {
+      if (this.checked) {
+        this.checked = false;   /* 确认前先回弹，确认成功后 render 会置位 */
         ask("解除阶梯限流会写 0 到 charge_control_limit / thermal_charging，\n充电不再按温度降档，机身会更热。\n\n原值会备份，但不会因为电池温度高而自动撤销——\n要还原得自己点关闭。\n\n确定开启？",
           function () { apply("unlock on", "阶梯限流已解除"); });
         return;
@@ -1281,6 +1896,417 @@
         hzHard = true;
         apply("hzguard on", "已开启强制锁定");
       });
+    });
+    $("ovpOn").addEventListener("change", function () {
+      var on = this.checked;
+      apply(on ? "ovp on" : "ovp off", on ? "电压红线已开启" : "电压红线已关闭");
+    });
+    bindRange("ovpMv", "ovpMvV", function (v) { return v + "mV"; },
+      function (v) { return "ovp " + v; });
+    bindRange("chgStop", "chgStopV",
+      function (v) { return Number(v) >= 51 ? "不设" : v + "℃"; },
+      function (v) { return Number(v) >= 51 ? "batt stop chg 0" : "batt stop chg " + v; });
+    $("ufcsOn").addEventListener("change", function () {
+      var on = this.checked;
+      apply(on ? "ufcs on" : "ufcs off", on ? "UFCS 自动提流已开启" : "UFCS 自动提流已停用");
+    });
+    $("coolOn").addEventListener("change", function () {
+      var on = this.checked;
+      apply(on ? "cool on" : "cool off", on ? "降流解锁已开启" : "降流解锁已关闭");
+    });
+    $("boostOn").addEventListener("change", function () {
+      var on = this.checked;
+      apply(on ? "boost on" : "boost off", on ? "功率助推已开启（自动）" : "功率助推已关闭");
+    });
+    bindRange("boostMa", "boostMaV",
+      function (v) { return Number(v) > 0 ? v + "mA" : "自动"; },
+      function (v) { return Number(v) > 0 ? "boost " + v : "boost on"; });
+    bindRange("ufMv", "ufMvV", function (v) { return v + "mV"; },
+      function (v) { return "ufcs mv " + v; });
+    bindRange("pscale", "pscaleV", function (v) { return v + "%"; },
+      function (v) { return "pscale " + v; });
+    bindRange("ncT", "ncTV", function (v) { return "上报 " + v + "℃"; },
+      function (v) { return "noncore " + v; });
+    $("ncOff").addEventListener("change", function () {
+      if (this.checked) {
+        $("ncT").disabled = true;
+        apply("noncore off", "非核心温区伪装已关闭");
+      } else {
+        $("ncT").disabled = false;
+        apply("noncore " + $("ncT").value, "非核心温区伪装 -> " + $("ncT").value + "℃");
+      }
+    });
+    bindTap("cellsRow", function () {
+      openPop($("cellsRow"), [
+        { value: "auto", label: "自动" },
+        { value: "1", label: "单芯" },
+        { value: "2", label: "双芯" }
+      ], cellsNow, function (v) {
+        apply("cells " + v, "电芯数 -> " + (v === "auto" ? "自动" : (v === "2" ? "双芯" : "单芯")));
+      });
+    });
+    $("ovOn").addEventListener("change", function () {
+      var el = this, on = el.checked;
+      if (!on) {
+        ask("关闭后只用原厂配置，温度伪装照常，但充电曲线等改写全部失效。\n确定关闭？",
+          function () { apply("overrides off", "配置覆盖层已关闭"); },
+          function () { el.checked = true; });
+        return;
+      }
+      apply("overrides on", "配置覆盖层已开启");
+    });
+    $("updOn").addEventListener("change", function () {
+      var on = this.checked;
+      apply(on ? "update on" : "update off",
+            on ? "模块更新检查已开启" : "模块更新检查已关闭");
+    });
+    /* 外观：深色 / 浅色 / 跟随系统（KSU 设置页的单选对话框） */
+    var THEME_KEY = "qc.theme";
+    var THEME_TXT = { system: "跟随系统", light: "浅色", dark: "深色" };
+    var themeNow = "system";
+    try { themeNow = localStorage.getItem(THEME_KEY) || "system"; } catch (e) {}
+    if (themeNow !== "light" && themeNow !== "dark") themeNow = "system";
+    function syncTheme(t) {
+      if ($("themeVal")) $("themeVal").textContent = THEME_TXT[t] || THEME_TXT.system;
+    }
+    function setTheme(t) {
+      if (t !== "light" && t !== "dark") t = "system";
+      var root = document.documentElement;
+      /* 跟随系统就摘掉标记，让 prefers-color-scheme 生效 */
+      if (t === "system") root.removeAttribute("data-theme");
+      else root.setAttribute("data-theme", t);
+      try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
+      themeNow = t;
+      syncTheme(t);
+    }
+    syncTheme(themeNow);
+    /* KSU 式锚定菜单：点行 → 浮层贴在行下方，选中项打勾 */
+    var popEl = $("pop");
+    var popFor = null;
+    /* KSU GlassDropdownPopup 完整复刻（GlassMotion.kt / GlassDropdownPopup.kt）：
+       - 尺寸弹簧 ζ=0.8、k=(2π/response)²：开 0.35s / 关 0.22s
+       - 中心弹簧同式：开 0.22s（比尺寸快 → 行程是弧线）/ 关 0.35s（互换）
+       - alpha 线性：开 50ms（尺寸进度≤0.1 时强制 0）/ 关 200ms
+       - blur 只在关闭：200ms 0→30dp；打开 snap=0，没有拖影
+       - 几何：宽 0.69→1、高比 0.2→终比、圆角 4→24dp，从值的中心弧线展开
+       - 内容 scale 0.69→1，原点固定左上（TransformOrigin(0,0)）
+       弹簧是状态驱动的：连点只是改 target，位置/速度连续，无跳变。 */
+    var popEl = $("pop");
+    var popIn = $("popIn");
+    var popC = $("popInC");
+    var popFor = null;
+    var popShow = false;
+    var popGeo = null;
+    var popRaf = 0, popLast = 0;
+    var ARC = { W0: 0.69, R0: 0.2, R0PX: 4, R1PX: 24, BLUR: 30, VIS: 0.1 };
+    var TH = 0.0015;                       /* Compose visibilityThreshold */
+    var MARGIN = 16;
+
+    function spring(response) {
+      return { x: 0, v: 0, x0: 0, v0: 0, t: 0, target: 0, done: true,
+               zeta: 0.8, w0: Math.PI * 2 / response };
+    }
+    var sSize = spring(0.35), sPos = spring(0.22);
+    var twFade = { v: 0, from: 0, to: 0, t: 0, dur: 50, done: true };
+    var twSharp = { v: 1, from: 1, to: 1, t: 0, dur: 200, done: true };
+
+    function springSetSpec(s, response) { s.w0 = Math.PI * 2 / response; }
+    function springVal(s) {
+      if (s.done) return { x: s.target, v: 0 };
+      var z = s.zeta, w0 = s.w0, t = s.t;
+      var wd = w0 * Math.sqrt(1 - z * z);
+      var A = s.x0 - s.target;
+      var B = (s.v0 + z * w0 * A) / wd;
+      var e = Math.exp(-z * w0 * t);
+      return { x: s.target + e * (A * Math.cos(wd * t) + B * Math.sin(wd * t)),
+               v: e * ((-z * w0 * A + B * wd) * Math.cos(wd * t) +
+                       (-z * w0 * B - A * wd) * Math.sin(wd * t)) };
+    }
+    function springTo(s, target) {
+      var cur = springVal(s);
+      s.x0 = cur.x; s.v0 = cur.v; s.t = 0; s.target = target;
+      if (Math.abs(target - cur.x) < TH) { s.x = target; s.v = 0; s.done = true; }
+      else s.done = false;
+    }
+    function springStep(s, dt) {
+      if (s.done) return true;
+      s.t += dt;
+      var r = springVal(s);
+      s.x = r.x; s.v = r.v;
+      if (Math.abs(s.x - s.target) < TH) { s.x = s.target; s.v = 0; s.done = true; }
+      return s.done;
+    }
+    function twTo(t, to, dur) { t.from = t.v; t.to = to; t.t = 0; t.dur = dur; t.done = false; }
+    function twStep(t, dt) {
+      if (t.done) return;
+      t.t += dt * 1000;
+      var f = t.dur <= 0 ? 1 : Math.min(1, t.t / t.dur);
+      t.v = t.from + (t.to - t.from) * f;
+      if (f >= 1) { t.v = t.to; t.done = true; }
+    }
+
+    /* arcFrame：宽、高比、圆角由 sizeProgress 插值，中心由 positionProgress 插值 */
+    function popFrame() {
+      var g = popGeo, s = sSize.x, p = sPos.x;
+      var w = g.startW + (g.endW - g.startW) * s;
+      var ratio = ARC.R0 + (g.endRatio - ARC.R0) * s;
+      var h = ratio * w;
+      var rad = ARC.R0PX + (ARC.R1PX - ARC.R0PX) * s;
+      var cx = g.startCX + (g.endCX - g.startCX) * p;
+      var cy = g.startCY + (g.endCY - g.startCY) * p;
+      return { left: cx - w / 2, top: cy - h / 2, w: w, h: h, r: rad };
+    }
+    function popRender() {
+      if (!popGeo) return;
+      var fr = popFrame();
+      popEl.style.left = fr.left + "px";
+      popEl.style.top = fr.top + "px";
+      popIn.style.width = fr.w + "px";
+      popIn.style.height = fr.h + "px";
+      popIn.style.borderRadius = fr.r + "px";
+      popC.style.transform = "scale(" + (ARC.W0 + (1 - ARC.W0) * sSize.x) + ")";
+      var a = twFade.v;
+      if (popShow && sSize.x <= ARC.VIS) a = 0;
+      popEl.style.opacity = a;
+      var b = ARC.BLUR * (1 - twSharp.v);
+      popIn.style.filter = b > 0.5 ? "blur(" + b.toFixed(1) + "px)" : "";
+    }
+    function popTick(now) {
+      var dt = (now - popLast) / 1000;
+      popLast = now;
+      if (!(dt > 0) || dt > 0.032) dt = 0.016;
+      var ok = springStep(sSize, dt);
+      ok = springStep(sPos, dt) && ok;
+      twStep(twFade, dt); twStep(twSharp, dt);
+      popRender();
+      if (ok && twFade.done && twSharp.done) {
+        popRaf = 0;
+        if (!popShow) popFinishClose();
+        return;
+      }
+      popRaf = requestAnimationFrame(popTick);
+    }
+    function popStart() {
+      if (!popRaf) { popLast = performance.now(); popRaf = requestAnimationFrame(popTick); }
+    }
+    function popFinishClose() {
+      popEl.className = "pop";
+      popEl.style.opacity = "";
+      popEl.style.left = ""; popEl.style.top = "";
+      popIn.style.width = ""; popIn.style.height = "";
+      popIn.style.borderRadius = ""; popIn.style.filter = "";
+      popC.style.transform = "";
+      popC.style.width = "";
+      lockScroll(false);
+    }
+    function closePop() {
+      if (!popShow) return;
+      popShow = false;
+      popFor = null;
+      popEl.className = "pop closing";    /* 保持可见直到退场结束，期间不响应点击 */
+      springSetSpec(sSize, 0.22); springSetSpec(sPos, 0.35);
+      springTo(sSize, 0); springTo(sPos, 0);
+      twTo(twFade, 0, 200);
+      twTo(twSharp, 0, 200);
+      popStart();
+    }
+    function openPop(anchor, items, cur, cb) {
+      if (!popEl || !anchor) return;
+      if (popShow && popFor === anchor) { closePop(); return; }
+      popC.innerHTML = "";
+      for (var i = 0; i < items.length; i++) {
+        (function (it) {
+          var b = document.createElement("button");
+          b.type = "button";
+          b.innerHTML = '<span></span><span class="ck">✓</span>';
+          b.firstChild.textContent = it.label;
+          if (it.value === cur) b.className = "on";
+          b.addEventListener("click", function () {
+            closePop();
+            cb(it.value);
+          });
+          popC.appendChild(b);
+        })(items[i]);
+      }
+      /* 测量最终尺寸（popIn 回 auto，由内容撑开） */
+      popIn.style.width = ""; popIn.style.height = ""; popIn.style.borderRadius = "";
+      popIn.style.filter = "";
+      popC.style.width = "";
+      var endW = popIn.offsetWidth, endH = popIn.offsetHeight;
+      if (endW < 1 || endH < 1) return;
+      popC.style.width = endW + "px";     /* 内容定宽：几何收缩时只裁切、不重排 */
+      /* placeGlassDropdownPopup：MIUI Spinner 式，两轴锚定右侧当前值 */
+      var val = anchor.querySelector(".listVal") || anchor;
+      var vr = val.getBoundingClientRect();
+      if (!vr.width && !vr.height) vr = anchor.getBoundingClientRect();
+      var alignLeft = (vr.left + vr.width / 2) <= window.innerWidth / 2;
+      var L = alignLeft ? vr.left : (vr.right - endW);
+      L = Math.max(MARGIN, Math.min(L, window.innerWidth - endW - MARGIN));
+      var minTop = Math.min(MARGIN, Math.max(0, vr.top));
+      var below = window.innerHeight - MARGIN - vr.top;
+      var above = vr.bottom - minTop;
+      var alignTop = endH <= below || below >= above;
+      var T = alignTop ? vr.top : (vr.bottom - endH);
+      T = Math.max(minTop, Math.min(T, window.innerHeight - endH - MARGIN));
+      /* arcFrame 的起始基准：0.69 宽 × 0.2 高比的扁块，中心贴值的中心 */
+      var startW = endW * ARC.W0, startH = startW * ARC.R0;
+      var startCX = alignLeft ? (L + startW / 2) : (L + endW - startW / 2);
+      var clamped = vr.top > T && vr.bottom < (T + endH);
+      var minCY = T + startH / 2, maxCY = Math.max(T + endH - startH / 2, minCY);
+      var startCY = clamped
+        ? Math.min(Math.max(vr.top + vr.height / 2, minCY), maxCY)
+        : (alignTop ? minCY : maxCY);
+      popGeo = { endW: endW, endH: endH, endRatio: endW > 0 ? endH / endW : 1,
+                 startW: startW, startCX: startCX, startCY: startCY,
+                 endCX: L + endW / 2, endCY: T + endH / 2 };
+      popShow = true;
+      popFor = anchor;
+      popEl.className = "pop show";
+      popEl.style.pointerEvents = "";
+      springSetSpec(sSize, 0.35); springSetSpec(sPos, 0.22);
+      springTo(sSize, 1); springTo(sPos, 1);
+      twTo(twFade, 1, 50);
+      twSharp.v = 1; twSharp.done = true;   /* 打开 snap：无 blur（arcBlur entering=snap） */
+      lockScroll(true);
+      popRender();
+      popStart();
+    }
+    document.addEventListener("pointerdown", function (e) {
+      if (!popEl || popEl.className.indexOf("show") < 0) return;
+      if (popEl.contains(e.target) || e.target === popFor) return;
+      closePop();
+    }, true);
+
+    var RATES = [1000, 3000, 5000];
+    function rateText(ms) { return "每 " + (ms / 1000) + " 秒"; }
+    if ($("rateVal")) $("rateVal").textContent = rateText(pwrMs);
+    bindTap("rateRow", function () {
+      var items = [];
+      for (var i = 0; i < RATES.length; i++) items.push({ value: RATES[i], label: rateText(RATES[i]) });
+      openPop($("rateRow"), items, pwrMs, function (v) {
+        pwrMs = v;
+        try { localStorage.setItem("qc.pwrms", String(v)); } catch (e) {}
+        if ($("rateVal")) $("rateVal").textContent = rateText(v);
+        stopPower();
+        startPower();
+        toast("刷新间隔已改为" + rateText(v), false);
+      });
+    });
+
+    /* 自定义背景图：压缩后存 localStorage，避免几 MB 原图撑爆 */
+    var BG_KEY = "qc.bg";
+    var bgUrl = "";
+    try { bgUrl = localStorage.getItem(BG_KEY) || ""; } catch (e) {}
+    var bgOp = 1;
+    try {
+      var _bo = Number(localStorage.getItem("qc.bgop"));
+      if (_bo >= .1 && _bo <= 1) bgOp = _bo;
+    } catch (e) {}
+    function setBgOp(v, save) {
+      bgOp = v;
+      document.documentElement.style.setProperty("--bg-o", String(v));
+      var txt = Math.round(v * 100) + "%";
+      if ($("bgOpV")) $("bgOpV").textContent = txt;
+      var el = $("bgOp");
+      if (el && String(el.value) !== String(Math.round(v * 100)))
+        el.value = String(Math.round(v * 100));
+      if (save) { try { localStorage.setItem("qc.bgop", String(v)); } catch (e) {} }
+    }
+    function applyBg(url) {
+      var el = $("bgimg");
+      if (!el) return;
+      if (url) {
+        el.style.backgroundImage = 'url("' + url + '")';
+        document.body.classList.add("hasbg");
+        if ($("bgVal")) $("bgVal").textContent = "已设置";
+      } else {
+        el.style.backgroundImage = "none";
+        document.body.classList.remove("hasbg");
+        if ($("bgVal")) $("bgVal").textContent = "未设置";
+      }
+      var prev = $("bgPrev");
+      if (prev) {
+        prev.style.backgroundImage = url ? 'url("' + url + '")' : "none";
+        var empty = $("bgPrevEmpty");
+        if (empty) empty.style.display = url ? "none" : "";
+      }
+      if ($("bgReset")) $("bgReset").style.display = url ? "" : "none";
+    }
+    setBgOp(bgOp, false);
+    if (bgUrl) applyBg(bgUrl);
+    function openBgPage() {
+      if (bgUrl) document.body.classList.add("subopen");
+      var pg = $("bgPage");
+      if (pg) pg.className = "subpage show";
+      /* 占一条历史：系统返回手势/返回键先回这一步关掉二级页，而不是退出 WebUI */
+      try { if (location.hash !== "#bg") location.hash = "bg"; } catch (e) {}
+    }
+    function closeBgPage(fromBack) {
+      document.body.classList.remove("subopen");
+      var pg = $("bgPage");
+      if (pg) pg.className = "subpage";
+      /* 点返回按钮时把历史条目也退掉；系统返回已经退过，直接关 */
+      if (!fromBack) {
+        try { if (location.hash === "#bg") { history.back(); return; } } catch (e) {}
+      }
+    }
+    bindTap("bgRow", openBgPage);
+    bindTap("bgBack", function () { closeBgPage(false); });
+    window.addEventListener("hashchange", function () {
+      if (location.hash !== "#bg") closeBgPage(true);
+    });
+    bindRange("bgOp", "bgOpV", function (v) { return v + "%"; }, null, null,
+      function (v) { setBgOp(Number(v) / 100, true); });
+    bindTap("bgPick", function () {
+      if ($("bgFile")) $("bgFile").click();
+    });
+    if ($("bgFile")) {
+      $("bgFile").addEventListener("change", function () {
+        var f = this.files && this.files[0];
+        this.value = "";
+        if (!f) return;
+        var fr = new FileReader();
+        fr.onload = function () {
+          var img = new Image();
+          img.onload = function () {
+            var max = 1280;
+            var rr = Math.min(1, max / Math.max(img.width, img.height));
+            var cv = document.createElement("canvas");
+            cv.width = Math.round(img.width * rr);
+            cv.height = Math.round(img.height * rr);
+            cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+            var url = "";
+            try { url = cv.toDataURL("image/jpeg", .72); } catch (e) {}
+            if (!url) { toast("这张图读不出来，换一张试试", true); return; }
+            try { localStorage.setItem(BG_KEY, url); }
+            catch (e) { toast("图片太大，换一张小一点的", true); return; }
+            bgUrl = url;
+            applyBg(url);
+            toast("背景已更新", false);
+          };
+          img.onerror = function () { toast("这张图读不出来，换一张试试", true); };
+          img.src = fr.result;
+        };
+        fr.readAsDataURL(f);
+      });
+    }
+    bindTap("bgReset", function () {
+      bgUrl = "";
+      try { localStorage.removeItem(BG_KEY); } catch (e) {}
+      applyBg("");
+      toast("已恢复默认背景", false);
+    });
+
+    bindTap("themeRow", function () {
+      openPop($("themeRow"), [
+        { value: "system", label: THEME_TXT.system },
+        { value: "light", label: THEME_TXT.light },
+        { value: "dark", label: THEME_TXT.dark }
+      ], themeNow, function (v) { setTheme(v); });
+    });
+    bindTap("resetBtn", function () {
+      ask("会清空全部参数（温度模式、提流、助推、刷新率等）并恢复初始状态。\n不可撤销，确定继续？",
+        function () { apply("reset", "已恢复初始设置", { ms: 30000 }); });
     });
     bindTap("joinQun", function () { openUrl(QUN_URL); });
     bindTap("followAuthor", function () { openUrl(COOLAPK_URL); });
@@ -1340,6 +2366,117 @@
         startPower();
       }
     });
+    /* 页面切换：只让当前页留在文档流里（display 切换）。 */
+    function pageIdx(id) { return id === "page3" ? 2 : (id === "page2" ? 1 : 0); }
+    function showPage(id) {
+      var from = pageIdx(curPage), to = pageIdx(id);
+      curPage = id;
+      eachChild($("pages"), function (p) { p.className = "page"; });
+      var vp = $("vp");
+      if (vp) vp.scrollTop = 0;
+      var el = $(id);
+      if (el) el.className = "page on" + (to > from ? " pg-r" : (to < from ? " pg-l" : ""));
+      if (id === "page1") startPower(); else if (pwrTimer || pwrBusy) stopPower();
+      glass.select(to);
+      eachChild($("dock"), function (b) {
+        if (b.tagName !== "BUTTON") return;   /* 跳过滑动指示器 */
+        var on = b.getAttribute("data-page") === id;
+        b.className = on ? "on" : "";
+        b.tabIndex = on ? 0 : -1;
+        b.setAttribute("aria-selected", on ? "true" : "false");
+      });
+      try { localStorage.setItem("qc.page", id); } catch (e) {}
+    }
+    var glass = (function () {
+      var bar = $("dock"), lens = $("dockGlass"), pill = $("dockPill"), tabs = bar.querySelectorAll("button");
+      var motion = window.matchMedia("(prefers-reduced-motion: reduce)"), active = null, moved = false;
+      var x = 0, v = 0, target = 0, frame = 0, prev = 0, first = true, skip = 0, width = 0;
+      var clamp = function(n,lo,hi){return Math.max(lo,Math.min(hi,n));};
+      // Precompute a capsule normal field once per layout, never during scrolling.
+      function map(id,w,h,band){
+        var c=document.createElement("canvas"); c.width=w; c.height=h;
+        var ctx=c.getContext("2d"), img=ctx.createImageData(w,h), a=img.data, r=h/2;
+        for(var y=0,k=0;y<h;y++) for(var i=0;i<w;i++,k+=4){
+          var dx=i+.5-clamp(i+.5,r,w-r), dy=y+.5-r, d=Math.sqrt(dx*dx+dy*dy);
+          var t=clamp(1-(r-d)/band,0,1), f=(1-Math.sqrt(1-t*t))/(d||1);
+          a[k]=127.5*(1-dx*f); a[k+1]=127.5*(1-dy*f); a[k+3]=255;
+        }
+        ctx.putImageData(img,0,0);
+        $(id).setAttributeNS("http://www.w3.org/1999/xlink","href",c.toDataURL());
+      }
+      function resize(){
+        var w=bar.offsetWidth;
+        if(!w || w===width) return;
+        width=w;
+        try {
+          if(!window.CSS || !CSS.supports("backdrop-filter",'blur(4px) url("#qcLens")')) return;
+          map("qcMap",w,64,24); map("qcDropMap",Math.round((w-8)/3),56,10);
+          lens.style.backdropFilter='saturate(175%) blur(4px) url("#qcLens")';
+          bar.classList.add("refract");
+        } catch(ignore) {bar.classList.remove("refract");}
+      }
+      resize(); window.addEventListener("resize",resize);
+      function paint(){
+        var speed=motion.matches?0:Math.min(.2,Math.abs(v)*.014), press=active!==null&&!motion.matches?1:0;
+        pill.style.transform="translate3d("+(x*100)+"%,0,0) scale("+((1+.12*press)/(1-speed))+","+((1+.08*press)*(1-speed*.45))+")";
+      }
+      function step(now){
+        var dt=prev?Math.min(.032,(now-prev)/1000):.016;prev=now;
+        var k=active===null?300:850, drag=active===null?21:48;
+        for(var i=0;i<4;i++){ v+=((target-x)*k-v*drag)*dt/4; x+=v*dt/4; }
+        if(Math.abs(x-target)<.0008&&Math.abs(v)<.012){x=target;v=0;prev=frame=0;}
+        else frame=requestAnimationFrame(step);
+        paint();
+      }
+      function select(n){
+        target=n;
+        if(first||motion.matches){first=false;if(frame)cancelAnimationFrame(frame);frame=prev=v=0;x=n;paint();}
+        else if(!frame) frame=requestAnimationFrame(step);
+      }
+      function hover(n){for(var i=0;i<tabs.length;i++)tabs[i].classList.toggle("hovered",i===n);}
+      function commit(n){showPage(tabs[n].getAttribute("data-page"));}
+      var startX, startTab, unit;
+      function end(e,cancel){
+        if(active===null || (e && e.pointerId!==active))return;
+        active=null;bar.classList.remove("pressing");bar.style.removeProperty("--pull");hover(-1);
+        if(cancel||moved)skip=Date.now()+420;
+        if(cancel||!moved)select(pageIdx(curPage));else commit(Math.round(target));
+      }
+      for(var i=0;i<tabs.length;i++)(function(b,n){
+        b.setAttribute("role","tab");b.setAttribute("aria-controls",b.getAttribute("data-page"));
+        b.addEventListener("click",function(e){if(e.detail && Date.now()<skip){e.preventDefault();return;}commit(n);});
+        b.addEventListener("keydown",function(e){
+          var next={ArrowLeft:(n+2)%3,ArrowRight:(n+1)%3,Home:0,End:2}[e.key];
+          if(next===undefined)return;e.preventDefault();commit(next);tabs[next].focus();
+        });
+        b.addEventListener("pointerdown",function(e){
+          if(active!==null||e.button!==0||!e.isPrimary)return;
+          active=e.pointerId;skip=0;startX=e.clientX;startTab=n;unit=(bar.offsetWidth-8)/3;moved=false;
+          try{b.setPointerCapture(active);}catch(ignore){}
+          bar.classList.add("pressing");hover(n);select(n);
+        });
+      })(tabs[i],i);
+      bar.addEventListener("pointermove",function(e){
+        if(active!==e.pointerId)return;
+        var delta=e.clientX-startX;
+        if(!moved&&Math.abs(delta)<5)return;
+        moved=true;var raw=startTab+delta/unit, n=clamp(raw,0,2);
+        bar.style.setProperty("--pull",(4*Math.tanh((raw-n)*3))+"px");hover(Math.round(n));select(n);
+      });
+      bar.addEventListener("pointerup",function(e){end(e,false);});
+      ["lostpointercapture","pointercancel"].forEach(function(ev){bar.addEventListener(ev,function(e){end(e,true);});});
+      window.addEventListener("blur",function(){end(null,true);});
+      var angle=null;
+      window.addEventListener("deviceorientation",function(e){
+        if(document.hidden||motion.matches||e.gamma==null||e.beta==null)return;
+        var a=Math.round(Math.atan2(e.beta,e.gamma)*60/Math.PI)*3+90;
+        if(a!==angle){bar.style.setProperty("--light-angle",a+"deg");angle=a;}
+      });
+      return {select:select};
+    })();
+    var _pg = "";
+    try { _pg = localStorage.getItem("qc.page") || ""; } catch (e) {}
+    showPage(_pg === "page3" ? "page3" : (_pg === "page2" ? "page2" : "page1"));
   }
   function closest(el, tag) {
     tag = tag.toUpperCase();

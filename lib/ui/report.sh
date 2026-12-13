@@ -61,7 +61,7 @@ sd_dump_env() {
         if sd_read1 "$SD_COOL_NODE"; then
             sd_pwr_cause "$_sd_rv"
             sd_shell_state_get >/dev/null 2>&1
-            _sd_emit I env "cool_down=${_sd_rv}（${SD_COOL_NODE}） cause=${_sd_pwr_cause} shell=$(sd_state_get shell_temp 30)/${_sd_sh_st_max:--} why=${_sd_sh_st_why:--}"
+            _sd_emit I env "cool_down=${_sd_rv}（${SD_COOL_NODE}） cause=${_sd_pwr_cause} shell=${_st_shell_temp:-30}/${_sd_sh_st_max:--} why=${_sd_sh_st_why:--}"
         else
             _sd_emit W env "cool_down 节点存在但读不到（${SD_COOL_NODE}）"
         fi
@@ -148,44 +148,6 @@ sd_chg_input_v() {
 
 # 电池电流，统一换算成 µA。
 
-sd_chg_current_v() {
-    local v abs babs=0 best=0 have=0 path
-    sd_bcc_parse
-    if [ "$_sd_cell_ok" = 1 ] && [ -n "$_sd_cell_ma" ]; then
-        best=$((_sd_cell_ma * 1000))
-        case "$best" in ''|*[!0-9-]*) best=0 ;; esac
-        have=1
-        babs=$best; [ "$babs" -lt 0 ] && babs=$((-babs))
-        # 绝对值 ≥50mA 才认 bcc 的第 9 段；有的机型这一段不是总电流，读出来就是 -1~-5mA 这种噪声，会盖掉真实值。
-        [ "$babs" -ge 50000 ] && [ "$babs" -lt 15000000 ] && { _sd_rv=$best; return 0; }
-    fi
-    for v in current_now bms/current_now battery/current_avg; do
-        case "$v" in
-            current_now)
-                path="$SD_PS/battery/current_now"
-                sd_ps_attr_v current_now || sd_read1 "$path" || continue
-                ;;
-            *)
-                path="$SD_PS/$v"
-                sd_read1 "$path" || continue
-                ;;
-        esac
-        v=$_sd_rv
-        case "$v" in ''|*[!0-9-]*) continue ;; esac
-        # 单位归一在这里做：有的机型 current_now 报 mA，有的报 µA。
-        abs=$v; [ "$abs" -lt 0 ] && abs=$((-abs))
-        sd_i_norm "$path" "$abs" && abs=$_sd_rv
-        [ "$abs" -eq 0 ] && continue
-        [ "$abs" -ge 15000000 ] && continue
-        have=1
-        if [ "$best" -eq 0 ] || [ "$abs" -gt "$babs" ]; then
-            if [ "$v" -lt 0 ]; then best=$((-abs)); else best=$abs; fi
-            babs=$abs
-        fi
-    done
-    [ "$have" = 1 ] && { _sd_rv=$best; return 0; }
-    return 1
-}
 
 # 填 _sd_chg_line_v（日志行）与 _sd_chg_sig_v（判重签名）。
 
@@ -488,108 +450,6 @@ sd_chg_snapshot() {
 
 SD_MCFR_KEY=match_content_frame_rate
 
-sd_power_json() {
-    local c mv w st cap t ma src=ps cells=1 babs scale
-    local v0 v1 bv pv ma_raw="" w_raw="" pw_code=0
-
-    st=""
-    sd_ps_attr_v status && st=$_sd_rv
-    cap=""
-    sd_ps_attr_v capacity && cap=$_sd_rv
-    t=""
-    sd_batt_temp_v && t=$_sd_rv
-
-    sd_bcc_parse
-    src=ps
-    # BCC 第 9 段可能是噪声（-1~-5mA），与日志同一口径：≥50mA 才认。
-    if [ "$_sd_cell_ok" = 1 ] && [ -n "$_sd_cell_ma" ]; then
-        babs=$_sd_cell_ma; [ "$babs" -lt 0 ] && babs=$((-babs))
-        [ "$babs" -ge 50 ] && src=bcc
-    fi
-    if [ "$src" = bcc ]; then
-        v0=$_sd_cell_v0
-        v1=$_sd_cell_v1
-        c=$_sd_cell_ma
-        sd_cells_resolve "$v0" "$v1"
-        cells=$_sd_rv
-        if [ "$cells" = 2 ]; then
-            if [ "$v1" -ge 2500 ] && [ "$v1" -le 5000 ]; then
-                mv=$((v0 + v1))
-            else
-                mv=$((v0 * 2))
-            fi
-        else
-            mv=$v0
-        fi
-    else
-        c=""
-        vv=""
-        sd_ps_attr_v voltage_now && vv=$_sd_rv
-        case "$vv" in ''|*[!0-9]*) vv="" ;; esac
-        if [ -n "$vv" ]; then
-            [ "$vv" -ge 100000 ] && vv=$((vv / 1000))
-            mv=$vv
-        fi
-    fi
-
-    if [ "$src" = ps ]; then
-        sd_cells_resolve
-        cells=$_sd_rv
-        if [ -n "$mv" ]; then
-            sd_volt_pack "$mv" "$cells"
-            mv=$_sd_rv
-        else
-            for pv in "$SD_PS/bms/voltage_now" "$SD_PS/mtk-gauge/voltage_now"; do
-                sd_read1 "$pv" || continue
-                bv=$_sd_rv
-                case "$bv" in ''|*[!0-9]*) continue ;; esac
-                [ "$bv" -ge 100000 ] && bv=$((bv / 1000))
-                [ "$bv" -ge 3000 ] && [ "$bv" -le 9600 ] && { mv=$bv; break; }
-            done
-        fi
-    fi
-
-    # 电流统一走 sd_chg_current_v：单位归一与「绝对值最大者胜」都在那里，
-    # 面板不再自带一套 >=10000 就除 1000 的阈值（9999 与 10000 会差 1000 倍）。
-    if [ "$src" = ps ] && sd_chg_current_v; then
-        c=$((_sd_rv / 1000))
-    fi
-
-    if [ -n "$c" ]; then
-        case "$st" in
-            Not\ charging|*Discharging*) [ "$c" -gt 0 ] && c=$((-c)) ;;
-            *Charging*|Full)             [ "$c" -lt 0 ] && c=$((-c)) ;;
-        esac
-        scale=$(sd_state_int power_scale 100 50 200)
-        [ "$scale" -ne 100 ] && c=$((c * scale / 100))
-        ma=$c
-        ma_raw=$c
-        # 充电记 1、其余记 0：插拔那一刻两组样本不能混着算中值
-        case "$st" in *Charging*|Full) pw_code=1 ;; *) pw_code=0 ;; esac
-        sd_power_median "$ma" "$pw_code" && ma=$_sd_rv
-    fi
-
-    w=""
-    if [ -n "$ma" ] && [ -n "$mv" ]; then
-        w=$(awk -v a="$ma" -v b="$mv" 'BEGIN { printf "%.2f", (a < 0 ? -a : a) * b / 1000000 }')
-    fi
-    if [ -n "$ma_raw" ] && [ -n "$mv" ]; then
-        w_raw=$(awk -v a="$ma_raw" -v b="$mv" 'BEGIN { printf "%.2f", (a < 0 ? -a : a) * b / 1000000 }')
-    fi
-
-    case "$t" in ''|*[!0-9]*) t="" ;; esac
-    [ -n "$t" ] && { [ "$t" -ge 1 ] && [ "$t" -le 120 ] || t=""; }
-
-    case "$cap" in ''|*[!0-9]*) cap="" ;; esac
-    case "$st" in *\"*|*\\*) st="" ;; esac
-
-    sd_plat_resolve
-
-    # 不再输出 protocol：面板 2.9.67 起就不显示，"未接充电器"由 status 判断。
-    printf '{"ma":%s,"mv":%s,"w":%s,"wr":%s,"status":"%s","cap":%s,"temp":%s,"cells":%s,"cells_src":"%s","src":"%s","plat":"%s"}\n' \
-        "${ma:-null}" "${mv:-null}" "${w:-null}" "${w_raw:-null}" "${st:-Unknown}" "${cap:-null}" "${t:-null}" \
-        "$cells" "${_sd_cell_src:-default}" "$src" "$_sd_plat"
-}
 
 SD_DESC_LAST="$SD_RUN/desc.last"
 
@@ -626,7 +486,7 @@ sd_desc_text() {
     case "$n" in ''|*[!0-9]*) n=0 ;; esac
     if [ "$n" -gt 0 ]; then
         t="$t · 配置 $n 项"
-    elif [ "$(sd_state_get overrides_off 0)" = 1 ]; then
+    elif [ "${_st_overrides_off:-0}" = 1 ]; then
         t="$t · 配置改写已关闭"
     elif [ -f "$SD_BUILT" ]; then
         # 描述是用户第一眼看到的东西：「配置未挂载」不说明是漏生成还是丢文件，面板上只能看到「0 项」。
@@ -726,9 +586,9 @@ sd_diag() {
         printf '# 设备: %s\n' "$(getprop ro.product.model 2>/dev/null) $(getprop ro.build.display.id 2>/dev/null)"
         sd_plat_resolve
         printf '# 平台: %s  温度模式: %s  伪装: %s℃  core: %s  noncore: %s\n' \
-            "$_sd_plat" "$(sd_state_get temp_mode off)" \
+            "$_sd_plat" "${_st_temp_mode:-off}" \
             "$(sd_state_int shell_temp 30 20 33)" \
-            "$(sd_state_get core_temp off)" "$(sd_state_get noncore_temp off)"
+            "${_st_core_temp:-off}" "${_st_noncore_temp:-off}"
         printf '# 带 * 的温区表示 temp 已被 bind mount 顶成固定值（系统读到的不是真实温度）\n'
     } | tee "$f" 2>/dev/null
 

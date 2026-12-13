@@ -329,62 +329,7 @@ _st_hz_prev_mcfr=""
 _st_power_scale=""
 _st_batt_spoof=""
 
-sd_plat_resolve() {
-    _sd_plat_probe
-    # 平台从 other 认对之后，候选表要重算。
-    [ -n "$_sd_curr_nodes" ] || return 0
-    [ "$_sd_plat" = other ] && return 0
-    case "$_sd_curr_plat" in
-        other|"")
-            _sd_curr_nodes=""; _sd_curr_plat=""
-            # 重建成功不留痕的话，日志里和「压根没重建」长得一模一样，现场没法判断这次修复到底跑起来没有。
-            sd_info charge "平台已认对（$_sd_plat ${_sd_plat_why:-}），候选表按新平台重算" ;;
-    esac
-    return 0
-}
 
-_sd_plat_probe() {
-    # 认出 mtk/qcom 就定死；other 多半是启动早期 getprop 还没就绪，不缓存。
-    case "$_sd_plat" in mtk|qcom) return 0 ;; esac
-    # 预算按「时间窗」不按「调用次数」：_sd_curr_prepare 一轮可能被调多次（sd_scr_fcc_node 每轮都调），按次数算 8 次在一个 tick 内就烧完。
-    local _now
-    _now=$(date +%s 2>/dev/null)
-    case "$_now" in ''|*[!0-9]*) _now=0 ;; esac
-    [ -n "${_sd_plat_t0:-}" ] || _sd_plat_t0=$_now
-    [ "$_now" -gt 0 ] && [ $((_now - ${_sd_plat_t0:-0})) -ge 300 ] && return 0
-    [ "${_sd_plat_try:-0}" -ge 400 ] && return 0
-    _sd_plat_try=$(( ${_sd_plat_try:-0} + 1 ))
-    local bp sm hw hwline
-    bp=$(getprop ro.board.platform 2>/dev/null)
-    sm=$(getprop ro.soc.manufacturer 2>/dev/null)
-    hw=$(getprop ro.hardware 2>/dev/null)
-    case "$sm" in
-        *[Mm]edia[Tt]ek*|*MTK*) _sd_plat=mtk; _sd_plat_why="${bp:-$sm}"; return 0 ;;
-        *[Qq]ualcomm*)          _sd_plat=qcom; _sd_plat_why="${bp:-$sm}"; return 0 ;;
-    esac
-    case "$bp$hw" in
-        *mt[0-9][0-9][0-9][0-9]*|*MT[0-9][0-9][0-9][0-9]*|*MTK*)
-            _sd_plat=mtk
-            _sd_plat_why="${bp:-$hw}" ;;
-        *qcom*|*sm[0-9][0-9][0-9][0-9]*|*SM[0-9][0-9][0-9][0-9]*|*msm[0-9]*|*MSM[0-9]*|*kona*|*taro*|*kalama*|*crow*|*pineapple*|*canoe*|sun*)
-            _sd_plat=qcom
-            _sd_plat_why="${bp:-$hw}" ;;
-        *)
-            hwline=""
-            hwline=$(grep -m1 -i '^Hardware' /proc/cpuinfo 2>/dev/null)
-            case "$hwline" in
-                *MT[0-9]*|*[Mm]edia[Tt]ek*)
-                    _sd_plat=mtk; _sd_plat_why="cpuinfo:${hwline#*: }" ;;
-                *[Qq]ualcomm*)
-                    _sd_plat=qcom; _sd_plat_why="cpuinfo:${hwline#*: }" ;;
-                *)
-                    _sd_plat=other
-                    _sd_plat_why="${bp:-${sm:-未知}}" ;;
-            esac ;;
-    esac
-    [ -n "$_sd_plat_why" ] || _sd_plat_why="未知"
-    return 0
-}
 
 sd_plat_text() {
     sd_plat_resolve
@@ -741,20 +686,6 @@ sd_cool_node() {
     return 1
 }
 
-sd_ps_attr_v() {
-    local a="$1" p v
-    for p in $_sd_ps_nodes; do
-        sd_read1 "$SD_PS/$p/$a" || continue
-        v=$_sd_rv
-        _sd_rv=$v
-        return 0
-    done
-    return 1
-}
 
-sd_batt_status_v() {
-    sd_ps_attr_v status || _sd_rv=Unknown
-    return 0
-}
 
 sd_batt_status() { sd_batt_status_v; printf '%s' "$_sd_rv"; }
