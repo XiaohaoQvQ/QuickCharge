@@ -61,7 +61,8 @@ reapply() {
         . "$MODDIR/lib/qc.sh"
         # 函数内部把 apply 的输出重定向掉了，只能落到文件里看
         sd_spoof_apply() { printf "%s=%s " "$1" "$2" >>"$SD_DATA/reapply.out"; }
-        sd_state_get() { case "$1" in core_temp) printf 50 ;; noncore_temp) printf 45 ;; *) printf "%s" "$2" ;; esac; }
+        printf "%s\n" core_temp=50 noncore_temp=45 >"$SD_STATE" || exit 1
+        sd_state_load || exit 1
         _sd_spoof_reapply_others "$1"' _ "$1" 2>/dev/null
     cat "$BASE/data/reapply.out" 2>/dev/null
 }
@@ -73,7 +74,8 @@ reapply_off() {
     SD_DATA=$BASE/data MODDIR=$MOD sh -c '
         . "$MODDIR/lib/qc.sh"
         sd_spoof_apply() { printf "%s " "$1" >>"$SD_DATA/r3.out"; }
-        sd_state_get() { printf "%s" "$2"; }
+        printf "%s\n" core_temp=off noncore_temp=off >"$SD_STATE" || exit 1
+        sd_state_load || exit 1
         _sd_spoof_reapply_others "$1"' _ "$1" 2>/dev/null
     cat "$BASE/data/r3.out" 2>/dev/null
 }
