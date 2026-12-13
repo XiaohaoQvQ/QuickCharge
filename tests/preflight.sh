@@ -274,17 +274,21 @@ if [ "$vcch" = c ]; then
     ok "当前是 C 仓副本：跳过 2 条主仓 README 数字检查（全量请看主仓的 preflight）"
 else
 
-# 文档里的行数已经在三轮里漂移过两次，靠人眼看不住，直接和 wc -l 比。
-echo "[4] 文档数字与代码一致"
-# lib/ 已分层，核对的是全目录总行数（聚合入口 + 各域模块）
-libtotal=$(cat "$A"/lib/*.sh "$A"/lib/*/*.sh 2>/dev/null | wc -l | tr -d ' ')
-chknd "README lib/ 总行数" \
-    "$(nl "$(line 'lib/' "$A/README.md" | grep '合计' | head -1)")" "$libtotal"
-chknd "README src/qcmon.c 行数" \
-    "$(nl "$(line 'src/qcmon.c' "$A/README.md" | grep 'C 版源码' | head -1)")" "$(num "$A/src/qcmon.c")"
-chknd "README action.sh 行数" \
-    "$(nl "$(line 'action.sh' "$A/README.md" | grep '控制入口' | head -1)")" "$(num "$A/action.sh")"
-for doc in "$A"/README.md "$A"/RELEASE.md "$A"/docs/*.md; do
+echo "[4] 四语 README 与导航"
+readmes="README.md README.en.md README.ko.md README.ja.md"
+for name in $readmes; do
+    doc="$A/$name"
+    for link in $readmes; do
+        [ "$link" = "$name" ] || has "$doc" "(./$link)" "$name → $link"
+    done
+    for cmd in status check power help; do has "$doc" "sh action.sh $cmd" "$name $cmd"; done
+    has "$doc" '[!WARNING]' "$name 风险提示"
+    has "$doc" '/QuickCharge/releases/latest' "$name 下载入口"
+    count=$(grep -c '^| \*\*' "$doc")
+    [ "$count" -ge 21 ] || bad "$name 功能表不完整"
+    if [ "$name" = README.md ]; then features=$count; else chknd "$name 功能条目数" "$count" "$features"; fi
+done
+for doc in "$A"/RELEASE.md "$A"/docs/*.md; do
     for lang in zh en ko ja; do has "$doc" "id=\"$lang\"" "${doc##*/} $lang"; done
 done
 has "$A/RELEASE.md" "# $v_prop" "发布说明版本"
@@ -303,10 +307,8 @@ chknd "C README c-test 行数" \
 chknd "C README lib/qc.sh 行数" \
     "$(nl "$(line 'shell 版核心库' "$B/README.md" | head -1)")" "$(num "$B/lib/qc.sh")"
 fi
-# 参数表里的默认值和代码里的 SD_DEFAULTS 对不上，比版本号写错更容易坑人：用户会以为自己的 30 是被人改过的，调参也从错的那头开始试。
-d_doc=$(grep -F '| `shell_temp` |' "$A/README.md" | grep -o '`[0-9][0-9]*`' | head -1 | tr -d '`')
-d_code=$(sed -n 's/^shell_temp=//p' "$A/customize.sh" | head -1)
-chknd "README shell_temp 默认值" "$d_doc" "$d_code"
+has "$A/customize.sh" 'SD_DEFAULTS="temp_mode=charge' '新装默认仅充电，与四语说明一致'
+has "$A/docs/TDD.md" 'sh tests/tdd.sh quick' '开发文档提供快测命令'
 fi
 
 # 用例数静态数不出来（循环里的断言只算一行代码），要跑一遍才准。
@@ -347,7 +349,7 @@ for u in chg-unit cool-unit ovp-unit boost-unit reboot-unit state-unit mount-uni
     if [ -f "$A/tests/$u.sh" ]; then ok "快层套件 $u"; else bad "快层缺 $u"; fi
 done
 # 快层是给改代码时用的，文档里必须写出来；否则下一个人还是只会跑 full。
-has "$A/README.md" "tests/tdd.sh quick" "README 写了快层命令"
+has "$A/README.md" "./docs/TDD.md#zh" "README 提供测试文档入口"
 has "$A/docs/TDD.md" "sh tests/tdd.sh red" "TDD 文档写了红-绿流程"
 n=$(grep -rl "^t_red " "$A/tests/cases" 2>/dev/null | wc -l | tr -d ' ')
 if [ "$n" = 0 ]; then ok "用例里没有残留 t_red 占位"; else bad "$n 个用例仍是 t_red 占位"; fi

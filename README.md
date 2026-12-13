@@ -1,70 +1,66 @@
-# Quick Charge · 3.2.87
+# Quick Charge
 
-[简体中文](#zh) · [English](#en) · [한국어](#ko) · [日本語](#ja)
+**简体中文** · [English](./README.en.md) · [한국어](./README.ko.md) · [日本語](./README.ja.md)
 
-<a id="zh"></a>
+为已 Root 的 **ColorOS / realme UI** 设备提供电池监测、充电调节、温控管理和刷新率控制。用同一张面板查看功率变化、系统上报温度和模块运行状态。
 
-## 简体中文
+**[下载模块 ↗](https://github.com/XiaohaoQvQ/QuickCharge/releases/latest)** · [更新说明](./RELEASE.md#zh) · [反馈问题](https://github.com/XiaohaoQvQ/QuickCharge/issues)
 
-适用于已 Root 的 ColorOS / realme UI 设备。通过 WebUI 查看电池功率、温度和充电状态，并管理充电、温控和刷新率策略。不同机型支持的功能不同。
+> [!WARNING]
+> 这不是只读监测工具。模块可改变系统温控和充电限制，显示的温度可能低于实际温度。异常发热时立即停止充电，停用模块并重启。
 
-1. 备份当前配置，从下方 Releases 下载模块 ZIP，不要用源码包。
-2. 用 KernelSU、Magisk 或 APatch 安装并重启。管理器支持 WebUI 时可直接打开面板。
-3. 如需回退，在管理器中停用或移除模块并重启。
+## 安装与首次使用
 
-**注意：** 模块会修改系统策略，不是纯监测工具。显示的温度可能经过改写。异常发热时立即停止充电，停用模块并重启。
+1. 备份当前配置。在 Releases 下载 `QuickCharge-v版本号.zip`，不要下载 GitHub 自动生成的源码包。
+2. 用 **KernelSU、Magisk 或 APatch** 安装 ZIP 并重启。管理器支持 WebUI 时，从模块页打开面板。
+3. 先看「主页」的守护和配置状态。全新安装默认使用「仅充电」，升级时以面板中的实际设置为准。
 
-<a id="en"></a>
+## 主页 · 监测与常用设置
 
-## English
+| 功能 | 作用 |
+| --- | --- |
+| **状态概览** | 对照传感器读数和系统看到的温度，检查配置挂载与守护进程。 |
+| **电池监测** | 显示电流、功率、温度、电量和采样时间。曲线是电池侧估算值，不是充电器输出。 |
+| **温控改写范围** | 全局、仅充电或关闭。关闭此项不等于卸载模块，配置覆盖层单独控制。 |
+| **伪装温度** | 更改系统收到的机身温度，不会让硬件实际降温。 |
+| **UFCS / PPS** | 在兼容协议下自动调节请求电流。提流熔断温度决定何时停止介入；拔线后交还系统。 |
+| **极限功率** | 分别控制电池 NTC 和 CPU 温区的上报值。日常电池温度墙用于撤销电池温度改写，与充电温度墙分开。 |
+| **刷新率** | 查看当前档位，选择设备支持的刷新率。强制锁定会限制系统按内容切换，可能增加耗电。 |
+| **日志与操作** | 开关诊断日志。刷新只重读面板；重挂重新应用覆盖层；重启守护无需重启手机。 |
 
-For rooted ColorOS / realme UI devices. View battery power, temperature and charging status, and manage charging, thermal and refresh-rate settings. Support varies by device.
+## 进阶 · 充电与硬件
 
-1. Back up your settings. Download the module ZIP from Releases below, not the source archive.
-2. Install with KernelSU, Magisk or APatch and reboot. Open the WebUI if your manager supports it.
-3. To roll back, disable or remove the module in your manager and reboot.
+| 功能 | 作用 |
+| --- | --- |
+| **功耗采样** | 每 1、3 或 5 秒更新曲线，默认 3 秒。离开主页暂停采样，不改变守护周期。 |
+| **电压红线** | 按单芯电压判断是否撤销充电干预。触发锁存后需拔线解除，不能替代硬件保护。 |
+| **充电温度墙** | 仅充电模式下，真实电池温度达到设定值时撤销电池温度改写，并非停止充电。 |
+| **降流解锁** | 针对亮屏后的降流尝试调整，随后复查功率。效果取决于驱动，部分设备会回退。 |
+| **功率助推与固定电流** | 自动模式分档尝试并检查收益；固定模式使用指定电流请求。实际电流仍由设备决定。 |
+| **阶梯限流** | 单独干预厂商分档限流。此开关不按温度自动撤销，可能增加发热。 |
+| **UFCS 目标电压** | 用于调节请求电流的电池端电压参考值，不是充电器输出电压。 |
+| **功率系数与电芯数** | 校准面板读数，按自动、单芯或双芯计算功率。调整系数不会提高实际充电功率。 |
+| **非核心温区** | 独立管理其他温度传感器的上报值。具体范围取决于系统暴露的温区。 |
+| **配置覆盖层与重置** | 以挂载方式应用修改后的配置副本。关闭覆盖层不会关闭温度改写。重置会清除模块参数，建议随后重启。 |
 
-**Caution:** This module changes system policies. Displayed temperatures may be altered. If the device gets unusually hot, stop charging, disable the module and reboot.
+## 设置 · 外观与更新
 
-<a id="ko"></a>
+| 功能 | 作用 |
+| --- | --- |
+| **主题与背景** | 跟随系统、浅色或深色。可选择背景图片、调节显示强度或恢复默认。 |
+| **玻璃底栏** | 点击或拖动切换三个页面。折射和动态高光取决于 WebView 与传感器支持。 |
+| **关于与更新** | 由管理器检查新版本，不会自动刷入。关于页提供作者和交流群入口。 |
 
-## 한국어
+## 排查与回退
 
-루팅된 ColorOS / realme UI 기기용 모듈입니다. 배터리 전력, 온도, 충전 상태를 확인하고 충전, 온도 제어 및 화면 주사율 설정을 관리합니다. 지원 기능은 기기마다 다릅니다.
+不同机型、系统和充电协议的支持情况不同。没有 WebUI 时，可在 Root 终端运行以下查询。反馈问题请附机型、系统版本和脱敏日志。**完全停用**请在管理器中禁用或移除模块并重启。
 
-1. 설정을 백업하고 아래 Releases에서 소스 코드가 아닌 모듈 ZIP을 받으세요.
-2. KernelSU, Magisk 또는 APatch로 설치한 뒤 재부팅하세요. 관리자가 지원하면 WebUI를 여세요.
-3. 되돌리려면 관리자에서 모듈을 비활성화하거나 삭제한 뒤 재부팅하세요.
+```sh
+cd /data/adb/modules/quickcharge || exit 1
+sh action.sh status  # 状态
+sh action.sh check   # 适配检查
+sh action.sh power   # 实时读数
+sh action.sh help    # 命令列表
+```
 
-**주의:** 시스템 정책을 변경하며 표시 온도가 실제와 다를 수 있습니다. 기기가 비정상적으로 뜨거워지면 즉시 충전을 중단하고 모듈을 비활성화한 뒤 재부팅하세요.
-
-<a id="ja"></a>
-
-## 日本語
-
-Root 化した ColorOS / realme UI 端末向けのモジュールです。バッテリーの電力、温度、充電状態を確認し、充電・温度制御・リフレッシュレートの設定を管理できます。対応機能は機種によって異なります。
-
-1. 設定をバックアップし、下の Releases からソースコードではなくモジュール ZIP を入手します。
-2. KernelSU、Magisk または APatch でインストールし、再起動します。対応する管理アプリから WebUI を開けます。
-3. 元に戻すには、管理アプリでモジュールを無効化または削除し、再起動します。
-
-**注意：** システムの制御設定を変更するため、表示温度が実際と異なる場合があります。異常に発熱したら直ちに充電を中止し、モジュールを無効化して再起動してください。
-
-## Links
-
-[Releases](https://github.com/XiaohaoQvQ/QuickCharge/releases) · [3.2.87](RELEASE.md) · [ColorOS](docs/COLOROS-CHARGING.md) · [Screen on](docs/BRIGHT-SCREEN.md) · [Architecture](docs/TECH.md) · [Tests](docs/TDD.md) · [Publishing](docs/RELEASE.md)
-
-`quickcharge` · Shell · `sh tests/tdd.sh quick` (isolated test environment only)
-
-<details>
-<summary>开发参考 · Developer notes · 개발 정보 · 開発情報</summary>
-
-| Key | Default (°C) |
-|---|---:|
-| `shell_temp` | `30` |
-
-- `lib/` 合计 · 6835
-- `action.sh` 控制入口 · 849
-- `src/qcmon.c` C 版源码 · 8554
-
-</details>
+[亮屏耗电](./docs/BRIGHT-SCREEN.md#zh) · [充电读数](./docs/COLOROS-CHARGING.md#zh) · [架构](./docs/TECH.md#zh) · [测试](./docs/TDD.md#zh) · [发布](./docs/RELEASE.md#zh)
