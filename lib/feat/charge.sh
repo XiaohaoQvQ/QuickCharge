@@ -9,24 +9,26 @@ case "$SD_BATT_SPOOF_MAX" in ''|*[!0-9]*) SD_BATT_SPOOF_MAX=34 ;; esac
 [ "$SD_BATT_SPOOF_MAX" -lt 20 ] && SD_BATT_SPOOF_MAX=34
 
 sd_charge_batt_spoof() {
-    local real tgt base
+    local real tgt base _bs
     sd_batt_temp_v || { [ "${_sd_batt_sp_on:-0}" = 1 ] && sd_spoof_batt_off; return 1; }
     real=$_sd_rv
     case "$real" in ''|*[!0-9]*) return 1 ;; esac
 
-    base=$(sd_state_get shell_temp 30)
+    base=${_st_shell_temp:-30}
     case "$base" in ''|*[!0-9]*) base=30 ;; esac
     tgt=$SD_BATT_SPOOF_MAX
     [ "$base" -lt "$tgt" ] && tgt=$base
     _sd_batt_sp_real=$real
 
-    # 真实温度到线就撤销（同 sd_batt_sp_guard）：伪装压低温度会让系统不降流，
-    # 最后由硬件保护拉闸，功率掉到 30-40W 且不恢复。实测 RMX5200 41℃ 时 38W，
-    # 撤掉伪装后 50-65W。`batt stop 0` 可关闭，默认 40。
-    _bs=$(sd_state_int batt_stop 40 0 50)
+    # 真实温度到线就撤销：伪装压低温度会让系统不降流，最后由硬件保护拉闸，
+    # 功率掉到 30-40W 且不恢复。实测 RMX5200 41℃ 时 38W，撤掉后 50-65W。
+    # 充电模式的线单独设（默认 40，比日常的 44 早）：这里只在高功率充电时跑，
+    # 40℃ 撤销后系统读到真值会自己收流，不会弹窗也不会掉到 30W。
+    # `batt stop chg <0|36-50>` 可调，0 = 不熔断。
+    _sd_clamp "${_st_batt_stop_chg:-40}" 0 50 40; _bs=$_sd_rv
     if [ "$_bs" -gt 0 ] && [ "$real" -ge "$_bs" ]; then
         if [ "${_sd_batt_sp_on:-0}" = 1 ]; then
-            sd_spoof_batt_off
+            sd_spoof_batt_off || return 1
             sd_warn charge "电池真实 ${real}℃ ≥ ${_bs}℃，撤销电池温区伪装（交还原厂，避免硬件拉闸）"
         fi
         return 0
@@ -77,12 +79,6 @@ _sd_pwr_cause=""
 
 # 功率归因
 # 取秒级时间戳：date 失败时给 0，别让空串把整条 $(( )) 变成语法错。
-_sd_now() {
-    local t
-    t=$(date +%s 2>/dev/null)
-    case "$t" in ''|*[!0-9]*) t=0 ;; esac
-    printf '%s' "$t"
-}
 
 # 跨开机比较专用的时间基准。
 # 墙钟重启后只会变大，「now < at 说明重启过」永远不成立，cool.orig / ovp.hold
@@ -98,7 +94,7 @@ _sd_up() {
 sd_pwr_cause() {
     local cool="${1:-}" mode _bt
     _sd_pwr_cause=""
-    mode=$(sd_state_get temp_mode off)
+    mode=${_st_temp_mode:-off}
     case "$mode" in off|'') _sd_pwr_cause=spoof_off; return 0 ;; esac
     case "$cool" in
         ''|*[!0-9]*) _sd_pwr_cause=unknown; return 0 ;;
@@ -138,7 +134,7 @@ sd_pwr_brief() {
     # 壳温一个数、电池温度一个数，两个都放在同一行：cool_down 到底跟谁走，看一眼就知道。
     printf 'cool=%s cause=%s shell=%s/%s batt=%s/%s' \
         "$cool" "${_sd_pwr_cause:-?}" \
-        "$(sd_state_get shell_temp 30)" "${_sd_sh_st_max:-${_sd_sh_max:-?}}" \
+        "${_st_shell_temp:-30}" "${_sd_sh_st_max:-${_sd_sh_max:-?}}" \
         "${real:-?}" "${_sd_batt_sp_last:-off}"
 }
 
@@ -185,18 +181,16 @@ sd_cool_restore() {
     local p o at cur=""
     [ -f "$SD_COOL_ORIG" ] || return 0
     IFS='|' read -r p o at <"$SD_COOL_ORIG" 2>/dev/null
-    if [ -n "$p" ] && [ -e "$p" ]; then
-        # 只还原我们自己写进去的 0：驱动/系统已经把档位改成别的值，就别再压回去
-        # （卸载脚本一直有这个判断，守护这边漏了，跨开机残留时会写回过期档位）
-        sd_read1 "$p" && cur=$_sd_rv
-        if [ "$cur" = 0 ]; then
-            case "$o" in
-                ''|*[!0-9]*) ;;
-                *) printf '%s\n' "$o" >"$p" 2>/dev/null ;;
-            esac
-        fi
-    fi
-    rm -f "$SD_COOL_ORIG"
+    # 读取或写回失败保留记录，不覆盖驱动新值。
+    case "$o" in ''|*[!0-9]*) return 1 ;; esac
+    [ -e "$p" ] && sd_read1 "$p" || return 1
+    cur=$_sd_rv
+    case "$cur" in
+        ''|*[!0-9]*) return 1 ;;
+        0) printf '%s\n' "$o" >"$p" 2>/dev/null || return 1
+           sd_read1 "$p" && [ "$_sd_rv" = "$o" ] || return 1 ;;
+    esac
+    rm -f "$SD_COOL_ORIG" 2>/dev/null || return 1
     _sd_cool_log=""
     return 0
 }
@@ -229,7 +223,7 @@ sd_cool_tick() {
     cur=$_sd_rv
     case "$cur" in ''|*[!0-9]*) return 0 ;; esac
 
-    on=$(sd_state_get cool_unlock 1)
+    on=${_st_cool_unlock:-1}
     # 拉黑只对本次开机有效：文件里记的是 uptime，重启后 now < at 必须作废。
     _sd_cool_bad=""
     _sd_cool_bad_n=0
@@ -279,7 +273,7 @@ sd_cool_tick() {
                 fi
                 # 我们写的 0 还在、功率还是没起来：这个节点在本机对功率没用，计一次失败。
                 _sd_cool_bad_n=$((_sd_cool_bad_n + 1))
-                sd_cool_restore
+                sd_cool_restore || { sd_warn charge "档位恢复未确认，保留备份"; return 1; }
                 printf '%s|%s\n' "$now" "$_sd_cool_bad_n" >"$SD_COOL_BAD" 2>/dev/null
                 if [ "$_sd_cool_bad_n" -ge 3 ]; then
                     _sd_cool_bad=1
@@ -315,7 +309,7 @@ sd_cool_tick() {
                 sd_batt_temp_v && _bt=$_sd_rv
                 sd_info charge "壳温已压住，降流来源不在壳温：电池温度 ${_bt}℃（电池温区伪装=${_sd_batt_sp_last:-off}）" ;;
             spoof_failed)
-                sd_warn charge "壳温没压住，降流是它触发的：target=$(sd_state_get shell_temp 30)℃ 实测=${_sd_sh_st_max:-?}℃ reason=${_sd_sh_st_why:-?}" ;;
+                sd_warn charge "壳温没压住，降流是它触发的：target=${_st_shell_temp:-30}℃ 实测=${_sd_sh_st_max:-?}℃ reason=${_sd_sh_st_why:-?}" ;;
             low_power)
                 sd_warn charge "cool_down=1 = ColorOS 的「仅 10W 充电」开关被打开，与温度无关；关掉它才会恢复" ;;
             odd)
@@ -407,7 +401,7 @@ sd_unlock_restore() {
 
 sd_unlock_tick() {
     local on p cur pwr n=0 now
-    on=$(sd_state_get chg_unlock 0)
+    on=${_st_chg_unlock:-0}
     if [ "$on" != 1 ]; then
         sd_unlock_restore
         return 0
@@ -519,7 +513,7 @@ _sd_ovp_fire() {
 sd_ovp_tick() {
     local on mv warn
 
-    on=$(sd_state_get ovp_guard 1)
+    on=${_st_ovp_guard:-1}
     if [ "$on" != 1 ]; then
         [ -f "$SD_OVP_HOLD" ] && rm -f "$SD_OVP_HOLD" 2>/dev/null
         _sd_ovp_n=0
@@ -570,105 +564,9 @@ _sd_chg_sig_v=""
 
 # 有的机型 power_supply 的 voltage_now / current_max 报 mV/mA（4000 表示 4.0V），多数报 µV/µA，两者差 1000 倍。
 
-sd_bcc_parse() {
-    local raw oifs
-    _sd_cell_ok=0
-    _sd_cell_v0=0
-    _sd_cell_v1=0
-    _sd_cell_ma=""
-    _sd_cell_raw=""
-    raw=""
-    sd_read1 "$SD_OPLUS_CHG/bcc_parms" && raw=$_sd_rv
-    _sd_cell_raw=$raw
-    [ -n "$raw" ] || return 0
-    oifs=$IFS
-    IFS=,
-    set -f
-    set -- $raw
-    set +f
-    IFS=$oifs
-    [ "$#" -eq 19 ] || return 0
-    _sd_cell_v0=$7
-    _sd_cell_ma=$9
-    _sd_cell_v1=${12}
-    case "$_sd_cell_v0" in ''|*[!0-9]*) _sd_cell_v0=0 ;; esac
-    case "$_sd_cell_v1" in ''|*[!0-9]*) _sd_cell_v1=0 ;; esac
-    case "$_sd_cell_ma" in ''|*[!0-9-]*) _sd_cell_ma="" ;; esac
-    [ "$_sd_cell_v0" -gt 0 ] && [ -n "$_sd_cell_ma" ] && _sd_cell_ok=1
-    return 0
-}
 
-sd_cells_count_v() {
-    local v0="$1" v1="$2" d sum
-    _sd_rv=1
-    [ "$v0" -ge 2500 ] && [ "$v0" -le 5000 ] || return 0
-    [ "$v1" -ge 2500 ] && [ "$v1" -le 5000 ] || return 0
-    d=$((v0 - v1)); [ "$d" -lt 0 ] && d=$((-d))
-    [ "$d" -le 500 ] || return 0
-    sum=$((v0 + v1))
-    [ "$sum" -ge 7000 ] && [ "$sum" -le 9600 ] || return 0
-    _sd_rv=2
-    return 0
-}
 
-sd_cells_resolve() {
-    local v0="${1:-}" v1="${2:-}" raw rest n mode pv=""
-    _sd_cell_src=default
-    _sd_rv=1
-    mode=$(sd_state_get cells_mode auto)
-    case "$mode" in
-        1) _sd_rv=1; _sd_cell_src=manual; return 0 ;;
-        2) _sd_rv=2; _sd_cell_src=manual; return 0 ;;
-    esac
-    raw=""
-    sd_read1 "$SD_OPLUS_CHG/aging_ffc_data" && raw=$_sd_rv
-    if [ -n "$raw" ]; then
-        rest=${raw#*,}
-        n=${rest%%,*}
-        case "$n" in
-            1) _sd_rv=1; _sd_cell_src=aging; return 0 ;;
-            2) _sd_rv=2; _sd_cell_src=aging; return 0 ;;
-        esac
-    fi
-    if [ -n "$v0" ]; then
-        sd_cells_count_v "$v0" "$v1"
-        _sd_cell_src=bcc
-        return 0
-    fi
-    pv=""
-    sd_ps_attr_v voltage_now && pv=$_sd_rv
-    case "$pv" in ''|*[!0-9]*) pv="" ;; esac
-    if [ -n "$pv" ]; then
-        [ "$pv" -ge 100000 ] && pv=$((pv / 1000))
-        if [ "$pv" -ge 6000 ] && [ "$pv" -le 9600 ]; then
-            _sd_rv=2; _sd_cell_src=volt; return 0
-        fi
-    fi
-    _sd_rv=1
-    return 0
-}
 
-sd_volt_pack() {
-    local mv="${1:-}" n="${2:-2}" b=""
-    _sd_vsrc=""
-    case "$mv" in ''|*[!0-9]*) _sd_rv=""; return 0 ;; esac
-    [ "$n" = 2 ] || { _sd_rv=$mv; _sd_vsrc=raw; return 0; }
-    [ "$mv" -ge 6000 ] && { _sd_rv=$mv; _sd_vsrc=raw; return 0; }
-    [ "$mv" -ge 2500 ] || { _sd_rv=$mv; _sd_vsrc=raw; return 0; }
-
-    local p
-    for p in "$SD_PS/bms/voltage_now" "$SD_PS/mtk-gauge/voltage_now"; do
-        sd_read1 "$p" || continue
-        b=$_sd_rv
-        case "$b" in ''|*[!0-9]*) continue ;; esac
-        [ "$b" -ge 100000 ] && b=$((b / 1000))
-        if [ "$b" -ge 6000 ] && [ "$b" -le 9600 ]; then
-            _sd_rv=$b; _sd_vsrc=bms; return 0
-        fi
-    done
-    _sd_rv=$((mv * n)); _sd_vsrc=scale
-    return 0
-}
 
 # 掉功率/掉压事件：2 秒一采，只记不改。
 # 功率看电池侧，电压看输入侧：功率掉可能只是恒压段收流，电压跨档一定是重新协商。
@@ -786,41 +684,3 @@ sd_pwr_drop_watch() {
 }
 
 # 电池电流的 5 点中值。
-sd_power_median() {
-    local raw="$1" code="$2" now t c v tmp n sorted mid
-    _sd_rv=""
-    case "$raw" in ''|*[!0-9-]*) return 1 ;; esac
-    now=$(_sd_now)
-    tmp="$SD_RUN/power.tmp.$$"
-    : >"$tmp" 2>/dev/null || return 1
-    if [ -f "$SD_PWR_HIST" ]; then
-        while read -r t c v; do
-            case "$t" in ''|*[!0-9]*) continue ;; esac
-            [ "$c" = "$code" ] || continue
-            case "$v" in ''|*[!0-9-]*) continue ;; esac
-            # 时间戳必须落在最近 60 秒内。
-            [ "$t" -le "$now" ] && [ "$t" -ge $((now - 60)) ] || continue
-            printf '%s %s %s\n' "$t" "$c" "$v"
-        done <"$SD_PWR_HIST" >>"$tmp" 2>/dev/null
-    fi
-    printf '%s %s %s\n' "$now" "$code" "$raw" >>"$tmp"
-
-    n=$(wc -l <"$tmp" 2>/dev/null | tr -d ' \t')
-    case "$n" in ''|*[!0-9]*) n=0 ;; esac
-    # 只留最近 5 条
-    if [ "$n" -gt 5 ]; then
-        sed -n "$((n - 4)),\$p" "$tmp" >"$tmp.2" 2>/dev/null && mv "$tmp.2" "$tmp"
-        n=5
-    fi
-    mv "$tmp" "$SD_PWR_HIST" 2>/dev/null || rm -f "$tmp" 2>/dev/null
-
-    if [ "$n" -lt 3 ]; then _sd_rv="$raw"; return 0; fi
-    sorted=$(sed -n 's/^[0-9]* [0-9]* //p' "$SD_PWR_HIST" 2>/dev/null | sort -n)
-    n=$(printf '%s' "$sorted" | grep -c . 2>/dev/null)
-    case "$n" in ''|*[!0-9]*) n=0 ;; esac
-    [ "$n" -ge 3 ] || { _sd_rv="$raw"; return 0; }
-    mid=$(( (n + 1) / 2 ))
-    _sd_rv=$(printf '%s\n' "$sorted" | sed -n "${mid}p")
-    [ -n "$_sd_rv" ] || _sd_rv="$raw"
-    return 0
-}

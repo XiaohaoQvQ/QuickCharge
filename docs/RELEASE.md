@@ -1,55 +1,33 @@
-# 发版规范
+# 发布 · Publishing · 배포 · リリース
 
-> 这份文档是给「以后发版的人（和 AI）」看的。版号、tag、release 标题三者必须一一对应，
-> 不许出现同一版三种写法。
+[简体中文](#zh) · [English](#en) · [한국어](#ko) · [日本語](#ja)
 
-## 1. 版号唯一来源：`module.prop`
+<a id="zh"></a>
 
-| 字段 | shell 仓 | C 仓 |
-|---|---|---|
-| `version` | `3.2.44` | `3.3.18-c` |
-| `versionCode` | `3024401` | `3031800` |
+## 简体中文
 
-- 同一次改动**两仓一起发**，不允许只发一边。
-- C 仓版号与 shell 仓的对应关系：`3.2.x` ↔ `3.3.(x+1)-c`（如 3.2.44 ↔ 3.3.18-c）。
-- `versionCode` 编码：`3.2.44` → `3024401`；`3.3.18-c` → `3031800`。
-  末位 `01`／`00` 是补位，不要写成 `302440` 或 `303180`。
+同步模块版本和更新清单。核对四语说明，跑完测试，确认标签指向已验证的提交。上传下列三个附件，公开后检查下载链接与校验值。不要把源码包当安装包。
 
-## 2. tag 与 release 标题
+<a id="en"></a>
 
-| 项 | 规则 | 示例 |
-|---|---|---|
-| git tag | shell 仓带 `v` 前缀；C 仓不带 | `v3.2.44` / `3.3.18-c` |
-| **release 标题（name）** | **`Quick Charge v` + 版号**，两个仓库都是这个格式 | `Quick Charge v3.2.44` / `Quick Charge v3.3.18-c` |
-| release 说明 | 两仓各一份 `RELEASE.md`，首行 `# 版号` | `# 3.2.44` |
+## English
 
-反例：
+Match module and update metadata. Review all four translations, run the tests and tag the verified commit. Upload the three assets below, then check download links and checksums. Do not use the source archive as the installer.
 
-```
-✗ 3.2.44                   ← 少了产品名前缀
-✗ V3.2.44 / v3.2.44        ← release 标题用大写 V 或直接以 v 开头
-✗ QuickCharge v3.2.44      ← 产品名是 Quick Charge，中间有空格
-✓ Quick Charge v3.2.44
-✓ Quick Charge v3.3.18-c
-```
+<a id="ko"></a>
 
-## 3. 一次发版的固定动作
+## 한국어
 
-1. 改两仓 `module.prop`（`version` + `versionCode`）
-2. 改两仓 `update.json`（`version` / `versionCode` / `zipUrl`）
-3. 写两仓 `RELEASE.md`
-4. `sh tests/tdd.sh full` 全绿；`sh tests/preflight.sh --full <shell> <c>` 全绿
-5. 提交两仓、打 tag、push（网络抖动就重试，直到 `git ls-remote` 能看到 tag）
-6. 打包：
-   - shell 包：`META-INF action.sh customize.sh lib module.prop post-fs-data.sh service.sh uninstall.sh update.json webroot`，**不含 `bin/`**
-   - C 包：同上（不含 `lib/`），**加 `bin/qcmon`（arm64 静态）**
-7. 建 release：`name` 用 `Quick Charge v<版号>`，上传 `zip` + `update.json` + `RELEASE.md`
-8. 验证四个通道 `200`：
-   - `<repo>/releases/download/<tag>/<zip>`
-   - `<repo>/releases/latest/download/update.json`
-9. 核对：两仓 `git status` 干净、`origin/main..HEAD` 为 0、CI success
+모듈과 업데이트 정보의 버전을 맞추세요. 네 언어의 안내문을 검토하고 테스트한 커밋에 태그를 붙이세요. 아래 세 파일을 올린 뒤 다운로드 링크와 체크섬을 확인하세요. 소스 압축 파일은 설치용이 아닙니다.
 
-## 4. 历史整理记录
+<a id="ja"></a>
 
-- **2026-12-10**：两仓全部 release 标题统一为 `Quick Charge v<版号>`
-  （shell 179 个、C 79 个，C 仓按 `Quick Charge v3.3.18-c` 形式）。
+## 日本語
+
+モジュールと更新情報のバージョンを揃えます。4 言語の説明を確認し、テスト済みのコミットにタグを付けます。次の 3 ファイルをアップロードし、公開後にリンクとチェックサムを確認します。ソース一式はインストール用ではありません。
+
+`Quick Charge v3.2.87` · `v3.2.87` · `3028701`
+
+- `QuickCharge-v3.2.87.zip`
+- `update.json`
+- `RELEASE.md`

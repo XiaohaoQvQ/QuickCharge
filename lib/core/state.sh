@@ -6,7 +6,7 @@ _qc_key_known() {
     case "$1" in
         schema|temp_mode|off_manual|shell_temp|shell_temp_manual|core_temp|noncore_temp|\
 curve_offset|defrev|log_level|tick|hz|hz_prev_peak|hz_prev_min|hz_hard|hz_prev_mcfr|\
-power_scale|cells_mode|batt_spoof|batt_stop|chg_unlock|cool_unlock|overrides_off|overrides_manual|\
+power_scale|cells_mode|batt_spoof|batt_stop|batt_stop_chg|upd_check|chg_unlock|cool_unlock|overrides_off|overrides_manual|\
 vote_mode|ufcs_auto|ufcs_mv|ufcs_t|ovp_guard|ovp_mv|boost|boost_ma)
             return 0 ;;
     esac
@@ -19,7 +19,7 @@ sd_state_load() {
     _st_curve_offset=""
     _st_log_level=""; _st_tick=""; _st_defrev=""
     _st_hz=""; _st_hz_prev_peak=""; _st_hz_prev_min=""; _st_hz_hard=""; _st_hz_prev_mcfr=""; _st_power_scale=""
-    _st_cells_mode=""; _st_batt_spoof=""; _st_batt_stop=""
+    _st_cells_mode=""; _st_batt_spoof=""; _st_batt_stop=""; _st_batt_stop_chg=""; _st_upd_check=""
     _st_schema=""
     _st_shell_temp_manual=""; _st_chg_unlock=""; _st_cool_unlock=""
     _st_overrides_off=""; _st_overrides_manual=""
@@ -32,7 +32,10 @@ sd_state_load() {
         return 0
     fi
     local k v _unknown="" _uk
-    while IFS='=' read -r k v; do
+    local _cr
+    _cr=$SD_CR
+    while IFS='=' read -r k v || [ -n "$k" ]; do
+        v=${v%"$_cr"}
         case "$k" in
             ''|*[!a-z_]*) continue ;;
             schema)   _st_schema=$v ;;
@@ -87,7 +90,9 @@ sd_state_get() {
         power_scale)    printf '%s' "${_st_power_scale:-${2:-100}}" ;;
         cells_mode)     printf '%s' "${_st_cells_mode:-${2:-auto}}" ;;
         batt_spoof)     printf '%s' "${_st_batt_spoof:-${2:-off}}" ;;
-        batt_stop)      printf '%s' "${_st_batt_stop:-${2:-40}}" ;;
+        batt_stop)      printf '%s' "${_st_batt_stop:-${2:-44}}" ;;
+        batt_stop_chg)  printf '%s' "${_st_batt_stop_chg:-${2:-40}}" ;;
+        upd_check)      printf '%s' "${_st_upd_check:-${2:-1}}" ;;
         chg_unlock)     printf '%s' "${_st_chg_unlock:-${2:-0}}" ;;
         cool_unlock)    printf '%s' "${_st_cool_unlock:-${2:-1}}" ;;
         shell_temp_manual) printf '%s' "${_st_shell_temp_manual:-${2:-0}}" ;;
@@ -109,12 +114,10 @@ sd_state_set() {
     [ "$_sd_st_loaded" = 1 ] || sd_state_load
     case "$k" in
         ''|*[!a-z_]*) return 1 ;;
-        log_level) _st_log_level=$v
-                   case "$v" in 0|1|2|3|4) _sd_lv=$v ;; esac ;;
-        *) eval "_st_$k=\$v" ;;
+        log_level) [ "$v" = 0 ] || v=2 ;;
     esac
-    _qc_key_known "$k" || sd_warn state "写入未知键 $k=$v（该键不会被读取，检查拼写）"
-    [ -f "$SD_STATE" ] || : >"$SD_STATE"
+    _qc_key_known "$k" || sd_warn state "写入未知键 $k（该键不会被读取）"
+    local _bad=0 _src=/dev/null
 
     # 锁里记 pid：超时只清「持有者已经不在」的锁。原来无条件 rmdir，
     # 撞上别人正写的时候会把锁删掉，于是一起进临界区、后写的把先写的盖掉。
@@ -122,40 +125,52 @@ sd_state_set() {
     while [ "$_i" -lt 200 ]; do
         if mkdir "$_lk" 2>/dev/null; then _got=1; break; fi
         _h=""
-        read -r _h 2>/dev/null <"$_lk/pid"
+        read -r _h 2>/dev/null <"$_lk/pid" || _h=""
         case "$_h" in ''|*[!0-9]*) _h=0 ;; esac
-        if [ "$_h" -gt 1 ] && kill -0 "$_h" 2>/dev/null; then
+        if { [ "$_h" -le 1 ] && [ "$_i" -lt 100 ]; } || { [ "$_h" -gt 1 ] && kill -0 "$_h" 2>/dev/null; }; then
             # 持有者还活着：等它写完。直接放弃会「返回成功但一个字都没落地」，
             # 界面显示已更新、state.conf 还是旧值，比写坏更难查。
             _i=$((_i + 1))
             sleep 0.01 2>/dev/null
             continue
         fi
-        rm -rf "$_lk" 2>/dev/null
+        # 只回收观察到的旧持有者；初始化中的锁先等待。
+        if [ "$_h" -gt 1 ] && [ "$(cat "$_lk/pid" 2>/dev/null)" = "$_h" ]; then
+            rm -f "$_lk/pid" 2>/dev/null
+        fi
+        rmdir "$_lk" 2>/dev/null
         _i=$((_i + 1))
     done
     if [ "$_got" != 1 ]; then
         sd_warn state "状态锁获取失败，本次写入丢弃: $k=$v"
         return 1
     fi
-    printf '%s\n' "$$" >"$_lk/pid" 2>/dev/null
-
-    _bad=0
-    if grep -q "^$k=" "$SD_STATE" 2>/dev/null; then
-        _tmp="$SD_STATE.t.$$"
-        _ok=0
-        if awk -v k="$k" -v v="$v" 'BEGIN{FS="="} $1==k{print k"="v;next}{print}' \
-                "$SD_STATE" >"$_tmp" 2>/dev/null && [ -s "$_tmp" ]; then
-            mv -f "$_tmp" "$SD_STATE" && _ok=1
-        fi
-        rm -f "$_tmp" 2>/dev/null
-        [ "$_ok" = 1 ] || _bad=1
+    if ! printf '%s\n' "$$" >"$_lk/pid"; then
+        rmdir "$_lk" 2>/dev/null
+        return 1
+    fi
+    # 新增和替换共用一次提交，保留无换行的末行；成功后再发布缓存。
+    _tmp="$SD_STATE.t.$$"
+    [ ! -e "$SD_STATE" ] || _src=$SD_STATE
+    if [ "$_src" != /dev/null ] && [ ! -f "$_src" ]; then
+        _bad=1
+    elif QC_VALUE="$v" awk -F= -v k="$k" '
+        {sub(/\r$/, "")}
+        $1==k {if (!seen++) print k "=" ENVIRON["QC_VALUE"]; next}
+        {print}
+        END {if (!seen) print k "=" ENVIRON["QC_VALUE"]}' "$_src" >"$_tmp" &&
+        [ -s "$_tmp" ] && mv -f "$_tmp" "$SD_STATE"; then
+        eval "_st_$k=\$v"
+        [ "$k" != log_level ] || qc_log_level "$v"
     else
-        printf '%s=%s\n' "$k" "$v" >>"$SD_STATE" 2>/dev/null || _bad=1
+        _bad=1
+        rm -f "$_tmp" 2>/dev/null
     fi
     # 只删自己建的锁
     _h=""; read -r _h 2>/dev/null <"$_lk/pid"
-    [ "$_h" = "$$" ] && rm -rf "$_lk" 2>/dev/null
+    if [ "$_h" = "$$" ]; then
+        rm -f "$_lk/pid" && rmdir "$_lk" 2>/dev/null
+    fi
     # 失败要返回非 0：以前这里静默成功，界面上显示「已更新」，state.conf 还是旧值
     if [ "$_bad" = 1 ]; then
         sd_warn state "状态写入失败: $k=$v"

@@ -14,10 +14,18 @@ sd_hz_supported() {
 
 _sd_hz_list() {
     local f="$SD_RUN/hz.list" v
-    if [ -s "$f" ]; then cat "$f"; return 0; fi
+    if [ -s "$f" ]; then IFS= read -r v <"$f" || :; printf '%s' "$v"; return 0; fi
+    local now stamp=0
+    _sd_uptime; now=$_sd_rv
+    if [ -f "$f.retry" ]; then
+        read -r stamp <"$f.retry" || :
+        case "$stamp" in ''|*[!0-9]*) stamp=0 ;; esac
+        if [ "$now" -gt 0 ] && [ "$now" -ge "$stamp" ] && [ $((now-stamp)) -lt 30 ]; then return 0; fi
+    fi
     v=$(sd_hz_supported 2>/dev/null | tr '\n' ' ')
     v=${v% }
-    [ -n "$v" ] && printf '%s' "$v" >"$f" 2>/dev/null
+    if [ -n "$v" ]; then printf '%s' "$v" >"$f" 2>/dev/null
+    else printf '%s\n' "$now" >"$f.retry" 2>/dev/null; fi
     printf '%s' "$v"
 }
 
@@ -35,12 +43,12 @@ sd_hz_now() {
 
 sd_hz_want() {
     local v
-    v=$(sd_state_get hz off)
+    v=${_st_hz:-off}
     case "$v" in ''|off|*[!0-9]*) return 1 ;; esac
     printf '%s' "$v"
 }
 
-sd_hz_hard() { [ "$(sd_state_get hz_hard 0)" = "1" ]; }
+sd_hz_hard() { [ "${_st_hz_hard:-0}" = "1" ]; }
 
 _hz_peak=""
 _hz_min=""
@@ -164,13 +172,13 @@ sd_hz_set() {
         return 1
     fi
 
-    if [ "$(sd_state_get hz off)" = "off" ]; then
+    if [ "${_st_hz:-off}" = "off" ]; then
         sd_state_set hz_prev_peak "$(settings get system peak_refresh_rate 2>/dev/null | tr -d '\r')"
         sd_state_set hz_prev_min  "$(settings get system min_refresh_rate 2>/dev/null | tr -d '\r')"
         sd_state_set hz_prev_mcfr ""
     fi
 
-    prev_hard=$(sd_state_get hz_hard 0)
+    prev_hard=${_st_hz_hard:-0}
     case "$force" in soft) sd_state_set hz_hard 0 ;; hard) sd_state_set hz_hard 1 ;; esac
 
     sd_hz_write "$v"

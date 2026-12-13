@@ -197,8 +197,8 @@ _sd_spoof_reapply_others() {
     for s in core noncore batt; do
         [ "$s" = "$1" ] && continue
         case "$s" in
-            core)    v=$(sd_state_get core_temp off) ;;
-            noncore) v=$(sd_state_get noncore_temp off) ;;
+            core)    v=${_st_core_temp:-off} ;;
+            noncore) v=${_st_noncore_temp:-off} ;;
             batt)    v="${_sd_batt_sp_last:-}" ;;
             *)       continue ;;
         esac
@@ -240,15 +240,28 @@ _sd_batt_sp_last=""
 _sd_batt_sp_on=0
 
 sd_spoof_batt_off() {
-    local e z t n=0
+    local e z t n=0 pending=0
     _sd_zones_ready
     for e in $_sd_zones; do
-        z=${e%%:*}
-        t=${e#*:}
+        z=${e%%:*}; t=${e#*:}
         sd_zone_in_scope "$t" batt || continue
-        { umount "$z/temp" 2>/dev/null || umount -l "$z/temp" 2>/dev/null; } && n=$((n + 1))
+        sd_spoof_file "$z" || continue
+        # 仅解除本模块的绑定，失败时保留记录。
+        if [ ! -e "$z/temp" ]; then pending=1; continue; fi
+        if [ "$_sd_sf" -ef "$z/temp" ]; then
+            if ! umount "$z/temp" 2>/dev/null && ! umount -l "$z/temp" 2>/dev/null; then
+                pending=1; continue
+            fi
+            if [ "$_sd_sf" -ef "$z/temp" ]; then pending=1; continue; fi
+            n=$((n + 1))
+        fi
         sd_spoof_unlink "$z"
     done
+    if [ "$pending" = 1 ]; then
+        _sd_batt_sp_on=1; _sd_batt_sp_last=""
+        sd_warn thermal "电池温区尚未完全恢复，保留记录"
+        return 1
+    fi
     _sd_batt_sp_last=""
     _sd_batt_sp_on=0
     [ "$n" -gt 0 ] && sd_dbg thermal "撤销电池温区伪装 $n 个"
@@ -258,28 +271,34 @@ sd_spoof_batt_off() {
 sd_batt_sp_guard() {
     local want _bs
     # charge 模式由 sd_charge_tick 自己管电池温区（目标 = min(壳温, 34)）。
-    # 注意：3.2.30 起按使用者要求取消了所有基于真实温度的自动撤销，
-    # 这里不做熔断，高温保护只剩充电 IC 的硬件层。
     [ "${_st_temp_mode:-}" = charge ] && return 0
-    want=$(sd_state_get batt_spoof off)
+    want=${_st_batt_spoof:-off}
     case "$want" in
         ''|off|0)
             [ "${_sd_batt_sp_on:-0}" = 1 ] && sd_spoof_batt_off
             return 0 ;;
-        *[!0-9]*) return 0 ;;
+        *[!0-9]*) sd_spoof_batt_off; return 1 ;;
     esac
     [ "$want" -ge 20 ] && [ "$want" -le 45 ] || { sd_spoof_batt_off; return 1; }
     [ "${_st_temp_mode:-}" = off ] && { sd_spoof_batt_off; return 0; }
 
     # 真实温度到线就撤销：伪装把系统看到的电池温度压低，系统就不主动降流，
     # 最后只能由充电 IC / 电池保护板硬件拉闸——功率从 60W+ 掉到 30-40W 且不会自己恢复。
-    # 实测 RMX5200：真实 41℃、伪装 30℃ 时只有 38W；撤掉伪装后回到 50-65W。
-    # 阈值可调：`batt stop 0` = 不熔断（要极限速度、自己承担硬件拉闸），默认 40。
-    _bs=$(sd_state_int batt_stop 40 0 50)
-    if [ "$_bs" -gt 0 ] && sd_batt_temp_v && [ "$_sd_rv" -ge "$_bs" ]; then
+    #
+    # 日常/游戏这条线是 44℃，不是充电时的 40℃：撤销伪装后系统立刻读到真值，
+    # 游戏（尤其边充边玩）会直接弹「设备温度过高」。历史教训：3.2.27 用 42℃ 就弹，
+    # 3.2.29 抬到 44 才安静；44 仍能在 45~46℃ 硬件拉闸前收手。
+    # `batt stop <0|36-50>` 可调，0 = 不熔断。
+    _sd_clamp "${_st_batt_stop:-44}" 0 50 44; _bs=$_sd_rv
+    if ! sd_batt_temp_v; then
+        sd_spoof_batt_off
+        return 1
+    fi
+    local real="$_sd_rv"
+    if [ "$_bs" -gt 0 ] && [ "$real" -ge "$_bs" ]; then
         if [ "${_sd_batt_sp_on:-0}" = 1 ]; then
-            sd_spoof_batt_off
-            sd_warn thermal "电池真实 ${_sd_rv}℃ ≥ ${_bs}℃，撤销电池温区伪装（交还原厂，避免硬件拉闸）"
+            sd_spoof_batt_off || return 1
+            sd_warn thermal "电池真实 ${real}℃ ≥ ${_bs}℃，撤销电池温区伪装（交还原厂，避免硬件拉闸）"
         fi
         return 1
     fi

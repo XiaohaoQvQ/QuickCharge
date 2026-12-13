@@ -131,13 +131,10 @@ sd_set_log() {
         *) printf '用法: level on|off\n'; return 1 ;;
     esac
     if [ "$v" = 0 ]; then
-        sd_info log "日志关闭（级别 0）"
-        sd_state_set log_level 0
-        qc_log_level 0
+        sd_state_set log_level 0 || return 1
         return 0
     fi
-    sd_state_set log_level "$v"
-    qc_log_level "$v"
+    sd_state_set log_level "$v" || return 1
     sd_session log "日志开启 level=$v"
     sd_dump_env
     # C 守护下一拍就会打首帧，shell 再打一条只会在同一秒里重复

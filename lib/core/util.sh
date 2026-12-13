@@ -172,11 +172,16 @@ _sd_cur_lock=""
 _sd_cur_ua_locked() {
     local f="${SD_DATA:-}/cur.unit"
     [ "${_sd_cur_lock:-}" = ua ] && return 0
-    [ -n "${SD_DATA:-}" ] && [ "$(tr -d '\r\n' <"$f" 2>/dev/null)" = ua ] && { _sd_cur_lock=ua; return 0; }
+    local cached=""
+    if [ -n "${SD_DATA:-}" ] && [ -f "$f" ]; then
+        IFS= read -r cached <"$f" || :
+        if [ "${cached%"$SD_CR"}" = ua ]; then _sd_cur_lock=ua; return 0; fi
+    fi
     return 1
 }
 
 _sd_cur_ua_lock() {
+    _sd_cur_ua_locked && return 0
     _sd_cur_lock=ua
     [ -n "${SD_DATA:-}" ] && printf 'ua\n' >"${SD_DATA}/cur.unit" 2>/dev/null
     return 0
@@ -302,6 +307,35 @@ sd_prop_get() {
     grep -a "^$k=" "$f" 2>/dev/null | head -1 | cut -d= -f2-
 }
 
+# 模块更新检查开关：管理器（KSU / Magisk / APatch）只认 module.prop 的 updateJson 行。
+# 关掉就把它注释掉，管理器扫描模块时读不到声明，自然不再提示更新；打开再恢复。
+# 不改版本号、不动远端清单，任何管理器都能立刻生效（重新进模块页即可）。
+sd_set_update_check() {
+    local on="$1" f="${MODDIR:-}/module.prop"
+    [ -n "${MODDIR:-}" ] && [ -f "$f" ] || { echo "找不到 module.prop"; return 1; }
+    case "$on" in
+        on|1)
+            if grep -q '^updateJson=' "$f" 2>/dev/null; then
+                sd_state_set upd_check 1
+                echo "模块更新检查 -> 开启（管理器会检测新版本）"
+                return 0
+            fi
+            if grep -q '^#updateJson=' "$f" 2>/dev/null; then
+                sed -i 's|^#updateJson=|updateJson=|' "$f"
+            else
+                printf 'updateJson=https://github.com/XiaohaoQvQ/QuickCharge/releases/latest/download/update.json\n' >>"$f"
+            fi
+            grep -q '^updateJson=' "$f" 2>/dev/null || { echo "写入 module.prop 失败"; return 1; }
+            sd_state_set upd_check 1
+            echo "模块更新检查 -> 开启（管理器会检测新版本）" ;;
+        off|0)
+            sed -i 's|^updateJson=|#updateJson=|' "$f" 2>/dev/null
+            sd_state_set upd_check 0
+            echo "模块更新检查 -> 关闭（管理器不再检测）" ;;
+        *) echo "用法: update on|off"; return 1 ;;
+    esac
+}
+
 # 通道判定：两个包共用同一份脚本，靠 module.prop 的 channel 决定谁来跑。
 
 sd_channel() {
@@ -350,7 +384,7 @@ sd_batt_temp_v() {
         [ -f "$p" ] || continue
         while read -r line; do
             case "$line" in
-                TEMP=*) _sd_batt_temp_norm "${line#TEMP=}" && return 0 ;;
+                TEMP=*|POWER_SUPPLY_TEMP=*) _sd_batt_temp_norm "${line#*=}" && return 0 ;;
             esac
         done <"$p"
     done

@@ -1,65 +1,27 @@
-# 亮屏掉功率：来源与两条应对路径
+# 亮屏耗电 · Screen on · 화면 켜짐 · 画面点灯時
 
-## 现象
+[简体中文](#zh) · [English](#en) · [한국어](#ko) · [日本語](#ja)
 
-息屏能 30~60W，一亮屏掉到 7~9W，有时 5W。温度不高、`cool_down` 也是 0。
+<a id="zh"></a>
 
-## 来源
+## 简体中文
 
-一加 / OPPO 的充电驱动在 `fb_notifier` 里对屏幕事件做了硬限流：
+亮屏后，屏幕和应用会消耗更多电量，电池净输入功率可能下降。用同一充电器、相近电量和温度比较亮屏与息屏读数。记录电量、温度、状态和时间，不要只看峰值。
 
-```c
-case FB_BLANK_UNBLANK:
-    chip->screen_on = 1;
-    reset_max_fcc_ma(chip, SCREEN_ON_MAX_FCC_MA, true);
-```
+<a id="en"></a>
 
-`SCREEN_ON_MAX_FCC_MA` 常见 1500~2000mA，按 8V 算就是 12~16W 输入、7~9W 进电池。
-这一步发生在驱动里，与温控、与 `cool_down` 都无关——所以调温度墙没有用。
+## English
 
-## 两条路径
+The display and apps draw power, so less may reach the battery with the screen on. Compare both states using the same charger at similar battery levels and temperatures. Record charge level, temperature, status and time rather than just peak watts.
 
-### 1. 内核参数（首选）
+<a id="ko"></a>
 
-部分内核导出 `ignore_screen_state`：
+## 한국어
 
-```
-/sys/class/oplus_chg/battery/ignore_screen_state
-```
+화면과 앱이 전력을 사용하면 배터리에 들어가는 순전력이 줄 수 있습니다. 같은 충전기를 사용하고 배터리 잔량과 온도가 비슷할 때 화면을 켠 상태와 끈 상태를 비교하세요. 최댓값뿐 아니라 잔량, 온도, 상태와 시각도 기록하세요.
 
-写 `1`，驱动就不再按屏幕状态压 FCC。语义上等价于「息屏保持亮屏设置」。
-模块在接管时写 1，退出（拔线、切关闭、息屏）写回原值。
+<a id="ja"></a>
 
-### 2. 电池侧 FCC 回写
+## 日本語
 
-没有该参数时，只能自己顶回去：
-
-1. 息屏时驱动会把 FCC 放开到协议允许的峰值 → 这是**唯一能学到的真实上限**，记进 `fcc.norm`；
-2. 亮屏后驱动把 FCC 压到屏幕档 → 模块按学到的峰值写回；
-3. 只有当前值低于目标的 3/4 才写，避免和驱动的动态计算拉锯。
-
-**息屏绝不写。** 那个时刻驱动正在重算 FCC，模块插一脚等于替驱动踩刹车：实测 60W
-机型会掉到 30W 档，而且压住之后驱动没机会放开，下轮学到的还是低值，基准永远不对。
-
-## 与 UFCS / PPS 提流的关系
-
-提流写的是协议侧票，FCC 是电池侧闸。内核取两者最小值，FCC 压着时分协议票写多高都没用。
-所以 `sd_scr_tick` 发现 `ufcs.lease` 存在就主动释放 FCC 接管并跳过，把通道让给协议票。
-
-## 状态怎么看
-
-```sh
-sh action.sh status | grep -E '亮屏|提流'
-sh action.sh check
-```
-
-| 状态 | 含义 |
-|---|---|
-| `kernel` | 走内核参数，最稳 |
-| `fcc` | 走电池侧回写 |
-| `未学` | 还没在息屏拿到合格基准（< 2500mA 不算） |
-| `本机不支持` | 两个节点都没有 |
-
-电池温度不参与判断：亮屏就把息屏学到的峰值顶回去，这一路没有温度上限。
-温度保护默认只剩系统自身温控：3.2.30 起整机不设温度上限。
-UFCS 提流有一条自己的熔断线（`ufcs_t`，默认 46℃，36–100，0=无上限）。
+画面やアプリが電力を使うため、点灯中はバッテリーへの正味の入力電力が下がることがあります。同じ充電器を使い、残量と温度が近い条件で点灯時と消灯時を比較します。最大値だけでなく残量、温度、状態、時刻も記録してください。

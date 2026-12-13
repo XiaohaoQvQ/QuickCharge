@@ -38,6 +38,15 @@ case "$pid" in
 esac
 rm -rf "$SD_RUN/daemon.lock" "$SD_RUN/daemon.pid" 2>/dev/null
 
+# pid 文件可能丢失或损坏（写失败 / rm -rf 后残留），此时按路径兜底扫一遍，
+# 防止 shell 守护（cmdline 含本模块 service.sh）或 C 守护（files/qcmon）活着残留。
+# 路径里带本模块目录，不会误伤其他模块的同名脚本。
+if [ -n "$MODDIR" ] && command -v pkill >/dev/null 2>&1; then
+    pkill -TERM -f "$MODDIR/service.sh" 2>/dev/null
+    pkill -TERM -f "$MODDIR/files/qcmon" 2>/dev/null
+    pkill -TERM -f "$MODDIR/bin/qcmon" 2>/dev/null
+fi
+
 unmount_one() {
     [ -n "$1" ] || return 0
     umount "$1" 2>/dev/null || umount -l "$1" 2>/dev/null

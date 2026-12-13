@@ -320,7 +320,7 @@ sd_scr_release() {
 }
 
 sd_scr_state() {
-    [ "$(sd_state_get temp_mode off)" = off ] && { printf 'disabled'; return 0; }
+    [ "${_st_temp_mode:-off}" = off ] && { printf 'disabled'; return 0; }
     if [ -f "$SD_SCR_FAIL" ]; then
         # 「不支持」是某次写照失败后的快照，不是机器的永久属性：节点换了、权限变了、系统升级补上了可写节点，都应该重试。
         if sd_scr_node || sd_scr_fcc_node 2>/dev/null; then
@@ -340,7 +340,7 @@ sd_scr_state() {
 sd_scr_tick() {
     local mode bt rc key hot_lim now
     [ "$_sd_st_loaded" = 1 ] || sd_state_load
-    mode=$(sd_state_get temp_mode off)
+    mode=${_st_temp_mode:-off}
 
     if [ "$mode" = off ]; then
         if sd_scr_active; then
@@ -459,7 +459,7 @@ SD_BOOST_TRY="$SD_RUN/boost.try"
 _sd_boost_at=0
 _sd_boost_log=""
 
-sd_boost_on() { [ "$(sd_state_get boost 1)" = 1 ]; }
+sd_boost_on() { [ "${_st_boost:-1}" = 1 ]; }
 
 sd_boost_reset() {
     rm -f "$SD_BOOST_TGT" "$SD_BOOST_BEST" "$SD_BOOST_PWR" "$SD_BOOST_LOCK" \
@@ -507,7 +507,7 @@ sd_boost_tick() {
     fi
 
     # 温度模式关掉 = 用户不想让模块干预充电，boost 也一起停
-    if [ "$(sd_state_get temp_mode off)" = off ]; then
+    if [ "${_st_temp_mode:-off}" = off ]; then
         [ -f "$SD_BOOST_TGT" ] && sd_boost_reset
         return 0
     fi
@@ -546,7 +546,7 @@ sd_boost_tick() {
     pwr=$_sd_rv
 
     # 手动指定目标：跳过爬坡，直接压住
-    tgt=$(sd_state_int boost_ma 0 0 12000)
+    _sd_clamp "${_st_boost_ma:-0}" 0 12000 0; tgt=$_sd_rv
     if [ "$tgt" -gt 0 ]; then
         prev=$(cat "$SD_BOOST_TGT" 2>/dev/null)
         case "$prev" in ''|*[!0-9]*) prev=0 ;; esac

@@ -275,24 +275,3 @@ sd_shell_bind() {
     done
     [ "$n" -gt 0 ]
 }
-
-sd_shell_unbind() {
-    local e z n=0
-    sd_shell_scan
-    for e in $_sd_sh_zones; do
-        z=${e%%:*}
-        { umount "$z/temp" 2>/dev/null || umount -l "$z/temp" 2>/dev/null; } && n=$((n + 1))
-    done
-    return 0
-}
-
-# 一行摘要，给 [env] 用：shell=30/38f 表示目标 30、实测最大 38、f=没压住
-sd_shell_brief() {
-    local want="${1:-}" got="${_sd_sh_max:-?}" tag=""
-    [ -n "$want" ] || want=-
-    case "${_sd_sh_st_ok:-}" in
-        1) tag="" ;;
-        *) tag=f ;;
-    esac
-    printf '%s/%s%s' "$want" "$got" "$tag"
-}

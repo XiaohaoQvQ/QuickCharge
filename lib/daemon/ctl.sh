@@ -279,5 +279,3 @@ sd_wait_boot() {
     done
     return 0
 }
-
-_sd_ps_nodes="battery mtk-battery mtk-gauge bms"
