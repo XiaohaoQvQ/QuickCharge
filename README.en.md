@@ -15,6 +15,8 @@ Battery monitoring, charging controls, thermal settings and refresh-rate managem
 2. Install the ZIP with **KernelSU, Magisk or APatch** and reboot. Open the module panel if your manager supports WebUI.
 3. Check daemon and configuration status on Home. Fresh installs default to charging-only mode. After an upgrade, check the current settings in the panel.
 
+Tap the orange value beside a slider for numeric input. Range and step are checked before submission.
+
 ## Home · Monitoring and controls
 
 | Feature | What it does |

@@ -1,4 +1,4 @@
-# 3.2.87
+# 3.2.88
 
 [简体中文](#zh) · [English](#en) · [한국어](#ko) · [日本語](#ja)
 
@@ -6,24 +6,32 @@
 
 ## 简体中文
 
-精简功率采样和状态查询，减少重复读写与子进程。底栏支持拖动、回弹和玻璃效果。修正温度失读时的处理及配置保存失败后的状态显示。已做模拟测试，未完成真机充电验证。
+- 点击滑块旁的橙色数值即可用数字键盘输入，提交前检查范围和步长。
+- 强制锁定同时校验最高和最低刷新率。连续三次补写失败后暂停 60 秒再试。
+- 面板区分目标与当前刷新率。已通过模拟测试，未验证真机游戏 FPS。
 
 <a id="en"></a>
 
 ## English
 
-Power sampling and status queries now use fewer subprocesses and repeated reads. The glass navigation bar supports dragging and spring motion. Fixed handling of missing temperature readings and failed settings writes. Tested with simulated data, not verified during real charging.
+- Tap the orange value beside a slider for numeric input. Range and step are checked before submission.
+- Hard lock now verifies both refresh-rate limits. After three failed repairs, it waits 60 seconds before retrying.
+- The panel distinguishes target and current Hz. Tested with simulated data, not in games on a physical device.
 
 <a id="ko"></a>
 
 ## 한국어
 
-전력 측정과 상태 조회에서 중복 읽기와 하위 프로세스를 줄였습니다. 유리 효과 하단 바에 드래그와 탄성 애니메이션을 추가했습니다. 온도 읽기 및 설정 저장 실패 시의 처리를 수정했습니다. 모의 데이터로 테스트했으며 실제 기기 충전은 검증하지 않았습니다.
+- 슬라이더 옆 주황색 값을 누르면 숫자 키패드가 열립니다. 적용 전에 범위와 단위를 확인합니다.
+- 강제 고정 시 최대·최소 주사율을 모두 확인합니다. 복구가 세 번 연속 실패하면 60초 뒤에 다시 시도합니다.
+- 목표 주사율과 현재 주사율을 구분해 표시합니다. 모의 테스트를 통과했으며 실제 기기의 게임 FPS는 검증하지 않았습니다.
 
 <a id="ja"></a>
 
 ## 日本語
 
-電力測定と状態取得で重複する読み取りと子プロセスを削減しました。ガラス調の下部バーにドラッグと弾む動きを追加しました。温度の取得や設定の保存に失敗した際の処理を修正しました。模擬データでテスト済みですが、実機での充電は未検証です。
+- スライダー横のオレンジ色の値をタップすると数字キーで入力できます。適用前に範囲と刻み幅を確認します。
+- 強制固定時にリフレッシュレートの上限と下限を確認します。復元に 3 回連続で失敗すると 60 秒後に再試行します。
+- 目標値と現在のリフレッシュレートを区別して表示します。模擬テスト済みですが、実機でのゲーム FPS は未検証です。
 
-`QuickCharge-v3.2.87.zip` · `3028701` · Shell
+`QuickCharge-v3.2.88.zip` · `3028801` · Shell

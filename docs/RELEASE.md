@@ -26,8 +26,8 @@ Match module and update metadata. Review all four translations, run the tests an
 
 モジュールと更新情報のバージョンを揃えます。4 言語の説明を確認し、テスト済みのコミットにタグを付けます。次の 3 ファイルをアップロードし、公開後にリンクとチェックサムを確認します。ソース一式はインストール用ではありません。
 
-`Quick Charge v3.2.87` · `v3.2.87` · `3028701`
+`Quick Charge v3.2.88` · `v3.2.88` · `3028801`
 
-- `QuickCharge-v3.2.87.zip`
+- `QuickCharge-v3.2.88.zip`
 - `update.json`
 - `RELEASE.md`
