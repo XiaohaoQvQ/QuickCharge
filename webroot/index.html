@@ -63,7 +63,7 @@
     overflow-y:scroll;overflow-x:hidden;
     overscroll-behavior:contain;
     -webkit-overflow-scrolling:touch;
-    padding:14px 12px calc(100px + env(safe-area-inset-bottom));
+    padding:14px 12px calc(112px + env(safe-area-inset-bottom));
   }
   /* 滚动条不占宽：切页时内容高度变化，滚动条一出一进会把整页左右推一下 */
   .vp::-webkit-scrollbar{width:0;height:0}
@@ -233,36 +233,37 @@
 
   /* QuickCharge WebView glass. Reference: tiann/KernelSU 64b6919,
      FloatingBottomBar.kt and liquid/Lens.kt. No native runtime required. */
-  .dock{position:fixed;left:0;right:0;margin:auto;bottom:calc(12px + env(safe-area-inset-bottom));
-    z-index:60;width:260px;max-width:calc(100% - 24px);height:64px;border-radius:999px;
-    padding:4px;display:flex;touch-action:pan-y;user-select:none;-webkit-user-select:none;
-    -webkit-tap-highlight-color:transparent;box-shadow:var(--dock-sh);transition:transform .32s cubic-bezier(.2,1.4,.4,1)}
-  .dockGlass,.dockPill,.dock::after{position:absolute;border-radius:inherit;pointer-events:none}
-  .dockGlass{inset:0;background:var(--card);overflow:hidden;
-    box-shadow:inset 0 1px 2px #ffffff45,inset 0 -1px 2px #0002}
+  .dock{position:fixed;left:0;right:0;margin:auto;bottom:28px;bottom:max(28px,calc(8px + env(safe-area-inset-bottom)));
+    z-index:60;width:min(316px,calc(100% - 56px));height:64px;border-radius:999px;--pull:0px;--light-angle:145deg;
+    padding:4px;display:flex;touch-action:pan-y;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+  .dockGlass,.dockPill,.dockGlass:before,.dockPill:before{position:absolute;border-radius:inherit;pointer-events:none}
+  .dockGlass{inset:0;background:var(--card);box-shadow:var(--dock-sh),inset 0 1px 2px #ffffff42,inset 0 -1px 1.5px #0001;transform-origin:center}
   @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
-    .dockGlass{background:var(--dock-bg);-webkit-backdrop-filter:saturate(175%) blur(4px);backdrop-filter:saturate(175%) blur(4px)}
+    .dockGlass{background:var(--dock-bg);-webkit-backdrop-filter:blur(8px) saturate(170%);backdrop-filter:blur(8px) saturate(170%)}
   }
-  .dock::after{content:"";inset:0;padding:1px;background:linear-gradient(var(--light-angle,155deg),#fff9,#fff1 34%,#ffffff08 63%,#fff6);
+  .dockGlass:before,.dockPill:before{content:"";inset:0;padding:1px;
+    background:linear-gradient(var(--light-angle),#fffd 0%,#fff5 16%,#fff0 39%,#ffffff08 60%,#fff3 79%,#fffb 100%);
     -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
     -webkit-mask-composite:xor;mask-composite:exclude}
-  .dockPill{top:4px;left:4px;width:calc((100% - 8px)/3);height:56px;background:var(--pill-bg);
-    box-shadow:inset 0 0 0 1px var(--pill-ring);transition:background .18s,box-shadow .2s;will-change:transform}
-  .dock.pressing{transform:translateX(var(--pull,0px)) scale(1.055);transition:transform .13s ease-out}
-  .dock.pressing .dockPill{background:radial-gradient(ellipse at 32% 0%,#ffffff45,transparent 58%),#00000008;
-    box-shadow:0 3px 8px #0002,inset 0 1px 1px #fff9,inset 0 -1px 2px #fff5,inset 0 -5px 8px #0001;
-    -webkit-backdrop-filter:brightness(1.08);backdrop-filter:brightness(1.08)}
-  .dock.refract.pressing .dockPill{backdrop-filter:brightness(1.08) url("#qcDrop")}
-  .dock button{position:relative;z-index:1;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;
-    justify-content:center;gap:2px;border:0;background:none;color:var(--fg);opacity:.74;font:inherit;font-size:11px;
-    font-weight:500;line-height:1.2;padding:0;transition:color .15s,opacity .15s,transform .24s cubic-bezier(.25,1.5,.4,1)}
-  .dock button svg{width:23px;height:23px;display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  .dock:not(.pressing) button.on,.dock.pressing button.hovered{opacity:1;color:var(--accent-2);font-weight:650}
-  .dock.pressing button.hovered{transform:scale(1.12)}
-  .dock button.on svg{stroke-width:2}
+  .dockPill{top:4px;left:4px;width:calc((100% - 8px)/3);height:56px;background:var(--pill-bg);will-change:transform;
+    transition:background-color .17s,box-shadow .22s;box-shadow:inset 0 0 0 1px var(--pill-ring)}
+  .dockPill:before{opacity:0;transition:opacity .16s}.dock.pressing .dockPill:before{opacity:1}
+  .dock.pressing .dockPill{background-color:rgba(95,102,112,.055);background-image:radial-gradient(ellipse at var(--shine,50%) 0%,#ffffff52,transparent 58%);
+    box-shadow:0 3px 9px #0002,inset 1px 0 2px #79baff33,inset -1px 0 2px #ff947b30,inset 0 0 8px rgba(0,0,0,.15);
+    -webkit-backdrop-filter:saturate(155%) brightness(1.05);backdrop-filter:saturate(155%) brightness(1.05)}
+  .dock.refract.pressing .dockPill{backdrop-filter:saturate(140%) brightness(1.02) blur(1px);overflow:hidden}
+  .dock.refract.pressing .dockPill:after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+    background:linear-gradient(var(--light-angle),#fff6,transparent 23%,transparent 77%,#fff5);filter:url("#qcDrop")}
+  .dockPill:before{z-index:1}
+  .dock button,.qcTintItem{position:relative;z-index:1;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:1px;border:0;background:none;color:var(--fg);font:inherit;font-size:11px;font-weight:500;line-height:14px;padding:0}
+  .dock button svg,.qcTintItem svg{width:24px;height:24px;display:block;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linecap:round;stroke-linejoin:round}
+  .dock button.on{color:var(--accent-2)}.dock.ready button{color:var(--fg)}
+  #qcTint{position:absolute;inset:4px;display:flex;z-index:2;pointer-events:none;will-change:clip-path}
+  .qcTintItem{color:var(--accent-2)}.qcTintItem svg{stroke-width:2.05}
   .dock button:focus-visible{border-radius:999px;outline-offset:-2px}
-  @media(prefers-reduced-motion:reduce){.dock,.dock button,.dockPill,.page.on{transition:none!important;animation:none!important}.dock.pressing,.dock.pressing button.hovered{transform:none}}
-  @media(prefers-reduced-transparency:reduce){.dockGlass{background:var(--card);backdrop-filter:none!important;-webkit-backdrop-filter:none!important}}
+  @media(prefers-reduced-motion:reduce){.dock *,.page.on{transition:none!important;animation:none!important}}
+  @media(prefers-reduced-transparency:reduce){.dockGlass{background:var(--card);backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.dockPill{backdrop-filter:none!important}}
   .bigbtn.danger{color:var(--err);border-color:rgba(255,92,92,.35)}
 
   /* 设置页列表行：Miuix 的 SegmentedListItem 视觉（左侧图标块、两行文字、右侧箭头） */
@@ -279,7 +280,7 @@
     transform:translateX(100%);visibility:hidden;
     transition:transform .32s cubic-bezier(.32,.72,.28,1),visibility .32s;
     overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;
-    padding:14px 12px calc(100px + env(safe-area-inset-bottom));
+    padding:14px 12px calc(112px + env(safe-area-inset-bottom));
     box-shadow:-12px 0 32px rgba(0,0,0,.18);
   }
   .subpage.show{transform:none;visibility:visible}
@@ -391,6 +392,47 @@
   #numTip.bad{color:var(--err)}#numberBox footer{display:flex;gap:12px;margin-top:16px}
   #numberBox button{flex:1;padding:12px 0;border-radius:14px;font-size:15px;background:var(--bg);border:1px solid var(--line);color:var(--fg)}
   #numberBox button[type=submit]{background:var(--accent);color:white;border-color:transparent}
+  .reportActions{display:flex;gap:10px;margin:10px 0}
+  .reportActions button{flex:1;min-height:44px;font:inherit;font-size:14px;font-weight:600;border:0;border-radius:22px;background:rgba(255,111,56,.12);color:var(--accent-2)}
+  .reportActions button:active{opacity:.7}.reportActions button:disabled{opacity:.5}
+  #logSheet{position:fixed;inset:0;z-index:125;margin:auto;padding:24px;width:min(420px,calc(100% - 32px));height:max-content;max-height:90vh;overflow:auto;box-sizing:border-box;border-radius:30px;background:var(--bg);color:var(--fg);border:1px solid #ffffff24;box-shadow:0 12px 54px #0002,inset 0 1px 1px #ffffff38}
+  #logSheet:not([open]){display:none}#logSheet::backdrop{background:rgba(0,0,0,.34);backdrop-filter:blur(3px)}
+  #logSheet[open]{animation:qcReveal .22s cubic-bezier(.18,.8,.32,1)}
+  @keyframes qcReveal{from{opacity:0;transform:scale(.94) translateY(10px)}}
+  #logSheet h2{margin:0 0 12px;text-align:center;line-height:28px;font-size:19px;color:var(--fg);font-weight:550;letter-spacing:normal}
+  .sheetList{background:var(--card);border-radius:20px;overflow:hidden}
+  #logSheet button{color:inherit;font:inherit;font-size:16px;display:flex;width:100%;min-height:54px;padding:12px 16px;align-items:center;gap:12px;background:none;border:0}
+  .sheetList svg{width:23px;height:23px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+  .sheetList span,.aboutList span{margin-left:auto;font:24px/1 sans-serif;color:var(--dim)}
+  #logSheet #logDismiss{margin-top:12px;min-height:48px;justify-content:center;border-radius:24px;background:rgba(128,128,128,.15);font-weight:550}
+  #logSheet button:active,#logSheet #logDismiss:active,.aboutList button:active{background:rgba(127,127,127,.23)}
+  #logSheet button:disabled,#logMenu:disabled{opacity:.48}
+  .aboutEntry{padding-block:5px}#about{padding:0;scrollbar-width:none;isolation:isolate}
+  #about::-webkit-scrollbar{display:none}#about.show{visibility:visible}
+  .aboutTop{margin:0;position:sticky;top:0;z-index:3;display:flex;align-items:center;padding:env(safe-area-inset-top) 16px 0;min-height:calc(58px + env(safe-area-inset-top));background:var(--bg)}
+  .aboutTop strong{position:absolute;left:50%;transform:translateX(-50%);font-size:18px;font-weight:550}
+  .aboutTop .backBtn{width:44px;height:44px}.aboutTop .backBtn svg{width:28px;height:28px}
+  .aboutHero{position:sticky;top:calc(58px + env(safe-area-inset-top));text-align:center;display:flex;align-items:center;flex-direction:column;padding:clamp(44px,11vh,92px) 0 clamp(58px,15vh,126px);pointer-events:none}
+  #qcMark{width:88px;height:88px;border-radius:24px;box-shadow:0 3px 14px #0000000a}
+  .aboutHero h1{font-size:35px;font-weight:700;letter-spacing:-1.1px;margin:12px 0 5px;line-height:1.22}
+  #aboutVer{font-size:14px;color:var(--dim)}.aboutList{position:relative;max-width:560px;min-height:calc(100% - 56px);margin:auto;padding:0 12px calc(18px + env(safe-area-inset-bottom))}
+  .aboutList .card{padding:3px 0;overflow:hidden;border:0;border-radius:22px}.aboutList .listRow{padding:12px 18px;font-size:16px;min-height:55px}
+  @supports (backdrop-filter:blur(1px)){
+    #logSheet,.aboutTop{background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(28px) saturate(155%)}
+    .sheetList,.aboutList .card{background:color-mix(in srgb,var(--card) 86%,transparent);backdrop-filter:blur(20px) saturate(150%)}
+  }
+  @media(prefers-reduced-motion:reduce){#logSheet[open],#about{transition:none;animation:none}}
+  #reportStatus{word-break:normal;overflow-wrap:anywhere}#reportBox{position:fixed;inset:0;z-index:120;margin:auto;width:min(92vw,480px);max-height:88vh;overflow:auto;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:24px;padding:18px}
+  #reportBox:not([open]){display:none}#reportBox::backdrop{background:#0008}#reportBox p{font-size:13px;color:var(--dim)}
+  #reportBody{white-space:pre-wrap;overflow-wrap:anywhere;max-height:44vh;overflow:auto;padding:12px;border-radius:14px;background:var(--bg);font:12px/1.55 monospace;user-select:text;-webkit-user-select:text}
+  #reportCancel{background:var(--line);color:var(--fg)}.mask{z-index:105}
+  #support{position:fixed;inset:0;z-index:125;margin:auto;width:min(92vw,372px);height:max-content;max-height:92vh;overflow:auto;background:var(--card);color:var(--fg);border:0;border-radius:28px;padding:20px;text-align:center}
+  #support:not([open]){display:none}#support::backdrop{background:#0007}#support h2{margin:0;font-size:19px;color:inherit}#support p{font-size:12px;line-height:1.55;color:var(--dim);margin:8px 0 14px}
+  .payTabs{display:flex;padding:4px;gap:4px;border-radius:18px;background:var(--bg);margin-bottom:14px}
+  #support button{font:inherit;font-weight:550;font-size:15px;flex:1;background:transparent;color:inherit;border:0;border-radius:15px;padding:11px 6px}
+  #payAli[aria-pressed=true]{background:#126fee;color:white}#payWX[aria-pressed=true]{background:#068950;color:white}
+  #payImage{display:block;max-height:50vh;width:auto;max-width:100%;margin:auto;border-radius:14px;object-fit:contain;background:white}
+  #support #supportClose{background:var(--bg);border-radius:24px;width:100%;min-height:44px}
 </style>
 <script>
 /* 在首帧前应用主题，避免先闪一下系统配色再切过来 */
@@ -528,19 +570,6 @@ try {
     <input type="checkbox" id="hzHard" class="listCb">
   </label>
   <div class="switch" id="hzHint" style="margin-top:4px;display:none"></div>
-  </div></div>
-</div>
-
-<div class="card fold closed" id="foldLog">
-  <div class="hd" id="foldLogHd" role="button" aria-expanded="false">
-    <h2>诊断日志<span class="sm" id="lvNow">—</span></h2>
-    <span class="chev"></span>
-  </div>
-  <div class="bd" id="foldLogBd"><div class="bd-in">
-  <div class="acts">
-    <button id="logClose">关闭</button>
-    <button id="logDetail">开启</button>
-  </div>
   </div></div>
 </div>
 
@@ -693,23 +722,20 @@ try {
   </div>
 
   <div class="card">
-    <h2>关于</h2>
+    <h2>模块</h2>
     <label class="listRow" for="updOn">
-      <span class="listTx">
-        <span class="listT">模块更新检查</span>
-        <span class="listS" id="updSub">交给管理器检测新版本</span>
-      </span>
+      <span class="listTx"><span class="listT">模块更新检查</span><span class="listS" id="updSub">交给管理器检测新版本</span></span>
       <input type="checkbox" id="updOn" class="listCb">
     </label>
+    <label class="listRow" for="logOn">
+      <span class="listTx"><span class="listT">诊断日志</span><span class="listS" id="logSub">正在读取日志状态…</span></span>
+      <input type="checkbox" id="logOn" class="listCb" disabled>
+    </label>
+    <button class="listRow" type="button" id="logMenu" aria-haspopup="dialog"><span class="listTx"><span class="listT">发送日志</span><span class="listS" id="reportStatus" role="status">保存或分享诊断报告</span></span><span class="listChev">›</span></button>
   </div>
+  <div class="card aboutEntry"><button class="listRow" type="button" id="aboutEntry"><span class="listTx"><span class="listT">关于</span></span><span class="listVal" id="aboutBadge">Quick Charge</span><span class="listChev">›</span></button></div>
 </div>
-
 </div><!-- /pages -->
-
-<footer>
-  By.Xiaohao · <span class="lnk" id="joinQun" role="link">加入群聊</span> · <span class="lnk" id="followAuthor" role="link">关注作者</span>
-</footer>
-
 </div><!-- /vp -->
 
 <svg width="0" height="0" style="position:absolute;pointer-events:none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -736,12 +762,26 @@ try {
     <span>进阶</span>
   </button>
   <button data-page="page3" aria-selected="false">
-    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/></svg>
+    <svg viewBox="0 0 24 24"><path d="m9 4 1-2h4l1 2 2 1 2.2-.1 2 3.5-1.3 2V14l1.3 1.7-2 3.5-2.2-.1-2 1-1 2h-4l-1-2-2-1-2.2.1-2-3.5L4 14v-3.6L2.8 8.5l2-3.5L7 5z"/><circle cx="12" cy="12" r="3.4"/></svg>
     <span>设置</span>
   </button>
 </nav>
 
 <div id="bgimg" aria-hidden="true"><span></span></div>
+<section class="subpage" id="about" aria-label="关于 Quick Charge" aria-hidden="true">
+  <header class="aboutTop"><button class="backBtn" id="aboutBack" type="button" aria-label="返回设置"><svg viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button><strong>关于</strong></header>
+  <div class="aboutHero">
+    <svg id="qcMark" viewBox="0 0 88 88" aria-hidden="true"><defs><linearGradient id="qcSun" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#ffb43c"/><stop offset="1" stop-color="#ff4f22"/></linearGradient></defs><rect width="88" height="88" rx="24" fill="white"/><path fill="url(#qcSun)" d="M52 10C46 16 26 37 19 46Q15 52 23 52L38 51 31 73Q30 79 36 75L68 41Q73 35 65 35L49 36 57 13Q58 6 52 10Z"/></svg>
+    <h1>Quick Charge</h1><div id="aboutVer">Shell</div>
+  </div>
+  <div class="aboutList"><div class="card">
+    <button type="button" class="listRow" id="openRepo">项目主页<span>›</span></button>
+    <button type="button" class="listRow" id="openReleases">更新日志<span>›</span></button>
+    <button type="button" class="listRow" id="supportOpen" aria-haspopup="dialog">自愿赞赏<span>›</span></button>
+    <button type="button" class="listRow" id="joinQun">加入群聊<span>›</span></button>
+    <button type="button" class="listRow" id="followAuthor">关注作者 · Xiaohao<span>›</span></button>
+  </div></div>
+</section>
 <div class="subpage" id="bgPage">
   <div class="subHead">
     <button class="backBtn" id="bgBack" type="button" aria-label="返回">
@@ -773,7 +813,31 @@ try {
     <footer><button type="button" id="numCancel">取消</button><button type="submit">确定</button></footer>
   </form>
 </dialog>
-<div id="toast"></div>
+<dialog id="support" aria-labelledby="supportTitle">
+  <h2 id="supportTitle">自愿赞赏</h2>
+  <p>感谢支持 Xiaohao，赞赏与否不影响任何功能。</p>
+  <div class="payTabs" role="group" aria-label="赞赏方式">
+    <button id="payAli" aria-pressed="true" type="button">支付宝</button>
+    <button id="payWX" aria-pressed="false" type="button">微信支付</button>
+  </div>
+  <img id="payImage" alt="支付宝赞赏码">
+  <p id="payNote">可截图后在支付宝中扫一扫，请核对收款人。</p>
+  <button type="button" id="supportClose">关闭</button>
+</dialog>
+<dialog id="logSheet" aria-labelledby="logTitle">
+  <h2 id="logTitle">发送日志</h2>
+  <div class="sheetList">
+    <button type="button" id="saveLog"><svg viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></svg>保存日志<span>›</span></button>
+    <button type="button" id="sendLog"><svg viewBox="0 0 24 24"><path d="M12 16V3M6 9l6-6 6 6M4 13v5q0 3 3 3h10q3 0 3-3v-5"/></svg>发送日志<span>›</span></button>
+  </div>
+  <button type="button" id="logDismiss">取消</button>
+</dialog>
+<dialog id="reportBox" aria-labelledby="reportHeading"><h2 id="reportHeading">发送诊断日志</h2>
+  <p>包含机型、系统、模块参数和近期事件。请检查内容后再选择接收方。</p>
+  <pre id="reportBody" tabindex="0"></pre>
+  <div class="reportActions"><button id="reportCancel" type="button">取消</button><button id="reportShare" type="button">继续分享</button></div>
+</dialog>
+<div id="toast" role="status"></div>
 <input type="file" id="bgFile" accept="image/*" style="display:none">
 <div class="pop" id="pop" role="menu"><div class="popIn" id="popIn"><div class="popInC" id="popInC"></div></div></div>
 
@@ -1179,9 +1243,9 @@ try {
     $("modeHint").textContent = modeText(d);
     if (d.level !== undefined && d.level !== null) {
       var lv = Number(d.level) || 0;
-      $("lvNow").textContent = lv === 0 ? "关闭" : "开启";
-      $("logClose").className = lv === 0 ? "on" : "";
-      $("logDetail").className = lv !== 0 ? "on" : "";
+      if (!logChanging) setLogUI(lv !== 0);
+      $("aboutBadge").textContent = "v" + (d.version || "—");
+      $("aboutVer").textContent = "v" + (d.version || "—") + " · " + (d.version_code || "Shell");
     }
     if (!rngBusy("shell")) $("shell").max = 33;
     if (rngPush("shell", d.shell_temp)) {
@@ -1479,23 +1543,17 @@ try {
     if (typeof x !== "number" && (typeof x !== "string" || !x.trim())) return null;
     return isFinite(Number(x)) ? Number(x) : null;
   }
-  function samplePower() {
-    if (!MOD || document.hidden || curPage !== "page1" || pwrBusy) return;
-    var epoch = sampleEpoch;
-    pwrBusy = true;
-    run("power", function (r) {
-      if (epoch !== sampleEpoch) return;
-      pwrBusy = false;
-      var d = parseJSON(r.out), w = metricNumber(d && d.w);
-      var ma = metricNumber(d && d.ma), t = metricNumber(d && d.temp);
-      if (!d || (w === null && t === null && ma === null)) {
-        $("telemetry").classList.add("stale");
-        $("psrc").textContent = lastSample ? "读取失败 · 上次读数" : "暂无读数 · 自动重试";
-        pwr = []; tempArr = []; drawSpark();
-        return;
-      }
+  // One foreground sampler for all three tabs. Only Home paints the chart.
+  var powerCache=null, sampleFailed=false, paintId=0, transitionUntil=0, deferredSample=0;
+  function paintPower(){
+    if(paintId || document.hidden || curPage!=="page1")return;
+    paintId=requestAnimationFrame(function(){
+      paintId=0;
+      if(document.hidden || curPage!=="page1")return;
+      if(powerCache){
+        var d=powerCache.data,w=powerCache.w,ma=powerCache.ma,t=powerCache.t;
       $("telemetry").classList.remove("stale");
-      lastSample = new Date().toTimeString().slice(0, 8);
+
       $("sampleTime").textContent = lastSample + " 更新";
       var status = d.status === "Charging" ? "充电中" : d.status === "Full" ? "已充满" :
         d.status === "Discharging" ? "放电中" : d.status === "Not charging" ? "未在充电" : "状态未知";
@@ -1508,28 +1566,49 @@ try {
       $("pma").textContent = ma === null ? "—" : ma + " mA";
       $("pw").textContent = w === null ? "—" : w.toFixed(2) + " W";
       $("ptemp").textContent = t === null ? "—" : t + "℃";
-      if (w === null) { pwr = []; tempArr = []; drawSpark(); }
-      else {
-        pwr.push(w);
-        tempArr.push(t);
-        var keep = Math.max(20, Math.round(180000 / pwrMs));
-        while (pwr.length > keep) { pwr.shift(); tempArr.shift(); }
-        drawSpark();
       }
+      if(sampleFailed){
+        $("telemetry").classList.add("stale");
+        $("psrc").textContent=powerCache?"读取失败 · 上次读数":"暂无读数 · 自动重试";
+      }
+      drawSpark();
     });
   }
-  function startPower() {
-    if (pwrTimer || !MOD || document.hidden || curPage !== "page1") return;
-    samplePower();
-    pwrTimer = setInterval(samplePower, pwrMs);
+  function samplePower(){
+    if(!MOD || document.hidden || pwrBusy || deferredSample)return;
+    var delay=transitionUntil-Date.now();
+    if(delay>0){deferredSample=setTimeout(function(){deferredSample=0;samplePower();},delay+16);return;}
+    var epoch=sampleEpoch;
+    pwrBusy=true;
+    run("power",function(r){
+      if(epoch!==sampleEpoch)return;
+      pwrBusy=false;
+      var d=r.code===0?parseJSON(r.out):null,w=metricNumber(d&&d.w),ma=metricNumber(d&&d.ma),t=metricNumber(d&&d.temp);
+      sampleFailed=!d||(w===null&&t===null&&ma===null);
+      if(!sampleFailed){
+        powerCache={data:d,w:w,ma:ma,t:t};lastSample=new Date().toTimeString().slice(0,8);
+        if(w!==null){
+          pwr.push(w);tempArr.push(t);
+          var keep=Math.round(180000/pwrMs);
+          while(pwr.length>keep){pwr.shift();tempArr.shift();}
+        }else{pwr=[];tempArr=[];}
+      }
+      paintPower();
+    });
   }
-  function stopPower() {
-    sampleEpoch++; pwrBusy = false;
-    $("telemetry").classList.add("stale");
-    $("psrc").textContent = "等待刷新";
-    if (pwrTimer) { clearInterval(pwrTimer); pwrTimer = null; }
-    pwr = []; tempArr = [];
-    drawSpark();
+  function startPower(){
+    if(pwrTimer || !MOD || document.hidden)return;
+    pwrTimer=setInterval(samplePower,pwrMs);
+    samplePower();
+  }
+  function stopPower(){
+    sampleEpoch++;pwrBusy=false;
+    clearInterval(pwrTimer);pwrTimer=null;
+    clearTimeout(deferredSample);deferredSample=0;
+    if(paintId)cancelAnimationFrame(paintId);paintId=0;
+    pwr=[];tempArr=[];powerCache=null;sampleFailed=false;lastSample="";
+    $("telemetry").classList.add("stale");$("psrc").textContent="等待刷新";
+    $("pma").textContent=$("pw").textContent=$("ptemp").textContent="—";$("sampleTime").textContent="尚未采样";
   }
   var _laterT = null;
   function _later(fn, ms) { clearTimeout(_laterT); _laterT = setTimeout(fn, ms); }
@@ -1846,7 +1925,7 @@ try {
     bindFold("foldMain", "qc.fold.main", false);
     bindFold("foldHz", "qc.fold.hz", false);
     bindFold("foldExtreme", "qc.fold.ext", false);
-    bindFold("foldLog", "qc.fold.log", false);
+
   }
   function openUrl(u) {
     exec("am start -a android.intent.action.VIEW -d '" + u + "'", function (r) {
@@ -1859,6 +1938,145 @@ try {
   function bindTap(id, fn) {
     var el = $(id);
     if (el && el.addEventListener) el.addEventListener("click", fn);
+  }
+  var logChanging=false, reportBusy=false;
+  function setLogUI(on){
+    $("logOn").checked=on;
+    $("logOn").disabled=logChanging;
+    $("logSub").textContent=on?"记录状态变化、异常与恢复事件":"已停止记录 · 历史日志仍可导出";
+  }
+  function bindAbout(){
+    var page=$("about"), entry=$("aboutEntry"), back=$("aboutBack"), raf=0;
+    var hero=page.querySelector(".aboutHero"), parts=hero.children;
+    var support=$("support"),image=$("payImage");
+    function choosePay(wx){
+      $("payAli").setAttribute("aria-pressed",String(!wx));$("payWX").setAttribute("aria-pressed",String(wx));
+      var name=wx?"微信":"支付宝";
+      image.alt=name+"赞赏码";image.src=wx?"support-wechat.webp":"support-alipay.webp";
+      $("payNote").textContent="可截图后在"+name+"中扫一扫，请核对收款人。";
+    }
+    image.onerror=function(){$("payNote").textContent="图片加载失败，请检查安装包是否完整";};
+    $("supportOpen").onclick=function(){
+      choosePay(false);
+      if(support.showModal)support.showModal();else support.setAttribute("open","");
+      support.scrollTop=0;
+    };
+    $("payAli").onclick=function(){choosePay(false);};$("payWX").onclick=function(){choosePay(true);};
+    function dismissPay(){if(support.close)support.close();else support.removeAttribute("open");image.removeAttribute("src");}
+    support.oncancel=function(e){e.preventDefault();dismissPay();};$("supportClose").onclick=dismissPay;
+    function fade(){
+      raf=0;
+      var scroll=page.scrollTop, pad=parts[0].offsetTop;
+      for(var i=0;i<parts.length;i++){
+        var f=Math.min(1,Math.max(0,(scroll-pad-i*48+22)/82));
+        parts[i].style.opacity=1-f;
+        parts[i].style.transform="scale("+(1-f*.05)+")";
+      }
+    }
+    function show(on){
+      if(!on&&support.hasAttribute("open"))dismissPay();
+      page.classList.toggle("show",on);page.setAttribute("aria-hidden",String(!on));
+      document.body.classList.toggle("subopen",on);
+      if(on){page.scrollTop=0;fade();back.focus({preventScroll:true});}
+      else entry.focus({preventScroll:true});
+    }
+    entry.onclick=function(){
+      try{history.pushState({qcAbout:true},"",location.href);}catch(e){}
+      show(true);
+    };
+    back.onclick=function(){if(history.state&&history.state.qcAbout)history.back();else show(false);};
+    window.addEventListener("popstate",function(){if(page.classList.contains("show")||(history.state&&history.state.qcAbout))show(!!(history.state&&history.state.qcAbout));});
+    page.addEventListener("keydown",function(e){if(e.key==="Escape")back.click();});
+    page.addEventListener("scroll",function(){if(!raf)raf=requestAnimationFrame(fade);},{passive:true});
+    bindTap("openReleases",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge/releases");});
+  }
+  function bindReports(){
+    var toggle=$("logOn"), status=$("reportStatus"), box=$("reportBox"), body=$("reportBody");
+    var send=$("sendLog"),save=$("saveLog"),share=$("reportShare");
+    toggle.addEventListener("change",function(){
+      var on=toggle.checked;
+      if(logChanging)return;
+      logChanging=true;toggle.disabled=true;
+      apply(on?"level on":"level 0",on?"诊断日志已开启":"诊断日志已关闭",{done:function(ok){
+        logChanging=false;setLogUI(ok?on:!on);
+      }});
+    });
+    var sheet=$("logSheet"),entry=$("logMenu");
+    function busy(on){reportBusy=on;entry.disabled=send.disabled=save.disabled=share.disabled=on;}
+    function hideMenu(){if(sheet.close)sheet.close();else sheet.removeAttribute("open");lockScroll(false);}
+    entry.onclick=function(){
+      if(reportBusy)return;
+      if(sheet.showModal)sheet.showModal();else sheet.setAttribute("open","");
+      lockScroll(true);
+    };
+    $("logDismiss").onclick=hideMenu;
+    sheet.oncancel=function(e){e.preventDefault();hideMenu();};
+    sheet.onclick=function(e){if(e.target!==sheet)return;var b=sheet.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)hideMenu();};
+    function close(){
+      if(box.close)box.close();else box.removeAttribute("open");
+      body.textContent="";lockScroll(false);
+    }
+    function prepare(saving){
+      if(reportBusy)return;
+      if(!MOD){status.textContent="模块未连接，请检查管理器授权";return;}
+      busy(true);status.textContent="正在整理本次状态与近期事件…";
+      setTimeout(function(){
+        run(saving?"report save":"report",function(r){
+          busy(false);
+          var text=String(r.out||"").trim();
+          if(r.code!==0){status.textContent=r.code===-2?"操作超时，请先检查下载目录":saving?"未能保存，请检查下载目录的写入权限":"生成失败，请重试或检查模块版本";return;}
+          if(saving){
+            var path=text.split("\n").pop();
+            status.textContent=/^\/sdcard\/Download\/QuickCharge\/QuickCharge-[\w-]+\.txt$/.test(path)?"已保存："+path:"未确认保存结果，请检查下载目录";
+            return;
+          }
+          if(!/^Quick Charge /.test(text)||!text.endsWith("--- END QC ---")){status.textContent="预览内容不完整，请改用保存日志";return;}
+          body.textContent=text;status.textContent="诊断报告已生成，尚未发送";
+          if(box.showModal)box.showModal();else box.setAttribute("open","");
+          body.scrollTop=0;lockScroll(true);
+        },30000);
+      },40);
+    }
+    send.onclick=function(){hideMenu();prepare(false);};
+    save.onclick=function(){
+      hideMenu();
+      if(!window.showSaveFilePicker || !MOD){prepare(true);return;}
+      busy(true);
+      function fallback(e){busy(false);if(e&&e.name==="AbortError"){status.textContent="已取消保存";return;}prepare(true);}
+      try{
+        window.showSaveFilePicker({suggestedName:"QuickCharge_bugreport_"+new Date().toISOString().slice(0,16).replace(/[:T]/g,"_")+".txt",types:[{description:"诊断日志",accept:{"text/plain":[".txt"]}}]}).then(function(handle){
+          status.textContent="正在保存…";
+          run("report",function(r){
+            if(r.code!==0||!String(r.out).trim().endsWith("--- END QC ---")){busy(false);status.textContent="报告不完整，未保存";return;}
+            handle.createWritable().then(function(stream){return stream.write(r.out).then(function(){return stream.close();});}).then(function(){busy(false);status.textContent="已保存："+handle.name;},function(){busy(false);status.textContent="保存失败，请检查目录权限";});
+          },30000);
+        },fallback);
+      }catch(e){fallback(e);}
+    };
+    $("reportCancel").onclick=close;
+    box.addEventListener("cancel",function(e){e.preventDefault();close();});
+    share.onclick=function(){
+      if(reportBusy || !body.textContent)return;
+      var text=body.textContent, data={title:"Quick Charge 诊断报告",text:text};
+      function finish(msg){busy(false);close();status.textContent=msg;}
+      busy(true);
+      if(typeof navigator.share==="function"){
+        try{
+          if(window.File && navigator.canShare){
+            var f=new File([text],"QuickCharge-"+Date.now()+".txt",{type:"text/plain"});
+            if(navigator.canShare({files:[f]}))data={title:data.title,files:[f]};
+          }
+          navigator.share(data).then(function(){finish("已交给系统分享");},function(e){finish(e.name==="AbortError"?"已取消分享":"当前宿主不支持分享，请保存后发送");});
+          return;
+        }catch(e){finish("无法打开分享面板，请保存后发送");return;}
+      }
+      // Android WebViews often lack Web Share. Pass only base64, never interpolate log lines into shell syntax.
+      var encoded=btoa(unescape(encodeURIComponent(text)));
+      if(encoded.length>88000){finish("报告较长，请保存文件后分享");return;}
+      exec("msg=$(printf %s '"+encoded+"' | base64 -d) && [ -n \"$msg\" ] && am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.SUBJECT 'Quick Charge' --es android.intent.extra.TEXT \"$msg\"",function(r){
+        finish(r.code===0&&!/Error:|Exception/.test((r.out||"")+(r.err||""))?"已请求系统分享，请在接收应用中确认":"分享不可用，请保存日志后发送");
+      },15000);
+    };
   }
   function boot() {
     initFolds();
@@ -2387,14 +2605,9 @@ try {
         toast(ok ? "已刷新" : "已在刷新中", false);
       });
     });
-    bindTap("logClose", function () {
-      if (S && Number(S.level) === 0) { toast("日志已经是关闭的"); return; }
-      apply("level 0", "日志已关闭");
-    });
-    bindTap("logDetail", function () {
-      if (S && Number(S.level) !== 0) { toast("诊断日志已是开启状态"); return; }
-      apply("level on", "诊断日志已开启");
-    });
+    bindReports();
+    bindAbout();
+    bindTap("openRepo",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge");});
     bindTap("rebuild", function () {
       var btn = $("rebuild");
       if (btn && btn.disabled) return;       /* 防止连点：连点会并发跑多次重建 */
@@ -2417,6 +2630,7 @@ try {
         done: function () { if (btn) btn.disabled = false; }
       });
     });
+    window.addEventListener("resize",paintPower);
     document.addEventListener("visibilitychange", function () {
       if (document.hidden) {
         clearInterval(timer); timer = null;
@@ -2437,7 +2651,8 @@ try {
       if (vp) vp.scrollTop = 0;
       var el = $(id);
       if (el) el.className = "page on" + (to > from ? " pg-r" : (to < from ? " pg-l" : ""));
-      if (id === "page1") startPower(); else if (pwrTimer || pwrBusy) stopPower();
+      transitionUntil = Date.now()+210;
+      if (id === "page1") paintPower();
       glass.select(to);
       eachChild($("dock"), function (b) {
         if (b.tagName !== "BUTTON") return;   /* 跳过滑动指示器 */
@@ -2453,55 +2668,88 @@ try {
       var motion = window.matchMedia("(prefers-reduced-motion: reduce)"), active = null, moved = false;
       var x = 0, v = 0, target = 0, frame = 0, prev = 0, first = true, skip = 0, width = 0;
       var clamp = function(n,lo,hi){return Math.max(lo,Math.min(hi,n));};
-      // Precompute a capsule normal field once per layout, never during scrolling.
-      function map(id,w,h,band){
-        var c=document.createElement("canvas"); c.width=w; c.height=h;
-        var ctx=c.getContext("2d"), img=ctx.createImageData(w,h), a=img.data, r=h/2;
-        for(var y=0,k=0;y<h;y++) for(var i=0;i<w;i++,k+=4){
-          var dx=i+.5-clamp(i+.5,r,w-r), dy=y+.5-r, d=Math.sqrt(dx*dx+dy*dy);
-          var t=clamp(1-(r-d)/band,0,1), f=(1-Math.sqrt(1-t*t))/(d||1);
-          a[k]=127.5*(1-dx*f); a[k+1]=127.5*(1-dy*f); a[k+3]=255;
+      // Independent WebView implementation: capsule distance field + edge falloff.
+      // References: Kyant0/AndroidLiquidGlass (Shaders.kt), bilalgursen/liquid-glass
+      // (refractionMap.ts), tiann/KernelSU (FloatingBottomBar.kt).
+      var press=0,pv=0,sx=1,sy=1,vx=0,vy=0,pull=0,pullV=0,pullTarget=0;
+      var tint=null, copies=[];
+      if(window.CSS && CSS.supports("clip-path","inset(0 round 20px)")){
+        tint=document.createElement("span");tint.id="qcTint";tint.setAttribute("aria-hidden","true");
+        for(var ci=0;ci<tabs.length;ci++){
+          var item=document.createElement("span");item.className="qcTintItem";
+          item.appendChild(tabs[ci].querySelector("svg").cloneNode(true));item.appendChild(tabs[ci].querySelector("span").cloneNode(true));
+          copies.push(item);tint.appendChild(item);
+        }
+        bar.appendChild(tint);bar.classList.add("ready");
+      }
+      function map(id,w,h,band,depth){
+        var c=document.createElement("canvas"),ratio=Math.min(2,window.devicePixelRatio||1);
+        c.width=Math.round(w*ratio);c.height=Math.round(h*ratio);
+        var ctx=c.getContext("2d");if(!ctx)throw Error("canvas");
+        var img=ctx.createImageData(c.width,c.height),a=img.data,r=h/2;
+        for(var y=0,k=0;y<c.height;y++)for(var i=0;i<c.width;i++,k+=4){
+          var px=(i+.5)/ratio-w/2,py=(y+.5)/ratio-r,dx=px-clamp(px,r-w/2,w/2-r);
+          var dist=Math.sqrt(dx*dx+py*py),edge=clamp(1-(r-dist)/band,0,1);
+          var curve=.77*(1-Math.sqrt(1-edge*edge))+.23*Math.pow(edge,8);
+          var radial=depth/(Math.sqrt(px*px+py*py)||1),nx=dx/(dist||1)+px*radial,ny=py/(dist||1)+py*radial;
+          var gain=curve/(Math.sqrt(nx*nx+ny*ny)||1);
+          a[k]=127.5*(1-nx*gain);a[k+1]=127.5*(1-ny*gain);a[k+2]=128;a[k+3]=255;
         }
         ctx.putImageData(img,0,0);
-        $(id).setAttributeNS("http://www.w3.org/1999/xlink","href",c.toDataURL());
+        var href=c.toDataURL();$(id).setAttribute("href",href);$(id).setAttributeNS("http://www.w3.org/1999/xlink","href",href);
       }
       function resize(){
-        var w=bar.offsetWidth;
-        if(!w || w===width) return;
-        width=w;
-        try {
-          if(!window.CSS || !CSS.supports("backdrop-filter",'blur(4px) url("#qcLens")')) return;
-          map("qcMap",w,64,24); map("qcDropMap",Math.round((w-8)/3),56,10);
-          lens.style.backdropFilter='saturate(175%) blur(4px) url("#qcLens")';
-          bar.classList.add("refract");
-        } catch(ignore) {bar.classList.remove("refract");}
+        var w=bar.offsetWidth;if(!w||w===width)return;width=w;paint();
+        try{
+          if(!window.CSS||!CSS.supports("backdrop-filter",'blur(4px) url("#qcLens")'))return;
+          map("qcMap",w,64,24,.24);map("qcDropMap",(w-8)/3,56,10,1);
+          lens.style.backdropFilter='saturate(175%) blur(4px) url("#qcLens")';bar.classList.add("refract");
+        }catch(ignore){bar.classList.remove("refract");lens.style.removeProperty("backdrop-filter");}
       }
-      resize(); window.addEventListener("resize",resize);
       function paint(){
-        var speed=motion.matches?0:Math.min(.2,Math.abs(v)*.014), press=active!==null&&!motion.matches?1:0;
-        pill.style.transform="translate3d("+(x*100)+"%,0,0) scale("+((1+.12*press)/(1-speed))+","+((1+.08*press)*(1-speed*.45))+")";
+        var u=((width||260)-8)/3, speed=clamp(v/10,-1,1)*press;
+        var stretch=sx/(1-clamp(speed*.75,-.2,.2)),height=sy*(1-clamp(speed*.25,-.2,.2));
+        var left=x*u+pull;
+        lens.style.transform="translate3d("+pull+"px,0,0) scale("+(1+16*press/(width||260))+")";
+        pill.style.transform="translate3d("+left+"px,0,0) scale("+stretch+","+height+")";
+        if(tint){
+          var inset=left+u*(1-stretch)/2;
+          tint.style.clipPath="inset(-8px "+(3*u-inset-u*stretch)+"px -8px "+inset+"px round 46px)";
+          for(var j=0;j<tabs.length;j++){
+            var scale=1+.14*press*Math.max(0,1-Math.abs(x-j));
+            tabs[j].style.transform=copies[j].style.transform="translateX("+pull+"px) scale("+scale+")";
+          }
+        }
       }
       function step(now){
-        var dt=prev?Math.min(.032,(now-prev)/1000):.016;prev=now;
-        var k=active===null?300:850, drag=active===null?21:48;
-        for(var i=0;i<4;i++){ v+=((target-x)*k-v*drag)*dt/4; x+=v*dt/4; }
-        if(Math.abs(x-target)<.0008&&Math.abs(v)<.012){x=target;v=0;prev=frame=0;}
-        else frame=requestAnimationFrame(step);
+        var dt=(prev?clamp((now-prev)/1000,.001,.032):.016)/4;prev=now;
+        var down=active!==null?1:0, goal=1+down*(78/56-1);
+        for(var i=0;i<4;i++){
+          v+=((target-x)*1000-v*63.25)*dt;x+=v*dt;
+          pv+=((down-press)*1000-pv*63.25)*dt;press+=pv*dt;
+          vx+=((goal-sx)*250-vx*18.97)*dt;sx+=vx*dt;
+          vy+=((goal-sy)*250-vy*22.14)*dt;sy+=vy*dt;
+          pullV+=((pullTarget-pull)*300-pullV*34.64)*dt;pull+=pullV*dt;
+        }
+        if(Math.abs(x-target)+Math.abs(press-down)+Math.abs(sx-goal)+Math.abs(sy-goal)+Math.abs(pull-pullTarget)<.002 && Math.abs(v)+Math.abs(pv)+Math.abs(vx)+Math.abs(vy)+Math.abs(pullV)<.04){
+          x=target;press=down;sx=sy=goal;pull=pullTarget;prev=frame=v=pv=vx=vy=pullV=0;
+        }else frame=requestAnimationFrame(step);
         paint();
       }
       function select(n){
         target=n;
-        if(first||motion.matches){first=false;if(frame)cancelAnimationFrame(frame);frame=prev=v=0;x=n;paint();}
-        else if(!frame) frame=requestAnimationFrame(step);
+        if(first||motion.matches){first=false;if(frame)cancelAnimationFrame(frame);frame=prev=v=press=pv=vx=vy=pull=pullV=0;sx=sy=1;x=n;paint();}
+        else if(!frame)frame=requestAnimationFrame(step);
       }
+      resize();window.addEventListener("resize",resize);
       function hover(n){for(var i=0;i<tabs.length;i++)tabs[i].classList.toggle("hovered",i===n);}
       function commit(n){showPage(tabs[n].getAttribute("data-page"));}
       var startX, startTab, unit;
       function end(e,cancel){
         if(active===null || (e && e.pointerId!==active))return;
-        active=null;bar.classList.remove("pressing");bar.style.removeProperty("--pull");hover(-1);
-        if(cancel||moved)skip=Date.now()+420;
-        if(cancel||!moved)select(pageIdx(curPage));else commit(Math.round(target));
+        active=null;pullTarget=0;bar.classList.remove("pressing");hover(-1);
+        skip=Date.now()+420;
+        if(cancel)select(pageIdx(curPage));else commit(Math.round(target));
       }
       for(var i=0;i<tabs.length;i++)(function(b,n){
         b.setAttribute("role","tab");b.setAttribute("aria-controls",b.getAttribute("data-page"));
@@ -2512,9 +2760,9 @@ try {
         });
         b.addEventListener("pointerdown",function(e){
           if(active!==null||e.button!==0||!e.isPrimary)return;
-          active=e.pointerId;skip=0;startX=e.clientX;startTab=n;unit=(bar.offsetWidth-8)/3;moved=false;
+          active=e.pointerId;skip=0;startX=e.clientX;startTab=n;unit=((bar.offsetWidth||260)-8)/3;moved=false;
           try{b.setPointerCapture(active);}catch(ignore){}
-          bar.classList.add("pressing");hover(n);select(n);
+          pill.style.setProperty("--shine","50%");bar.classList.add("pressing");hover(n);select(n);
         });
       })(tabs[i],i);
       bar.addEventListener("pointermove",function(e){
@@ -2522,7 +2770,7 @@ try {
         var delta=e.clientX-startX;
         if(!moved&&Math.abs(delta)<5)return;
         moved=true;var raw=startTab+delta/unit, n=clamp(raw,0,2);
-        bar.style.setProperty("--pull",(4*Math.tanh((raw-n)*3))+"px");hover(Math.round(n));select(n);
+        pullTarget=4*Math.tanh(delta/unit);pill.style.setProperty("--shine",clamp(50+(raw-x)*32,10,90)+"%");hover(Math.round(n));select(n);
       });
       bar.addEventListener("pointerup",function(e){end(e,false);});
       ["lostpointercapture","pointercancel"].forEach(function(ev){bar.addEventListener(ev,function(e){end(e,true);});});

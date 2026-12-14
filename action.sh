@@ -41,6 +41,7 @@ Quick Charge (QC) 控制入口。
   tiers                        充电阶梯诊断：列出所有能限流的节点与当前值
   level <on|off>               诊断日志开关（默认开，开启即详细级；off 完全静默）
   logs [e|w|i|d|boot|daemon|N] 查看日志
+  report [save]                预览报告 / 保存到 Download/QuickCharge
   mount | umount               手动挂载 / 卸载配置覆盖层
   overrides <on|off>           配置改写总开关（off 只卸覆盖层，温度伪装照常）
   rebuild                      重新生成并挂载（OTA 后一般不用，开机自会处理）
@@ -762,6 +763,12 @@ case "$1" in
              else
                  exit 1
              fi ;;
+    report)  . "$MODDIR/lib/ui/diagnostic.sh"
+             case "${2:-}" in
+                 save) qc_diag_save ;;
+                 '') qc_diag_report ;;
+                 *) exit 1 ;;
+             esac ;;
     logs)    shift; sd_do_logs "${1:-i}" "${2:-60}" ;;
     mount)   sd_mount_overrides ;;
     umount)  sd_umount_overrides purge ;;

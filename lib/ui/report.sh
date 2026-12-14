@@ -2,6 +2,7 @@
 # 读数与报告
 
 sd_dump_env() {
+    [ "${_qc_log_ready:-0}" != 1 ] || [ "${_sd_lv:-0}" -gt 0 ] || return 0
     local dev rom kver zones emul sentinel stype stemp _e _sh _emul_n _emul_head
     dev="$(getprop ro.product.odm.manufacturer 2>/dev/null) $(getprop ro.product.model 2>/dev/null)"
     dev=$(printf '%s' "$dev" | sed 's/^ *//; s/ *$//')
@@ -166,7 +167,7 @@ _sd_chg_fmt() {
 sd_chg_line_fill() {
     local cap vbat ibat vusb iusb imax type rtype cool vooc tech bt st f capk btk pwk pwc ibm usbk
     local _p _ibs vooc_unread
-    local pin pb cells ibs
+    local pin pb cells ibs pmult=1
     st=""; sd_batt_status_v && st=$_sd_rv
     cap=""; sd_ps_attr_v capacity && cap=$_sd_rv
     vbat=""; sd_ps_attr_v voltage_now && vbat=$_sd_rv
@@ -249,6 +250,7 @@ sd_chg_line_fill() {
         _ibs=$ibat; [ "$_ibs" -lt 0 ] && _ibs=$((-_ibs))
         [ "$_ibs" -ge 8000000 ] && { vooc="?"; vooc_unread=1; }
     fi
+    [ "$pb" != -0.0 ] || pb=0.0
     _sd_chg_line_v=$(printf 'vusb=%sV iusb=%sA imax=%sA vbat=%sV ibat=%smA pin=%sW pb=%sW %s%% %s℃ cool=%s vooc=%s tech=%s type=%s rtype=%s scr=%s cells=%s status=%s' \
         "$1" "$ibs" "$2" "$3" "$4" "$pin" "$pb" "${cap:-?}" "${bt:-?}" "${cool:-?}" "${vooc:-?}" \
         "${tech:-?}" "${type:-?}" "${rtype:-?}" "${_sd_screen_on:-?}" "$cells" "${st:-?}")
@@ -272,6 +274,15 @@ sd_chg_line_fill() {
 
     usbk=-1
     case "${vusb:-}" in ''|*[!0-9]*) ;; *) usbk=$(( (${vusb} + 500000) / 1000000 )) ;; esac
+    # During discharge, ignore jitter in the unused USB and current readings.
+    # Retain charge state, screen, battery bands, sensor loss and thermal transitions.
+    if [ "${_qc_snapshot_mode:-}" = 0 ] && [ "$st" = Discharging ]; then
+        local thermal=normal
+        if [ -z "$bt" ]; then thermal=unknown
+        elif [ "$btk" -ge 40 ]; then thermal=$((btk/2*2)); fi
+        _sd_chg_sig_v="st=$st cap=$((capk/5*5)) thermal=$thermal scr=${_sd_screen_on:-?}"
+        return 0
+    fi
     _sd_chg_sig_v="st=${st:-?} pw=${pwk}W cap=$((capk / 5 * 5)) bt=$((btk / 2 * 2)) usb=$usbk imax=${imax:-?} type=${type:-?} cool=${cool:-?} vooc=${vooc:-?} tech=${tech:-?} scr=${_sd_screen_on:-?}"
 }
 
@@ -409,10 +420,9 @@ sd_tier_report() {
 }
 
 sd_chg_snapshot() {
-    local charging="${1:-0}" line st now why key
+    local charging="${1:-0}" line st now why key _qc_snapshot_mode="${1:-0}"
     [ "${_sd_lv:-0}" -ge 1 ] || return 0
-    now=$(date +%s 2>/dev/null)
-    case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    _sd_uptime; now=$_sd_rv
     # 插拔的瞬间必须记下来，只有"状态没变"时才按 30s 节流
     if [ "$charging" = "${_sd_chg_last_chg:-x}" ] && [ "$charging" != 1 ] && \
        [ $((now - _sd_chg_scan)) -lt 30 ]; then
@@ -431,12 +441,12 @@ sd_chg_snapshot() {
         why=首帧                      # 开启日志后第一帧必须是完整现场，否则要看历史得等下一次变化
     elif [ "$st" != "$_sd_chg_last_st" ]; then
         _sd_chg_last_st=$st
-        if [ "$charging" = 1 ]; then why=插电; else why=停充; fi
+        case "$st" in Full) why=充满 ;; Charging) why=充电 ;; *) why=停充 ;; esac
     fi
     _sd_chg_last_st=$st
 
     if [ "$key" = "$_sd_chg_key" ]; then
-        if [ "$charging" = 1 ] && [ $((now - _sd_chg_at)) -ge 600 ]; then
+        if { [ "$charging" = 1 ] && [ $((now - _sd_chg_at)) -ge 600 ]; } || [ $((now - _sd_chg_at)) -ge 1800 ]; then
             _sd_chg_emit "定时 $line"
             _sd_chg_at=$now
         fi

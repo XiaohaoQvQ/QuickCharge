@@ -75,6 +75,10 @@ _sd_emit() {
         D) need=3 ;;
         *) need=1 ;;
     esac
+    # Disabled and filtered events should not spawn date, even in a busy loop.
+    if [ "${_qc_log_ready:-0}" = 1 ]; then
+        [ "${_sd_lv:-0}" -ge 1 ] && [ "$_sd_lv" -ge "$need" ] || return 0
+    fi
     _qc_log_put "$need" "$(date '+%m-%d %H:%M:%S' 2>/dev/null) $plv [$tag] $*"
 }
 
@@ -99,6 +103,7 @@ sd_log_reset() {
 
 # 会话分隔。
 sd_session() {
+    [ "${_qc_log_ready:-0}" != 1 ] || [ "${_sd_lv:-0}" -gt 0 ] || return 0
     local tag="$1" block
     shift
     block="

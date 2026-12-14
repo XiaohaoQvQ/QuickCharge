@@ -153,7 +153,7 @@ sd_daemon() {
 
     trap 'sd_info daemon "收到 TERM，退出"; sd_uf_release "守护退出"; rm -rf "$SD_RUN/daemon.lock"; rm -f "$SD_RUN/daemon.pid" "$SD_RUN/daemon.ver" "$SD_RUN/launch.pid"; exit 0' TERM INT
 
-    trap 'sd_info daemon "收到重载信号，立即刷新参数"; [ -n "${_sd_sp:-}" ] && kill "$_sd_sp" 2>/dev/null; _sd_reload=1' USR1
+    trap ' [ -n "${_sd_sp:-}" ] && kill "$_sd_sp" 2>/dev/null; _sd_reload=1' USR1
 
     sd_wait_boot || sd_warn daemon "等待 boot_completed 超时，继续启动"
 
@@ -205,6 +205,7 @@ sd_daemon() {
         sd_state_load
         if [ "$_sd_reload" = 1 ]; then
             _sd_reload=0
+            sd_dbg daemon "收到重载信号，立即刷新参数"
             _sd_clamp "${_st_tick:-15}" 5 300 15; tick=$_sd_rv
         fi
 
@@ -274,13 +275,6 @@ sd_daemon() {
                 if [ "$_sd_last_out" != "$_log_out" ]; then
                     sd_info daemon "伪装 上报=${_sd_last_out:-0}℃（恒定）"
                     _log_out=$_sd_last_out
-                    _log_cnt=0
-                else
-                    _log_cnt=$((_log_cnt + 1))
-                    if [ "$_log_cnt" -ge 60 ]; then
-                        sd_info daemon "摘要 上报=${_sd_last_out:-0}℃（恒定）"
-                        _log_cnt=0
-                    fi
                 fi
                 ;;
             charge)

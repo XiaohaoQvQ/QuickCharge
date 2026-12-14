@@ -28,13 +28,13 @@ Tap the orange value beside a slider for numeric input. Range and step are check
 | **UFCS / PPS** | Adjusts requested current on supported protocols. A separate temperature cutoff stops intervention. Unplugging returns control to the system. |
 | **Advanced thermal controls** | Battery NTC and CPU readings can be overridden separately. The everyday battery cutoff ends the battery override independently of the charging-mode cutoff. |
 | **Refresh rate** | View and select a supported display mode. Hard lock limits content-based switching and may increase battery use. |
-| **Logs and actions** | Toggle diagnostic logs. Refresh rereads the panel, remount reapplies overlays, and restart relaunches the daemon without rebooting Android. |
+| **Actions** | Refresh rereads the panel, remount reapplies overlays, and restart relaunches the daemon without rebooting Android. |
 
 ## Advanced · Charging and hardware
 
 | Feature | What it does |
 | --- | --- |
-| **Sampling** | Update the graph every 1, 3 or 5 seconds (default 3). Leaving Home pauses graph sampling, not the daemon. |
+| **Sampling** | Sample every 1, 3 or 5 seconds (default 3) across tabs. Home shows cached readings. Sampling pauses in the background. |
 | **Voltage guard** | Monitors per-cell voltage to withdraw charging requests. A latched guard clears on unplug. It is not a substitute for hardware protection. |
 | **Charging cutoff** | In charging-only mode, reaching this battery temperature ends the temperature override. It does not stop charging. |
 | **Screen-on throttling** | Attempts to counter current reductions when the screen is on, then checks the result. Driver behavior varies and changes may be rolled back. |
@@ -51,7 +51,9 @@ Tap the orange value beside a slider for numeric input. Range and step are check
 | --- | --- |
 | **Theme and wallpaper** | Follow the system or choose light or dark. Pick an image, adjust its intensity or restore the default. |
 | **Glass navigation** | Tap or drag across three tabs. Refraction and moving highlights depend on WebView and sensor support. |
-| **About and updates** | Let the manager check for updates without installing them automatically. About links to the author and community. |
+| **Diagnostics** | Toggle logs in Settings. Preview and share a report, or save it to `Download/QuickCharge`. Check for private details before sharing. |
+| **About and updates** | The manager checks for updates. Open About for the version, author, community and repository. |
+| **Optional support** | Settings → About → Optional support. WeChat Pay and Alipay codes appear only on request. All features remain available without a contribution. |
 
 ## Troubleshooting and rollback
 
