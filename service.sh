@@ -164,8 +164,23 @@ sd_daemon() {
 
     # 睡眠切片：UFCS/PPS 需要 2 秒的控制周期，主循环本身按 tick（默认 15s）走。
     # 掉功率事件同理：15s 一拍抓不住 10 秒的掉档，2 秒一采才看得见。
+    local _hz_last_status=0 _hz_elapsed=0
+    _qc_hz_check() {
+        sd_hz_guard "$1"; _hzr=$?
+        case "$_hzr" in
+            1) _hz_n=$((_hz_n+1))
+               if [ $((_hz_n%5)) = 1 ]; then
+                   sd_info daemon "刷新率目标 ${_st_hz}Hz，最高/最低 $_hz_before → $_hz_peak/$_hz_min，已核验（累计 $_hz_n 次）"
+               fi ;;
+            2) [ "$_hz_last_status" = "$_hz_reason" ] || sd_warn daemon "刷新率未确认：$_hz_reason，目标 ${_st_hz}Hz，最高/最低 ${_hz_peak:-?}/${_hz_min:-?}" ;;
+            3) [ "$_hz_last_status" = low_power ] || sd_info daemon "省电模式或状态未知，暂停刷新率补写" ;;
+        esac
+        _hz_last_status=$_hz_reason
+        return 0
+    }
     _sd_pause() {
         local left=$1 step
+        _hz_elapsed=0
         while [ "$left" -gt 0 ]; do
             step=$left
             [ "$step" -gt 2 ] && step=2
@@ -178,6 +193,11 @@ sd_daemon() {
             sd_pwr_drop_watch
             sd_ovp_tick
             sd_boost_hold
+            _hz_elapsed=$((_hz_elapsed+step))
+            if [ "$_hz_elapsed" -ge 4 ] && [ "$left" -ge 2 ] && [ "$_sd_screen_on" = 1 ] && sd_hz_hard; then
+                _hz_elapsed=0
+                [ "${_sd_reload:-0}" = 1 ] || _qc_hz_check fast
+            fi
         done
     }
 
@@ -287,19 +307,7 @@ sd_daemon() {
 
         sd_uf_tick
 
-        sd_hz_guard; _hzr=$?
-        case "$_hzr" in
-            1)  _hz_n=$((_hz_n + 1))
-                if [ $((_hz_n % 4)) -eq 1 ]; then
-                    sd_info daemon "刷新率被系统改回，已补写（累计 ${_hz_n} 次）"
-                    sd_sync_desc
-                fi ;;
-            2)  [ $((cnt % 40)) -eq 0 ] && \
-                    sd_info daemon "刷新率写入被拒绝，已暂停补写（厂商锁定显示策略）" ;;
-            3)  [ $((cnt % 40)) -eq 0 ] && \
-                    sd_info daemon "省电模式开启，刷新率交回系统管理" ;;
-            *)  _hz_n=0 ;;
-        esac
+        _qc_hz_check main
 
         _sd_pause "$_ws"
     done

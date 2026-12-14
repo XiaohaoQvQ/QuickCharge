@@ -380,6 +380,17 @@
   .telemetry.stale .tag{color:var(--fg);border-color:var(--accent)}
   button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
   @media(max-width:360px){.telemetry .pwr .v{font-size:12px}.telemetry .legend{font-size:10px}}
+  .row .val.editValue{cursor:pointer;min-height:36px;display:inline-flex;align-items:center;padding:0 6px;margin:-5px -6px;border-radius:10px}
+  .editValue:active,.editValue:focus-visible{background:var(--line)}
+  #numberBox{position:fixed;inset:0;margin:auto;z-index:110;width:min(340px,90vw);max-height:85vh;overflow:auto;box-sizing:border-box;padding:20px;border:1px solid var(--line);border-radius:24px;color:var(--fg);background:var(--card);box-shadow:0 12px 50px #0004}
+  #numberBox:not([open]){display:none}#numberBox::backdrop{background:#0007}
+  #numberBox.fallback{box-shadow:0 0 0 100vmax #0008;height:max-content}
+  #numberBox label{font-size:17px;font-weight:650}
+  #numField{box-sizing:border-box;width:100%;margin:14px 0 8px;padding:12px;border:1px solid var(--accent);border-radius:12px;background:var(--bg);color:var(--fg);font:inherit;font-weight:600;font-size:24px;outline:none}
+  #numTip{font-size:13px;color:var(--dim);line-height:1.55;min-height:22px}
+  #numTip.bad{color:var(--err)}#numberBox footer{display:flex;gap:12px;margin-top:16px}
+  #numberBox button{flex:1;padding:12px 0;border-radius:14px;font-size:15px;background:var(--bg);border:1px solid var(--line);color:var(--fg)}
+  #numberBox button[type=submit]{background:var(--accent);color:white;border-color:transparent}
 </style>
 <script>
 /* 在首帧前应用主题，避免先闪一下系统配色再切过来 */
@@ -754,6 +765,14 @@ try {
   </div>
 </div>
 
+<dialog id="numberBox" aria-labelledby="numTitle">
+  <form id="numForm" novalidate>
+    <label id="numTitle" for="numField">输入数值</label>
+    <input id="numField" type="text" inputmode="numeric" pattern="[0-9]*" enterkeyhint="done" autocomplete="off" aria-describedby="numTip" autofocus>
+    <div id="numTip" role="status"></div>
+    <footer><button type="button" id="numCancel">取消</button><button type="submit">确定</button></footer>
+  </form>
+</dialog>
 <div id="toast"></div>
 <input type="file" id="bgFile" accept="image/*" style="display:none">
 <div class="pop" id="pop" role="menu"><div class="popIn" id="popIn"><div class="popInC" id="popInC"></div></div></div>
@@ -1064,8 +1083,12 @@ try {
     switch (d.hz_state) {
       case "drift":     return "已被系统改回";
       case "low_power": return "省电模式 · 锁定无效";
-      case "ok":        return hzHard
-        ? "锁定 " + d.hz + "Hz · 定时补写"
+      case "unknown": return "系统刷新率设置读取失败";
+      case "ok":
+        if (!Number(d.hz_now)) return "设置已写入 · 无法确认当前屏幕刷新率";
+        if (Number(d.hz_now) !== Number(d.hz)) return "系统设置已生效，但当前屏幕未达到目标 · 屏幕 Hz 不等于应用 FPS";
+        return hzHard
+        ? "当前达到目标 · 定时检查上下限"
         : d.hz + "Hz · 系统可降频";
       default:          return d.hz + "Hz";
     }
@@ -1202,11 +1225,9 @@ try {
     if (rngPush("battStop", bstop > 0 ? bstop : 51)) {
       $("battStopV").textContent = bstop > 0 ? bstop + "℃" : "无上限";
     }
-    $("battStopHint").textContent = bstop > 0
-      ? (bstop <= 40
-          ? "真实电池到 " + bstop + "℃ 撤销伪装；充电也按这条线收手"
-          : "真实电池到 " + bstop + "℃ 撤销伪装；充电仍按 40℃ 先收手（保功率）")
-      : "不设墙：日常真实温度再高也不撤销；充电仍按 40℃ 收手，batt stop chg 0 可一起关";
+    var actualChg = d.batt_stop_chg == null ? 40 : Number(d.batt_stop_chg);
+    $("battStopHint").textContent = "电池上报撤销线：日常 " + (bstop ? bstop+"℃" : "未设置") +
+      " · 仅充电 " + (actualChg ? actualChg+"℃" : "未设置");
     $("unlockOn").checked = d.unlock === true;
     $("thermalHint").textContent = d.unlock === true
       ? "已解锁：HAL 限流节点写 0；不按温度撤销"
@@ -1236,27 +1257,21 @@ try {
     if (hi < 0) hi = 0;
     var hzPushed = rngPush("hz", hi);
     if (hzPushed) {
-      $("hzV").textContent = hzCustom ? ("锁 " + hzCustom + "Hz") : hzLabel(hi);
+      $("hz").setAttribute("data-hz",hzVal);
+      $("hzV").textContent = hzCustom ? ("目标 " + hzCustom + "Hz") : hzLabel(hi);
       var nowHz = Number(d.hz_now) || 0;
       $("hzNow").textContent = (nowHz > 0 ? "当前 " + nowHz + "Hz" : "当前 —") +
-        (hzCustom ? " · 锁 " + hzCustom + "Hz"
-                  : (hi === 0 ? " · 未锁定" : " · 锁 " + HZ_STEPS[hi] + "Hz"));
+        (hzCustom ? " · 目标 " + hzCustom + "Hz"
+                  : (hi === 0 ? " · 未锁定" : " · 目标 " + HZ_STEPS[hi] + "Hz"));
     }
     hzTick(hi, hzPushed);
     hzHard = d.hz_hard === 1;
     $("hzHard").checked = hzHard;
     $("hzHard").disabled = (hi === 0 && !hzCustom);
-    if (hzCustom) {
-      $("hz").disabled = true;
-      $("hzHint").textContent = "当前是自定义档 " + hzCustom +
-        "Hz，不在六档内。要调整先执行 hz off 解锁，或直接选六档之一。";
-      $("hzHint").style.display = "";
-    } else {
-      $("hz").disabled = false;
-      var ht = hzText(d);
-      $("hzHint").textContent = ht;
-      $("hzHint").style.display = ht ? "" : "none";
-    }
+    $("hz").disabled = false;
+    var ht = hzText(d);
+    $("hzHint").textContent = (hzCustom ? "自定义档 · 点数值可修改，0 关闭。" : "") + ht;
+    $("hzHint").style.display = ht || hzCustom ? "" : "none";
     $("sumMain").textContent = d.mode === "off"
       ? "未改写 · 系统读真实温度"
       : "恒定 " + d.shell_temp + "℃ · 不看真实温度";
@@ -1632,7 +1647,7 @@ try {
   }
   function rngBusy(id) {
     var r = RNG[id];
-    return !!(r && (r.drag || new Date().getTime() < r.hold));
+    return !!(r && (r.editing || r.drag || new Date().getTime() < r.hold));
   }
   function rngPush(id, v) {
     if (rngBusy(id)) return false;
@@ -1641,6 +1656,50 @@ try {
     if (el && String(el.value) !== s) el.value = s;
     return true;
   }
+  function attachNumberEditor(id,r) {
+    var label=r.label, el=r.el;
+    if (!label) return;
+    var titles={shell:"伪装温度",ufT:"提流熔断温度",coreT:"CPU 上报温度",battSp:"电池 NTC 上报",battStop:"电池伪装温度墙",hz:"屏幕刷新率",ovpMv:"电压红线",chgStop:"充电温度墙",boostMa:"固定电流",ufMv:"UFCS 目标电压",pscale:"功率系数",ncT:"非核心温区",bgOp:"背景显示强度"};
+    label.classList.add("editValue");label.tabIndex=0;
+    label.setAttribute("role","button");label.setAttribute("aria-haspopup","dialog");
+    label.setAttribute("aria-label","输入"+titles[id]);
+    function open(){
+      var box=$("numberBox"), field=$("numField"), tip=$("numTip"), form=$("numForm");
+      if(box.hasAttribute("open"))return;
+      if(el.disabled){toast("请先启用对应功能",false);return;}
+      var isHz=id==="hz", cutoff=["ufT","battStop","chgStop"].indexOf(id)>=0;
+      var lo=Number(el.min),hi=cutoff?50:Number(el.max),step=Number(el.step)||1;
+      var unit=isHz?"Hz":id==="boostMa"?"mA":/Mv$/.test(id)?"mV":(id==="pscale"||id==="bgOp")?"%":"℃";
+      var allowed=hzSup.filter(function(v){return v>=60&&v<=185;});
+      var hint=isHz?"0 关闭 · "+(allowed.length?allowed.join(" / "):"60–185")+" Hz":
+        (id==="boostMa"?"0 自动，2500–12000":lo+"–"+hi)+" "+unit+(step>1?" · 步长 "+step:"");
+      var old=isHz?Number(el.getAttribute("data-hz")||HZ_STEPS[el.value]):Number(el.value);
+      function finish(){
+        r.editing=false;field.blur();
+        if(box.close)box.close();else box.removeAttribute("open");
+        form.onsubmit=box.oncancel=box.onclick=field.oninput=$("numCancel").onclick=null;
+      }
+      r.editing=true;$("numTitle").textContent=titles[id]+" ("+unit+")";
+      field.value=cutoff&&old>hi?"":String(old);tip.className="";tip.textContent=hint;
+      field.oninput=function(){tip.className="";tip.textContent=hint;};
+      $("numCancel").onclick=finish;box.oncancel=function(e){e.preventDefault();finish();};
+      box.onclick=function(e){if(e.target===box)finish();};
+      form.onsubmit=function(e){
+        e.preventDefault();var text=field.value.trim(),v=Number(text);
+        var valid=/^[0-9]{1,5}$/.test(text)&&(isHz?(v===0||(v>=60&&v<=185&&(!allowed.length||allowed.indexOf(v)>=0))):
+          v>=lo&&v<=hi&&(v-lo)%step===0&&(id!=="boostMa"||!v||v>=2500));
+        if(!valid){tip.className="bad";tip.textContent="请输入："+hint;field.focus();field.select();return;}
+        if(el.disabled){finish();toast("设置已停用，未写入",true);return;}
+        finish();if(v===old)return;
+        if(isHz){clearTimeout(r.t);el.setAttribute("data-hz",v);apply(v?"hz "+v:"hz off","刷新率设置已提交");return;}
+        el.value=String(v);fire(el,"input");fire(el,"change");
+      };
+      if(box.showModal)box.showModal();else{box.classList.add("fallback");box.setAttribute("open","");}
+      field.focus();field.select();
+    }
+    label.addEventListener("click",open);
+    label.addEventListener("keydown",function(e){if(e.key==="Enter"||e.key===" "){e.preventDefault();open();}});
+  }
   function bindRange(id, labelId, fmt, cmd, clamp, local) {
     var el = $(id);
     if (!el) return;
@@ -1648,6 +1707,7 @@ try {
     var r = { el: el, label: $(labelId), fmt: fmt, cmd: cmd, clamp: clamp || null,
               hold: 0, drag: 0, t: null, local: local || null };
     RNG[id] = r;
+    attachNumberEditor(id,r);
     function show(v) { if (r.label) r.label.textContent = fmt(v); }
     el.addEventListener("input", function () {
       if (r.clamp) {
@@ -1879,6 +1939,7 @@ try {
       function (v) { return Number(v) === 0 ? "hz off" : "hz " + HZ_STEPS[Number(v)]; },
       hzClamp);
     $("hz").addEventListener("input", function () {
+      this.setAttribute("data-hz",HZ_STEPS[num(this.value)]);
       hzTick(num(this.value));
     });
     $("hzHard").addEventListener("change", function () {
@@ -1891,7 +1952,7 @@ try {
         return;
       }
       el.checked = false;
-      ask("强制锁定会关闭系统的内容帧率匹配（视频会自动降到 24/30fps 省电）。\n开启后耗电与发热会上升，确认开启？", function () {
+      ask("强制锁定会定期校验刷新率上下限，尝试限制内容帧率切换。不能保证游戏 FPS。\n开启后耗电与发热会上升，确认开启？", function () {
         el.checked = true;
         hzHard = true;
         apply("hzguard on", "已开启强制锁定");
