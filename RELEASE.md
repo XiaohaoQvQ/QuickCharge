@@ -1,4 +1,4 @@
-# 3.2.88
+# 3.2.89
 
 [简体中文](#zh) · [English](#en) · [한국어](#ko) · [日本語](#ja)
 
@@ -6,32 +6,32 @@
 
 ## 简体中文
 
-- 点击滑块旁的橙色数值即可用数字键盘输入，提交前检查范围和步长。
-- 强制锁定同时校验最高和最低刷新率。连续三次补写失败后暂停 60 秒再试。
-- 面板区分目标与当前刷新率。已通过模拟测试，未验证真机游戏 FPS。
+- WebUI 前台跨页连续采样，返回主页直接显示缓存曲线。切入后台暂停。
+- 重做液态玻璃底栏和独立关于页，新增可选的微信、支付宝赞赏入口，所有功能仍免费。
+- 诊断开关移至设置。发送日志可保存或预览后分享，报告汇总设备状态、警告和事件，减少重复放电记录。分享前请检查隐私信息。
 
 <a id="en"></a>
 
 ## English
 
-- Tap the orange value beside a slider for numeric input. Range and step are checked before submission.
-- Hard lock now verifies both refresh-rate limits. After three failed repairs, it waits 60 seconds before retrying.
-- The panel distinguishes target and current Hz. Tested with simulated data, not in games on a physical device.
+- Power sampling continues across tabs while the WebUI is visible. Home renders cached readings. Sampling pauses in the background.
+- Redesigned glass navigation and a dedicated About page. Optional WeChat Pay and Alipay support does not unlock or restrict features.
+- Diagnostics moved to Settings. Save or preview and share a report with device status, warnings and recent events. Fewer repetitive discharge logs. Check for private details before sharing.
 
 <a id="ko"></a>
 
 ## 한국어
 
-- 슬라이더 옆 주황색 값을 누르면 숫자 키패드가 열립니다. 적용 전에 범위와 단위를 확인합니다.
-- 강제 고정 시 최대·최소 주사율을 모두 확인합니다. 복구가 세 번 연속 실패하면 60초 뒤에 다시 시도합니다.
-- 목표 주사율과 현재 주사율을 구분해 표시합니다. 모의 테스트를 통과했으며 실제 기기의 게임 FPS는 검증하지 않았습니다.
+- WebUI를 사용하는 동안 탭을 바꿔도 측정이 계속됩니다. 홈은 캐시된 그래프를 표시하며 백그라운드에서는 측정을 멈춥니다.
+- 유리 효과 하단 바와 정보 화면을 새롭게 구성했습니다. 위챗페이와 알리페이 후원은 선택 사항이며 모든 기능은 무료입니다.
+- 진단 로그를 설정으로 옮겼습니다. 중복 방전 기록을 줄이고 기기 상태, 경고, 최근 이벤트를 모았습니다. 저장하거나 미리 본 뒤 공유할 수 있습니다. 공유 전 개인정보를 확인하세요.
 
 <a id="ja"></a>
 
 ## 日本語
 
-- スライダー横のオレンジ色の値をタップすると数字キーで入力できます。適用前に範囲と刻み幅を確認します。
-- 強制固定時にリフレッシュレートの上限と下限を確認します。復元に 3 回連続で失敗すると 60 秒後に再試行します。
-- 目標値と現在のリフレッシュレートを区別して表示します。模擬テスト済みですが、実機でのゲーム FPS は未検証です。
+- WebUI の表示中はタブを切り替えても測定を続け、ホームではキャッシュからグラフを表示します。バックグラウンドでは停止します。
+- ガラス調の下部バーと専用の情報画面を刷新しました。WeChat Pay と Alipay で任意の支援ができます。すべての機能は無料です。
+- 診断ログを設定に移動しました。重複する放電記録を減らし、端末の状態、警告、直近のイベントをまとめました。保存またはプレビュー後に共有できます。共有前に個人情報を確認してください。
 
-`QuickCharge-v3.2.88.zip` · `3028801` · Shell
+`QuickCharge-v3.2.89.zip` · `3028901` · Shell
