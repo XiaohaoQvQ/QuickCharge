@@ -425,6 +425,7 @@ sd_chg_snapshot() {
     _sd_uptime; now=$_sd_rv
     # 插拔的瞬间必须记下来，只有"状态没变"时才按 30s 节流
     if [ "$charging" = "${_sd_chg_last_chg:-x}" ] && [ "$charging" != 1 ] && \
+       [ "${_sd_chg_scan:-0}" -gt 0 ] && [ "$now" -ge "$_sd_chg_scan" ] && \
        [ $((now - _sd_chg_scan)) -lt 30 ]; then
         return 0
     fi
