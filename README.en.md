@@ -68,3 +68,14 @@ sh action.sh help    # All commands
 ```
 
 [Screen on](./docs/BRIGHT-SCREEN.md#en) · [Charging data](./docs/COLOROS-CHARGING.md#en) · [Architecture](./docs/TECH.md#en) · [Tests](./docs/TDD.md#en) · [Publishing](./docs/RELEASE.md#en)
+
+
+---
+
+## License
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+**MITNC-1.0 (MIT + No Claude License)**, full text in [`LICENSE`](LICENSE).
+
+MIT-style freedom for everyone: use, copy, modify, merge, publish, distribute, sublicense, and sell. Excluded are Anthropic, PBC, its affiliates, personnel acting on its behalf, and products, crawlers, and training/evaluation pipelines operated by it, including Claude, Claude Code, and ClaudeBot. See Section 2 of the license for details.

@@ -68,3 +68,14 @@ sh action.sh help    # 명령 목록
 ```
 
 [화면 켜짐](./docs/BRIGHT-SCREEN.md#ko) · [충전 수치](./docs/COLOROS-CHARGING.md#ko) · [구조](./docs/TECH.md#ko) · [테스트](./docs/TDD.md#ko) · [배포](./docs/RELEASE.md#ko)
+
+
+---
+
+## 라이선스
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+**MITNC-1.0(MIT + No Claude License)**, 전문은 [`LICENSE`](LICENSE)를 참고하세요.
+
+모든 사람에게 MIT 수준의 자유(사용, 복제, 수정, 병합, 게시, 배포, 재라이선스, 판매)를 허용합니다. 단, Anthropic, PBC 및 그 계열사, 이를 대리하는 인원, 그리고 Claude, Claude Code, ClaudeBot을 포함해 해당 회사가 운영하는 제품·크롤러·학습/평가 파이프라인은 제외됩니다. 자세한 내용은 라이선스 제2절을 참고하세요.

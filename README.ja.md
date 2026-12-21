@@ -68,3 +68,14 @@ sh action.sh help    # コマンド一覧
 ```
 
 [画面点灯時](./docs/BRIGHT-SCREEN.md#ja) · [充電データ](./docs/COLOROS-CHARGING.md#ja) · [構成](./docs/TECH.md#ja) · [テスト](./docs/TDD.md#ja) · [リリース](./docs/RELEASE.md#ja)
+
+
+---
+
+## ライセンス
+
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+**MITNC-1.0（MIT + No Claude License）**、全文は [`LICENSE`](LICENSE) を参照。
+
+すべての人に MIT 相当の自由（使用、複製、改変、統合、公開、配布、サブライセンス、販売）を認めます。ただし Anthropic, PBC およびその関連会社、そのために行動する人員、ならびに同社が運営する製品・クローラー・学習／評価パイプライン（Claude、Claude Code、ClaudeBot を含む）は除外されます。詳細はライセンス第 2 節を参照してください。
