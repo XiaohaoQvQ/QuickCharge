@@ -430,6 +430,19 @@
   #reportBox.closing{pointer-events:none}#reportBox.closing::backdrop{opacity:0}
   #reportBody{white-space:pre-wrap;overflow-wrap:anywhere;max-height:44vh;overflow:auto;padding:12px;border-radius:14px;background:var(--bg);font:12px/1.55 monospace;user-select:text;-webkit-user-select:text}
   #reportCancel{background:var(--line);color:var(--fg)}.mask{z-index:105}
+
+  #welcome{position:fixed;inset:0;z-index:130;margin:auto;width:min(92vw,380px);height:max-content;max-height:92vh;overflow:auto;background:var(--card);color:var(--fg);border:0;border-radius:30px;padding:26px 22px 18px;text-align:center;box-shadow:0 18px 70px #0003}
+  #welcome:not([open]){display:none}#welcome::backdrop{background:#0008;backdrop-filter:blur(4px);transition:opacity .18s ease}
+  #welcome.closing{pointer-events:none}#welcome.closing::backdrop{opacity:0}
+  .wcIcon{width:62px;height:62px;margin:0 auto 14px;border-radius:20px;display:grid;place-items:center;background:linear-gradient(145deg,#ffb13b,#ff7a1a);color:#fff;font-size:32px;line-height:1;box-shadow:0 8px 22px #ff7a1a55}
+  #welcome h2{margin:0;font-size:20px;font-weight:650;letter-spacing:-.2px;color:var(--fg)}
+  #welcome p{margin:10px 0 0;font-size:13px;line-height:1.65;color:var(--dim)}
+  #welcome .wcLead{color:var(--fg);font-size:14px;margin-top:8px}
+  .wcActions{display:grid;gap:9px;margin-top:18px}
+  #welcome button{font:inherit;border:0;border-radius:16px;min-height:48px;font-size:15px;font-weight:600;color:inherit;background:var(--bg);transition:transform .14s ease,background .14s ease}
+  #welcome .wcPrimary{background:#ff8a1f;color:#fff;box-shadow:0 6px 18px #ff8a1f44}
+  #welcome .wcPrimary:active,#welcome button:active{transform:scale(.98)}
+  #welcome .wcLater{background:transparent;color:var(--dim);min-height:38px;font-weight:500}
   #support,#logSheet,#reportBox{will-change:transform,opacity}
   #support{position:fixed;inset:0;z-index:125;margin:auto;width:min(92vw,372px);height:max-content;max-height:92vh;overflow:auto;background:var(--card);color:var(--fg);border:0;border-radius:28px;padding:20px;text-align:center}
   #support:not([open]){display:none}#support::backdrop{background:#0007;transition:opacity .18s ease}#support h2{margin:0;font-size:19px;color:inherit}#support p{font-size:12px;line-height:1.55;color:var(--dim);margin:8px 0 14px}
@@ -764,7 +777,11 @@ try {
       <input type="checkbox" id="logOn" class="listCb" disabled>
     </label>
     <button class="listRow qcAnimated" type="button" id="logMenu" aria-haspopup="dialog"><span class="listTx"><span class="listT">发送日志</span><span class="listS" id="reportStatus" role="status">一键保存或发送 txt 日志</span></span><span class="listChev">›</span></button>
+  </div>
+  <div class="card">
+    <h2>支持</h2>
     <button class="listRow qcAnimated" type="button" id="supportOpen" aria-haspopup="dialog"><span class="listTx"><span class="listT">自愿赞赏</span><span class="listS">感谢支持 Xiaohao</span></span><span class="listChev">›</span></button>
+    <button class="listRow qcAnimated" type="button" id="starOpen"><span class="listTx"><span class="listT">点点 Star</span><span class="listS">觉得作者写得好，点个 star 吧，求求了</span></span><span class="listChev">›</span></button>
   </div>
   <div class="card aboutEntry"><button class="listRow" type="button" id="aboutEntry"><span class="listTx"><span class="listT">关于</span></span><span class="listVal" id="aboutBadge">Quick Charge</span><span class="listChev">›</span></button></div>
 </div>
@@ -845,9 +862,20 @@ try {
     <footer><button type="button" id="numCancel">取消</button><button type="submit">确定</button></footer>
   </form>
 </dialog>
+<dialog id="welcome" aria-labelledby="welcomeTitle" aria-describedby="welcomeCopy">
+  <div class="wcIcon" aria-hidden="true">★</div>
+  <h2 id="welcomeTitle">感谢使用 Quick Charge</h2>
+  <p class="wcLead">模块开发不易，感谢你愿意使用它。</p>
+  <p id="welcomeCopy">如果 Quick Charge 对你有一点点帮助，欢迎到 GitHub 给仓库点个 Star，或请我喝杯咖啡。</p>
+  <div class="wcActions">
+    <button type="button" id="welcomeStar" class="wcPrimary">给项目点个 Star</button>
+    <button type="button" id="welcomeSupport">自愿赞助</button>
+    <button type="button" id="welcomeLater" class="wcLater">以后再说</button>
+  </div>
+</dialog>
 <dialog id="support" aria-labelledby="supportTitle">
   <h2 id="supportTitle">自愿赞赏</h2>
-  <p>感谢支持 Xiaohao，赞赏与否不影响任何功能。</p>
+  <p>感谢支持 Xiaohao。</p>
   <div class="payTabs" role="group" aria-label="赞赏方式">
     <button id="payWX" aria-pressed="true" type="button">微信支付</button>
     <button id="payAli" aria-pressed="false" type="button">支付宝</button>
@@ -893,6 +921,7 @@ try {
   var hzSup = [];
   var hzAt = 0;
   var timer = null;
+  var welcomeAnim = null, welcomeBound = false, welcomeShown = false;
   var pwr = [];
   var tempArr = [];
   var pwrTimer = null;
@@ -1213,6 +1242,7 @@ try {
       okBanner();
       S = d;
       render(d);
+      maybeWelcome(d.version);
       if (cb) cb(true);
       if (_loadAgain) { _loadAgain = false; load(); }
     });
@@ -2061,6 +2091,56 @@ try {
     $("logOn").disabled=logChanging;
     $("logSub").textContent=on?"记录状态变化、异常与恢复事件":"已停止记录 · 历史日志仍可导出";
   }
+  function welcomeSeen(version) {
+    try { return localStorage.getItem("qc.welcome") === version; } catch (e) { return false; }
+  }
+  function markWelcomeSeen(version) {
+    try { localStorage.setItem("qc.welcome", version); } catch (e) {}
+  }
+  function maybeWelcome(version) {
+    if (!welcomeBound || welcomeShown) return;
+    version = String(version || "");
+    if (!version || welcomeSeen(version)) return;
+    welcomeShown = true;
+    markWelcomeSeen(version);
+    setTimeout(function () {
+      if (!welcomeAnim || !$("welcome")) return;
+      welcomeAnim.cancel(); welcomeAnim.open();
+      var w = $("welcome");
+      if (w.showModal) w.showModal(); else w.setAttribute("open", "");
+    }, 420);
+  }
+  function bindWelcome(dialogAnimator) {
+    var w = $("welcome");
+    if (!w) return;
+    welcomeAnim = dialogAnimator(w); welcomeBound = true;
+    function reduced() { try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } }
+    function close(animate, after) {
+      if (!w.hasAttribute("open")) { if (after) after(); return; }
+      function done() {
+        welcomeAnim.cancel(); w.classList.remove("closing");
+        if (w.close) w.close(); else w.removeAttribute("open");
+        if (after) after();
+      }
+      if (animate === false || reduced()) { done(); return; }
+      welcomeAnim.close(done);
+    }
+    function seen() { markWelcomeSeen(String((S && S.version) || "unknown")); }
+    $("welcomeStar").onclick = function () {
+      seen(); openUrl("https://github.com/XiaohaoQvQ/QuickCharge"); close(true);
+    };
+    $("welcomeSupport").onclick = function () {
+      seen(); close(true, function () { var b = $("supportOpen"); if (b) b.click(); });
+    };
+    $("welcomeLater").onclick = function () { seen(); close(true); };
+    w.addEventListener("cancel", function (e) { e.preventDefault(); seen(); close(true); });
+    w.addEventListener("click", function (e) {
+      if (e.target !== w) return;
+      var b = w.getBoundingClientRect();
+      if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) { seen(); close(true); }
+    });
+    if (S && S.version) maybeWelcome(S.version);
+  }
   function bindAbout(dialogAnimator){
     var page=$("about"), entry=$("aboutEntry"), back=$("aboutBack"), raf=0;
     var hero=page.querySelector(".aboutHero"), parts=hero.children;
@@ -2858,7 +2938,9 @@ try {
     });
     bindReports(dialogAnimator);
     bindAbout(dialogAnimator);
+    bindWelcome(dialogAnimator);
     bindTap("openRepo",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge");});
+    bindTap("starOpen",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge");});
     bindTap("rebuild", function () {
       var btn = $("rebuild");
       if (btn && btn.disabled) return;       /* 防止连点：连点会并发跑多次重建 */

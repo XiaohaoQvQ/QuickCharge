@@ -14,3 +14,4 @@ Thumbs.db
 
 # 构建产物按需生成，不提交
 bin/
+target/

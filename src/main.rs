@@ -34,7 +34,7 @@ fn main() {
         "install" => { install::install(&ctx); 0 }
         "uninstall" => { install::uninstall(&ctx); 0 }
         "replug" => replug::cli(&ctx, rest),
-        "version" | "--version" | "-V" => { println!("qcmon 3.3.73 (Rust)"); 0 }
+        "version" | "--version" | "-V" => { println!("qcmon 3.3.74 (Rust)"); 0 }
         "" => { println!("{}", action::help()); 1 }
         _ => action::run_action(&ctx, &args),
     };

@@ -1,6 +1,6 @@
 [package]
 name = "qcmon"
-version = "3.3.73"
+version = "3.3.74"
 edition = "2024"
 publish = false
 

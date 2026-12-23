@@ -1,28 +1,27 @@
-# 3.3.73
+# 3.3.74
 
-更新日志基线：v3.3.72（上一个 GitHub Release）。  
+更新日志基线：v3.3.73（上一个 GitHub Release）。  
 本日志按“当前版本 → 上一个已发布版本”累计生成。
 
 ## 简体中文
 
-- 修复守护状态误判：`daemon_pid()` 现在校验 `/proc/<pid>/cmdline` 是否包含 `qcmon`，避免 PID 被 GMS 等进程复用后仍显示“运行”。
-- 首页心跳状态：心跳超过 30 秒时显示“心跳停止”，并显示“运行但心跳停止 · Ns 未更新”，不再把存活 PID 当作正常守护。
-- 主循环外部命令统一加超时：
-  - `cmd_out()`、`run_cmd()` 使用 `/system/bin/timeout`，默认 8 秒
-  - `nsenter` 命名空间挂载 3 秒超时
-  - mount 相关 chown/chcon 调用加超时
-  - 避免单个外部命令卡死整个守护进程
-- 保留 v3.3.72 的 Rust 标签、txt 日志、挂载路径别名修复。
+- 新增首次打开欢迎弹窗：
+  - 第一次安装模块，或模块更新后第一次成功打开 WebUI 时显示
+  - 使用 `localStorage["qc.welcome"] = 当前版本号` 记录
+  - 同一版本只显示一次，更新版本后再次显示
+  - 弹窗包含“给项目点个 Star”“自愿赞助”“以后再说”
+  - 弹出/关闭动画与发送日志弹窗共用 `dialogAnimator`
+- 设置页新增独立“支持”卡片：
+  - 自愿赞赏
+  - 点点 Star
+  - “点点 Star”描述：`觉得作者写得好，点个 star 吧，求求了`
+- 移除欢迎弹窗和赞赏页里的“赞助不影响/不能解锁功能”提示。
 
 ## English
 
-- Fixed daemon status detection: `daemon_pid()` now verifies that `/proc/<pid>/cmdline` contains `qcmon`, preventing a reused PID (such as GMS) from being reported as a running daemon.
-- Home heartbeat status: after 30 seconds without a heartbeat, show “heartbeat stopped” and “running but heartbeat stopped · Ns stale” instead of treating a live PID as healthy.
-- Added timeouts to external commands in the main loop:
-  - `cmd_out()` and `run_cmd()` use `/system/bin/timeout`, default 8 seconds
-  - `nsenter` namespace mounts use a 3-second timeout
-  - mount-related chown/chcon calls are timed out
-  - prevents one blocked command from freezing the daemon
-- Includes the v3.3.72 Rust label, txt log, and mount path-alias fixes.
+- Added a first-open welcome dialog after a fresh install or module update. It is recorded per version in `localStorage["qc.welcome"]`, so it appears only once per version.
+- Added a dedicated “Support” section in Settings with voluntary support and a GitHub Star entry.
+- Star row description: `觉得作者写得好，点个 star 吧，求求了`.
+- Removed the voluntary-support lock/unlock notice from the welcome and support dialogs.
 
-`QuickCharge-v3.3.73.zip` · `3037301` · Rust
+`QuickCharge-v3.3.74.zip` · `3037401` · Rust
