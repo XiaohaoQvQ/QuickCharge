@@ -346,6 +346,8 @@
     padding:10px 2px;border-radius:var(--r-in);
   }
   .listRow:active{background:rgba(127,127,127,.09)}
+  .listRow.qcAnimated{transition:transform .16s cubic-bezier(.2,.8,.2,1),background .16s ease}
+  .listRow.qcAnimated:active{transform:scale(.975)}
   .listTx{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
   .listT{font-size:14.5px;line-height:1.3}
   .listS{font-size:11.5px;color:var(--dim);line-height:1.4;word-break:break-all}
@@ -396,9 +398,8 @@
   .reportActions button{flex:1;min-height:44px;font:inherit;font-size:14px;font-weight:600;border:0;border-radius:22px;background:rgba(255,111,56,.12);color:var(--accent-2)}
   .reportActions button:active{opacity:.7}.reportActions button:disabled{opacity:.5}
   #logSheet{position:fixed;inset:0;z-index:125;margin:auto;padding:24px;width:min(420px,calc(100% - 32px));height:max-content;max-height:90vh;overflow:auto;box-sizing:border-box;border-radius:30px;background:var(--bg);color:var(--fg);border:1px solid #ffffff24;box-shadow:0 12px 54px #0002,inset 0 1px 1px #ffffff38}
-  #logSheet:not([open]){display:none}#logSheet::backdrop{background:rgba(0,0,0,.34);backdrop-filter:blur(3px)}
-  #logSheet[open]{animation:qcReveal .22s cubic-bezier(.18,.8,.32,1)}
-  @keyframes qcReveal{from{opacity:0;transform:scale(.94) translateY(10px)}}
+  #logSheet:not([open]){display:none}#logSheet::backdrop{background:rgba(0,0,0,.34);backdrop-filter:blur(3px);transition:opacity .18s ease}
+  #logSheet.closing{pointer-events:none}#logSheet.closing::backdrop{opacity:0}
   #logSheet h2{margin:0 0 12px;text-align:center;line-height:28px;font-size:19px;color:var(--fg);font-weight:550;letter-spacing:normal}
   .sheetList{background:var(--card);border-radius:20px;overflow:hidden}
   #logSheet button{color:inherit;font:inherit;font-size:16px;display:flex;width:100%;min-height:54px;padding:12px 16px;align-items:center;gap:12px;background:none;border:0}
@@ -421,18 +422,27 @@
     #logSheet,.aboutTop{background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(28px) saturate(155%)}
     .sheetList,.aboutList .card{background:color-mix(in srgb,var(--card) 86%,transparent);backdrop-filter:blur(20px) saturate(150%)}
   }
-  @media(prefers-reduced-motion:reduce){#logSheet[open],#about{transition:none;animation:none}}
+  @media(prefers-reduced-motion:reduce){
+    #logSheet[open],#logSheet.closing,#support[open],#support.closing,#reportBox[open],#reportBox.closing,#about,#payImage,.payTabs button,.listRow.qcAnimated{transition:none!important;animation:none!important}
+  }
   #reportStatus{word-break:normal;overflow-wrap:anywhere}#reportBox{position:fixed;inset:0;z-index:120;margin:auto;width:min(92vw,480px);max-height:88vh;overflow:auto;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:24px;padding:18px}
-  #reportBox:not([open]){display:none}#reportBox::backdrop{background:#0008}#reportBox p{font-size:13px;color:var(--dim)}
+  #reportBox:not([open]){display:none}#reportBox::backdrop{background:#0008;transition:opacity .18s ease}#reportBox p{font-size:13px;color:var(--dim)}
+  #reportBox.closing{pointer-events:none}#reportBox.closing::backdrop{opacity:0}
   #reportBody{white-space:pre-wrap;overflow-wrap:anywhere;max-height:44vh;overflow:auto;padding:12px;border-radius:14px;background:var(--bg);font:12px/1.55 monospace;user-select:text;-webkit-user-select:text}
   #reportCancel{background:var(--line);color:var(--fg)}.mask{z-index:105}
+  #support,#logSheet,#reportBox{will-change:transform,opacity}
   #support{position:fixed;inset:0;z-index:125;margin:auto;width:min(92vw,372px);height:max-content;max-height:92vh;overflow:auto;background:var(--card);color:var(--fg);border:0;border-radius:28px;padding:20px;text-align:center}
-  #support:not([open]){display:none}#support::backdrop{background:#0007}#support h2{margin:0;font-size:19px;color:inherit}#support p{font-size:12px;line-height:1.55;color:var(--dim);margin:8px 0 14px}
+  #support:not([open]){display:none}#support::backdrop{background:#0007;transition:opacity .18s ease}#support h2{margin:0;font-size:19px;color:inherit}#support p{font-size:12px;line-height:1.55;color:var(--dim);margin:8px 0 14px}
+  #support.closing{pointer-events:none}#support.closing::backdrop{opacity:0}
   .payTabs{display:flex;padding:4px;gap:4px;border-radius:18px;background:var(--bg);margin-bottom:14px}
+  .payTabs button{transition:background .18s ease,color .18s ease,transform .14s ease}
+  .payTabs button:active{transform:scale(.96)}
   #support button{font:inherit;font-weight:550;font-size:15px;flex:1;background:transparent;color:inherit;border:0;border-radius:15px;padding:11px 6px}
   #payAli[aria-pressed=true]{background:#126fee;color:white}#payWX[aria-pressed=true]{background:#068950;color:white}
-  #payImage{display:block;max-height:50vh;width:auto;max-width:100%;margin:auto;border-radius:14px;object-fit:contain;background:white}
-  #support #supportClose{background:var(--bg);border-radius:24px;width:100%;min-height:44px}
+  #payImage{display:block;width:min(100%,320px,50vh);height:auto;aspect-ratio:1/1;margin:auto;border-radius:14px;object-fit:contain;background:white;transition:opacity .18s ease,transform .18s ease}
+  #payImage.switching{opacity:0;transform:scale(.96)}
+  #support #supportClose{background:var(--bg);border-radius:24px;width:100%;min-height:44px;transition:transform .14s ease,background .14s ease}
+  #support #supportClose:active,#logSheet #logDismiss:active{transform:scale(.97)}
 </style>
 <script>
 /* 在首帧前应用主题，避免先闪一下系统配色再切过来 */
@@ -442,7 +452,10 @@ try {
     document.documentElement.setAttribute("data-theme", _qcT);
 } catch (e) {}
 </script>
-</head>
+<style>
+.page.on{animation-duration:.16s!important}.listRow{min-height:48px}.card{border-radius:18px}.listRow:active{background:rgba(118,135,150,.09)}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+</style></head>
 <body>
 
 <div class="vp" id="vp">
@@ -514,12 +527,13 @@ try {
 
 <div class="card fold closed" id="foldExtreme">
   <div class="hd" id="foldExtremeHd" role="button" aria-expanded="false">
-    <h2>极限功率<span class="sm" id="sumExtreme">安全边界未动</span></h2>
+    <h2>极限功率<span class="sm" id="sumExtreme">读取中…</span></h2>
     <span class="chev"></span>
   </div>
   <div class="bd" id="foldExtremeBd"><div class="bd-in">
   <div class="hint" style="margin:-2px 0 10px;color:#ff6b35">
-    会突破模块默认守着的安全边界，清楚后果再开。
+    全新安装默认在仅充电模式下就会伪装电池 30℃、CPU 36℃、非核心 40℃；
+    继续调整会进一步放宽安全边界，清楚后果再开。
   </div>
 
   <div class="row"><label for="battSp">电池 NTC 上报</label><span class="val" id="battSpV">—</span></div>
@@ -635,6 +649,14 @@ try {
     <input type="checkbox" id="ufcsOn" class="listCb">
   </label>
 
+  <label class="listRow" for="ufcsForce">
+    <span class="listTx">
+      <span class="listT">UFCS 强制接管</span>
+      <span class="listS" id="ufcsForceHint">系统已接管时也强制提流，可能超过系统额度</span>
+    </span>
+    <input type="checkbox" id="ufcsForce" class="listCb">
+  </label>
+
   <label class="listRow" for="boostOn">
     <span class="listTx">
       <span class="listT">功率助推</span>
@@ -643,9 +665,15 @@ try {
     <input type="checkbox" id="boostOn" class="listCb">
   </label>
 
-  <label class="listRow" for="unlockOn">
+  <label class="listRow" for="autoToggle">
     <span class="listTx">
-      <span class="listT">取消充电阶梯限流</span>
+      <span class="listT">自动伪拔插 · UFCS</span>
+      <span class="listS" id="autoHint" role="status" aria-live="polite">正在读取设置…</span>
+    </span>
+    <input type="checkbox" id="autoToggle" class="listCb" aria-label="自动伪拔插">
+  </label><label class="listRow" for="unlockOn">
+    <span class="listTx">
+      <span class="listT">旧版阶梯设置 · 仅可还原</span>
       <span class="listS" id="thermalHint">写 0 解除 HAL 限流；不按温度撤销</span>
     </span>
     <input type="checkbox" id="unlockOn" class="listCb">
@@ -657,6 +685,10 @@ try {
   <div class="row" style="margin-top:16px"><label for="ufMv">UFCS 目标电压</label><span class="val" id="ufMvV">—</span></div>
   <div class="rw"><input type="range" id="ufMv" min="4000" max="4600" step="10"></div>
   <div class="switch" id="ufMvHint">提流按这个端电压收敛；调高更激进，调低更保守</div>
+
+  <div class="row" style="margin-top:16px"><label for="ufMax">UFCS 最大电流</label><span class="val" id="ufMaxV">—</span></div>
+  <div class="rw"><input type="range" id="ufMax" min="3000" max="12000" step="250"></div>
+  <div class="switch" id="ufMaxHint">默认 6000mA；只在 UFCS 接管或强制接管时生效</div>
 
   <div class="row" style="margin-top:16px"><label for="pscale">功率系数</label><span class="val" id="pscaleV">—</span></div>
   <div class="rw"><input type="range" id="pscale" min="50" max="200" step="5"></div>
@@ -731,7 +763,8 @@ try {
       <span class="listTx"><span class="listT">诊断日志</span><span class="listS" id="logSub">正在读取日志状态…</span></span>
       <input type="checkbox" id="logOn" class="listCb" disabled>
     </label>
-    <button class="listRow" type="button" id="logMenu" aria-haspopup="dialog"><span class="listTx"><span class="listT">发送日志</span><span class="listS" id="reportStatus" role="status">保存或分享诊断报告</span></span><span class="listChev">›</span></button>
+    <button class="listRow qcAnimated" type="button" id="logMenu" aria-haspopup="dialog"><span class="listTx"><span class="listT">发送日志</span><span class="listS" id="reportStatus" role="status">一键保存或发送 txt 日志</span></span><span class="listChev">›</span></button>
+    <button class="listRow qcAnimated" type="button" id="supportOpen" aria-haspopup="dialog"><span class="listTx"><span class="listT">自愿赞赏</span><span class="listS">感谢支持 Xiaohao</span></span><span class="listChev">›</span></button>
   </div>
   <div class="card aboutEntry"><button class="listRow" type="button" id="aboutEntry"><span class="listTx"><span class="listT">关于</span></span><span class="listVal" id="aboutBadge">Quick Charge</span><span class="listChev">›</span></button></div>
 </div>
@@ -772,12 +805,11 @@ try {
   <header class="aboutTop"><button class="backBtn" id="aboutBack" type="button" aria-label="返回设置"><svg viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg></button><strong>关于</strong></header>
   <div class="aboutHero">
     <svg id="qcMark" viewBox="0 0 88 88" aria-hidden="true"><defs><linearGradient id="qcSun" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#ffb43c"/><stop offset="1" stop-color="#ff4f22"/></linearGradient></defs><rect width="88" height="88" rx="24" fill="white"/><path fill="url(#qcSun)" d="M52 10C46 16 26 37 19 46Q15 52 23 52L38 51 31 73Q30 79 36 75L68 41Q73 35 65 35L49 36 57 13Q58 6 52 10Z"/></svg>
-    <h1>Quick Charge</h1><div id="aboutVer">Shell</div>
+    <h1>Quick Charge</h1><div id="aboutVer">Rust</div>
   </div>
   <div class="aboutList"><div class="card">
     <button type="button" class="listRow" id="openRepo">项目主页<span>›</span></button>
     <button type="button" class="listRow" id="openReleases">更新日志<span>›</span></button>
-    <button type="button" class="listRow" id="supportOpen" aria-haspopup="dialog">自愿赞赏<span>›</span></button>
     <button type="button" class="listRow" id="joinQun">加入群聊<span>›</span></button>
     <button type="button" class="listRow" id="followAuthor">关注作者 · Xiaohao<span>›</span></button>
   </div></div>
@@ -817,11 +849,11 @@ try {
   <h2 id="supportTitle">自愿赞赏</h2>
   <p>感谢支持 Xiaohao，赞赏与否不影响任何功能。</p>
   <div class="payTabs" role="group" aria-label="赞赏方式">
-    <button id="payAli" aria-pressed="true" type="button">支付宝</button>
-    <button id="payWX" aria-pressed="false" type="button">微信支付</button>
+    <button id="payWX" aria-pressed="true" type="button">微信支付</button>
+    <button id="payAli" aria-pressed="false" type="button">支付宝</button>
   </div>
-  <img id="payImage" alt="支付宝赞赏码">
-  <p id="payNote">可截图后在支付宝中扫一扫，请核对收款人。</p>
+  <img id="payImage" alt="微信赞赏码">
+  <p id="payNote">可截图后在微信中扫一扫，请核对收款人。</p>
   <button type="button" id="supportClose">关闭</button>
 </dialog>
 <dialog id="logSheet" aria-labelledby="logTitle">
@@ -1095,6 +1127,49 @@ try {
     }
     return "";
   }
+  var _autoInited=false;
+  function initAutoToggle(){
+  if(_autoInited)return;_autoInited=true;
+  var toggle=document.getElementById('autoToggle'),hint=document.getElementById('autoHint');
+  if(!toggle||!hint)return;
+  var active=false,known=false,pending=false,seq=0;
+  function cmd(mode){
+    var m=MOD||"/data/adb/modules/quickcharge";
+    return 'sh "'+m+'/replug.sh '+mode+'"';
+  }
+  function text(reply){
+    if(reply&&typeof reply==='object'){
+      if(reply.out!==undefined&&reply.out!==null)return String(reply.out);
+      if(reply.stdout!==undefined&&reply.stdout!==null)return String(reply.stdout);
+      if(reply.err!==undefined&&reply.err!==null)return String(reply.err);
+    }
+    return String(reply===undefined||reply===null?'':reply);
+  }
+  function sync(mode){
+    if(pending)return;
+    pending=true;var mine=++seq;toggle.disabled=true;
+    hint.textContent=mode==='status'?'正在读取设置…':'正在保存…';
+    var settled=false,timer=setTimeout(function(){finish('');},8500);
+    function finish(reply){
+      if(settled)return;settled=true;clearTimeout(timer);
+      if(mine!==seq)return;
+      pending=false;toggle.disabled=false;
+      var m=text(reply).match(/\bQC_AUTO_(OFF|ON|USED)\b/);
+      if(!m){known=false;hint.textContent='状态未确认，点开关重试';return;}
+      known=true;active=m[1]!=='OFF';toggle.checked=active;
+      hint.textContent=!active?'已关闭 · 不再自动发起伪拔插':m[1]==='USED'?'已开启 · 本次开机已执行过，不再重复':'已开启 · 检测到持续低功率时自动判断，每次开机最多一次';
+    }
+    try{exec(cmd(mode),finish,7500);}catch(e){finish('');}
+  }
+  toggle.addEventListener('click',function(e){
+    e.preventDefault();e.stopPropagation();
+    if(pending)return;
+    if(!known){sync('status');return;}
+    active=!active;toggle.checked=active;sync(active?'enable':'disable');
+  });
+  document.addEventListener('visibilitychange',function(){if(!document.hidden&&!pending)sync('status');});
+  sync('status');
+  }
   function run(arg, cb, ms) {
     if (!MOD) { cb({ code: -1, out: "", err: "模块路径未探测到" }); return; }
     var q = SH + ' "' + MOD + '/action.sh" ' + arg;
@@ -1168,11 +1243,8 @@ try {
   function rewritten(d) {
     if (d.mode === "off") return false;
     if (d.target === null || d.target === undefined || d.target <= 0) return false;
-    // 回读通过就是已改写。不能只看 target !== real：电池温区被伪装时，
-    // 面板读到的「真实值」也可能正好等于目标，那样会误判成「未改写」。
-    if (d.emul_ok === 1) return true;
-    if (d.real === null || d.real === undefined) return true;
-    return d.target !== d.real;
+    // 只有回读校验通过才算已改写；emul_ok=0 不能再用 target !== real 兜底。
+    return d.emul_ok === 1;
   }
   function mmShort(n) {
     if (!n) return "元模块";
@@ -1229,10 +1301,12 @@ try {
       $("mounted").textContent = (d.mounted || 0) + " 条";
       $("mntSrc").textContent = (d.mounted || 0) > 0 ? "未挂载" : "无需覆盖";
     }
-    $("daemon").textContent = d.daemon ? "运行" : "停止";
-    $("dmSrc").textContent = d.daemon
-      ? (d.daemon_age >= 0 ? d.daemon_age + "s 前心跳" : "pid 存活")
-      : "点下面重启";
+    var daemonAge = Number(d.daemon_age);
+    var daemonStale = d.daemon && (!(daemonAge >= 0) || daemonAge > 30);
+    $("daemon").textContent = !d.daemon ? "停止" : (daemonStale ? "心跳停止" : "运行");
+    $("dmSrc").textContent = !d.daemon ? "点下面重启"
+      : daemonStale ? (daemonAge >= 0 ? "运行但心跳停止 · " + daemonAge + "s 未更新" : "运行但心跳停止")
+      : (daemonAge >= 0 ? daemonAge + "s 前心跳" : "pid 存活");
     /* 纯文本：real_why 目前是后端静态串，但放进 innerHTML 等于给它留了个
      * 后门——哪天后端拼进设备名或节点路径就是一个 XSS。 */
     $("sum").textContent = summary(d);
@@ -1241,11 +1315,16 @@ try {
       b.className = b.getAttribute("data-mode") === d.mode ? "on" : "";
     });
     $("modeHint").textContent = modeText(d);
+    if (d.version) {
+      $("aboutBadge").textContent = "v" + d.version;
+      $("aboutVer").textContent = "v" + d.version + " · Rust";
+    } else {
+      $("aboutBadge").textContent = "v—";
+      $("aboutVer").textContent = "Rust";
+    }
     if (d.level !== undefined && d.level !== null) {
       var lv = Number(d.level) || 0;
       if (!logChanging) setLogUI(lv !== 0);
-      $("aboutBadge").textContent = "v" + (d.version || "—");
-      $("aboutVer").textContent = "v" + (d.version || "—") + " · " + (d.version_code || "Shell");
     }
     if (!rngBusy("shell")) $("shell").max = 33;
     if (rngPush("shell", d.shell_temp)) {
@@ -1279,11 +1358,13 @@ try {
     }
     $("battSpOff").checked = !(bsp > 0);
     $("battSp").disabled = !(bsp > 0);
+    var wallNow = (d.batt_stop === null || d.batt_stop === undefined) ? 44 : Number(d.batt_stop);
     $("battSpHint").textContent = bsp > 0
       ? "系统读到 " + bsp + "℃" +
         (d.batt_real !== null && d.batt_real !== undefined
           ? " · 真实 " + d.batt_real + "℃" : " · 真实温度读不到") +
-        "；真实到温度墙会自动撤销，避免硬件拉闸"
+        (wallNow > 0 ? "；真实到温度墙会自动撤销，避免硬件拉闸"
+                     : "；当前未设置温度墙，真实高温不会自动撤销")
       : "电池温度保持真实；开启后才改写";
     var bstop = (d.batt_stop === null || d.batt_stop === undefined) ? 44 : Number(d.batt_stop);
     if (rngPush("battStop", bstop > 0 ? bstop : 51)) {
@@ -1299,7 +1380,7 @@ try {
     var ct = (d.core && d.core !== "off") ? Number(d.core) : 0;
     var xp = [];
     if (bsp > 0) xp.push("电池 " + bsp + "℃");
-    if (d.unlock === true) xp.push("阶梯已解锁");
+    if (d.unlock === true) xp.push("旧版阶梯设置待还原");
     if (ct > 0) xp.push("CPU " + ct + "℃");
     $("sumExtreme").textContent = xp.length ? xp.join(" · ") : "安全边界未动";
     if (ct > 0) lastCore = ct;
@@ -1316,9 +1397,17 @@ try {
      * indexOf 返回 -1，以前兜底成 0 → 面板显示「不调节」，实际锁着，
      * 复选框还被禁用，用户没有任何纠正入口。这里把原值单独显示。 */
     var hzVal = Number(d.hz) || 0;
+    HZ_STEPS.length = 6;
     var hi = (!d.hz || d.hz === "off") ? 0 : HZ_STEPS.indexOf(hzVal);
     var hzCustom = hi < 0 ? hzVal : 0;
-    if (hi < 0) hi = 0;
+    if (hi < 0) {
+      // 给自定义档一个单独的第 7 个刻度，避免滑块看起来停在“关”。
+      HZ_STEPS[6] = hzVal;
+      hi = 6;
+      $("hz").max = "6";
+    } else {
+      $("hz").max = "5";
+    }
     var hzPushed = rngPush("hz", hi);
     if (hzPushed) {
       $("hz").setAttribute("data-hz",hzVal);
@@ -1371,6 +1460,16 @@ try {
       ? "开着：检测到 UFCS / PPS 就接管票值，拔线与超温自动交还"
       : "已停用：不写票值，功率全按原厂";
 
+    var ufForce = Number(d.uf_force) === 1;
+    $("ufcsForce").checked = ufForce;
+    $("ufcsForceHint").textContent = ufForce
+      ? "开着：系统额度 >=3000mA 时也强制接管，功率上限看适配器和温度"
+      : "关闭：系统已接管时模块不抢票，按原厂功率";
+
+    var ufMax = Number(d.uf_max) || 6000;
+    if (rngPush("ufMax", ufMax)) $("ufMaxV").textContent = ufMax + "mA";
+    $("ufMaxHint").textContent = "当前上限 " + ufMax + "mA；只在 UFCS 接管或强制接管时生效";
+
     var bOn = Number(d.boost) !== 0, bMa = Number(d.boost_ma) || 0;
     $("boostOn").checked = bOn;
     $("boostMa").disabled = !bOn;
@@ -1380,7 +1479,7 @@ try {
       : (bMa > 0 ? "固定压到 " + bMa + "mA，不逐档试探"
                  : "自动：FCC ×1.3 起步，20 秒看功率，不涨回退");
 
-    var ufMv = Number(d.uf_mv) || 4400;
+    var ufMv = Number(d.uf_tgt) || 4400;
     if (rngPush("ufMv", ufMv)) $("ufMvV").textContent = ufMv + "mV";
     $("ufMvHint").textContent = "提流按这个端电压收敛；当前目标 " + ufMv + "mV";
 
@@ -1432,6 +1531,10 @@ try {
   function hzLabel(i) {
     return Number(i) === 0 ? "不调节" : HZ_STEPS[Number(i)] + "Hz";
   }
+  function boostClamp(v) {
+    v = Number(v) || 0;
+    return (v > 0 && v < 2500) ? 2500 : v;
+  }
   function hzClamp(v) {
     var i = Math.round(num(v));
     if (i < 0) i = 0;
@@ -1442,10 +1545,17 @@ try {
   function hzTick(hi, setAt) {
     if (setAt === false) return;
     hzAt = hi;
-    eachChild($("hzTicks"), function (sp, i) {
-      var na = !hzOk(i);
-      sp.className = na ? "na" : (i === hi ? "on" : "");
-    });
+    var box = $("hzTicks");
+    if (!box) return;
+    var n = HZ_STEPS.length;
+    box.innerHTML = "";
+    for (var i = 0; i < n; i++) {
+      var sp = document.createElement("span");
+      sp.textContent = i === 0 ? "关" : HZ_STEPS[i];
+      sp.style.left = (n <= 1 ? 0 : (i * 100 / (n - 1))) + "%";
+      sp.className = !hzOk(i) ? "na" : (i === hi ? "on" : "");
+      box.appendChild(sp);
+    }
   }
   function eachChild(el, fn) {
     var i, n = el.children;
@@ -1620,12 +1730,13 @@ try {
    *   ms     超时，重挂这类要 60 秒。
    */
   var _inflight = {};
+  var _pending = {};
   function apply(arg, okMsg, opts) {
     opts = opts || {};
     /* 同一条命令还在跑就不再发：连点按钮会并发起多个 shell 进程，
      * 它们互相排队，比只跑一次慢得多。滑块的值不同（base 28 / base 29），
      * 所以不受这个影响。 */
-    if (_inflight[arg]) { if (opts.done) _inflight[arg].push(opts.done); return; }
+    if (_inflight[arg]) { _pending[arg] = { okMsg: okMsg, opts: opts }; return; }
     _inflight[arg] = opts.done ? [opts.done] : [];
     var fired = false;
     function fin(ok) {
@@ -1637,6 +1748,11 @@ try {
       /* 失败也要刷一次：滑块已经显示新值，得让真实状态尽快把它纠正回来 */
       if (opts.quiet) _later(function () { load(); }, ok ? 900 : 300);
       else load();
+      var pending = _pending[arg];
+      if (pending) {
+        delete _pending[arg];
+        apply(arg, pending.okMsg, pending.opts);
+      }
     }
     function go() {
       /* 有的宿主只给同步 exec：a.exec(cmd) 一直阻塞到命令跑完，
@@ -1738,7 +1854,7 @@ try {
   function attachNumberEditor(id,r) {
     var label=r.label, el=r.el;
     if (!label) return;
-    var titles={shell:"伪装温度",ufT:"提流熔断温度",coreT:"CPU 上报温度",battSp:"电池 NTC 上报",battStop:"电池伪装温度墙",hz:"屏幕刷新率",ovpMv:"电压红线",chgStop:"充电温度墙",boostMa:"固定电流",ufMv:"UFCS 目标电压",pscale:"功率系数",ncT:"非核心温区",bgOp:"背景显示强度"};
+    var titles={shell:"伪装温度",ufT:"提流熔断温度",coreT:"CPU 上报温度",battSp:"电池 NTC 上报",battStop:"电池伪装温度墙",hz:"屏幕刷新率",ovpMv:"电压红线",chgStop:"充电温度墙",boostMa:"固定电流",ufMv:"UFCS 目标电压",ufMax:"UFCS 最大电流",pscale:"功率系数",ncT:"非核心温区",bgOp:"背景显示强度"};
     label.classList.add("editValue");label.tabIndex=0;
     label.setAttribute("role","button");label.setAttribute("aria-haspopup","dialog");
     label.setAttribute("aria-label","输入"+titles[id]);
@@ -1747,8 +1863,8 @@ try {
       if(box.hasAttribute("open"))return;
       if(el.disabled){toast("请先启用对应功能",false);return;}
       var isHz=id==="hz", cutoff=["ufT","battStop","chgStop"].indexOf(id)>=0;
-      var lo=Number(el.min),hi=cutoff?50:Number(el.max),step=Number(el.step)||1;
-      var unit=isHz?"Hz":id==="boostMa"?"mA":/Mv$/.test(id)?"mV":(id==="pscale"||id==="bgOp")?"%":"℃";
+      var lo=Number(el.min),hi=Number(el.max),step=Number(el.step)||1;
+      var unit=isHz?"Hz":(id==="boostMa"||id==="ufMax")?"mA":/Mv$/.test(id)?"mV":(id==="pscale"||id==="bgOp")?"%":"℃";
       var allowed=hzSup.filter(function(v){return v>=60&&v<=185;});
       var hint=isHz?"0 关闭 · "+(allowed.length?allowed.join(" / "):"60–185")+" Hz":
         (id==="boostMa"?"0 自动，2500–12000":lo+"–"+hi)+" "+unit+(step>1?" · 步长 "+step:"");
@@ -1945,25 +2061,52 @@ try {
     $("logOn").disabled=logChanging;
     $("logSub").textContent=on?"记录状态变化、异常与恢复事件":"已停止记录 · 历史日志仍可导出";
   }
-  function bindAbout(){
+  function bindAbout(dialogAnimator){
     var page=$("about"), entry=$("aboutEntry"), back=$("aboutBack"), raf=0;
     var hero=page.querySelector(".aboutHero"), parts=hero.children;
-    var support=$("support"),image=$("payImage");
-    function choosePay(wx){
+    var support=$("support"),image=$("payImage"),payTimer=0;
+    var supportAnim=dialogAnimator(support);
+    function reduced(){try{return window.matchMedia("(prefers-reduced-motion: reduce)").matches;}catch(e){return false;}}
+    function applyPay(wx){
       $("payAli").setAttribute("aria-pressed",String(!wx));$("payWX").setAttribute("aria-pressed",String(wx));
       var name=wx?"微信":"支付宝";
-      image.alt=name+"赞赏码";image.src=wx?"support-wechat.webp":"support-alipay.webp";
+      image.alt=name+"赞赏码";
       $("payNote").textContent="可截图后在"+name+"中扫一扫，请核对收款人。";
     }
-    image.onerror=function(){$("payNote").textContent="图片加载失败，请检查安装包是否完整";};
+    function choosePay(wx, animate){
+      applyPay(wx);
+      var src=wx?"support-wechat.png":"support-alipay.png";
+      var cur=image.getAttribute("src")||"";
+      if(animate && cur && cur!==src){
+        clearTimeout(payTimer);
+        image.classList.add("switching");
+        payTimer=setTimeout(function(){image.src=src;},120);
+      }else{
+        clearTimeout(payTimer);
+        image.classList.remove("switching");
+        image.src=src;
+      }
+    }
+    image.onload=function(){image.classList.remove("switching");};
+    image.onerror=function(){image.classList.remove("switching");$("payNote").textContent="图片加载失败，请检查安装包是否完整";};
+    function closeSupportNow(){
+      clearTimeout(payTimer);supportAnim.cancel();image.classList.remove("switching");
+      support.classList.remove("closing");
+      if(support.close)support.close();else support.removeAttribute("open");
+      image.removeAttribute("src");
+    }
+    function dismissPay(animate){
+      if(!support.hasAttribute("open"))return;
+      if(animate===false || reduced()){closeSupportNow();return;}
+      clearTimeout(payTimer);supportAnim.close(closeSupportNow);
+    }
     $("supportOpen").onclick=function(){
-      choosePay(false);
+      supportAnim.cancel();choosePay(true,false);supportAnim.open();
       if(support.showModal)support.showModal();else support.setAttribute("open","");
       support.scrollTop=0;
     };
-    $("payAli").onclick=function(){choosePay(false);};$("payWX").onclick=function(){choosePay(true);};
-    function dismissPay(){if(support.close)support.close();else support.removeAttribute("open");image.removeAttribute("src");}
-    support.oncancel=function(e){e.preventDefault();dismissPay();};$("supportClose").onclick=dismissPay;
+    $("payAli").onclick=function(){choosePay(false,true);};$("payWX").onclick=function(){choosePay(true,true);};
+    support.oncancel=function(e){e.preventDefault();dismissPay(true);};$("supportClose").onclick=function(){dismissPay(true);};
     function fade(){
       raf=0;
       var scroll=page.scrollTop, pad=parts[0].offsetTop;
@@ -1974,7 +2117,7 @@ try {
       }
     }
     function show(on){
-      if(!on&&support.hasAttribute("open"))dismissPay();
+      if(!on&&support.hasAttribute("open"))dismissPay(false);
       page.classList.toggle("show",on);page.setAttribute("aria-hidden",String(!on));
       document.body.classList.toggle("subopen",on);
       if(on){page.scrollTop=0;fade();back.focus({preventScroll:true});}
@@ -1990,7 +2133,7 @@ try {
     page.addEventListener("scroll",function(){if(!raf)raf=requestAnimationFrame(fade);},{passive:true});
     bindTap("openReleases",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge/releases");});
   }
-  function bindReports(){
+  function bindReports(dialogAnimator){
     var toggle=$("logOn"), status=$("reportStatus"), box=$("reportBox"), body=$("reportBody");
     var send=$("sendLog"),save=$("saveLog"),share=$("reportShare");
     toggle.addEventListener("change",function(){
@@ -2002,59 +2145,90 @@ try {
       }});
     });
     var sheet=$("logSheet"),entry=$("logMenu");
+    var sheetAnim=dialogAnimator(sheet),boxAnim=dialogAnimator(box);
+    function reduced(){try{return window.matchMedia("(prefers-reduced-motion: reduce)").matches;}catch(e){return false;}}
     function busy(on){reportBusy=on;entry.disabled=send.disabled=save.disabled=share.disabled=on;}
-    function hideMenu(){if(sheet.close)sheet.close();else sheet.removeAttribute("open");lockScroll(false);}
+    function hideMenuNow(){sheetAnim.cancel();sheet.classList.remove("closing");if(sheet.close)sheet.close();else sheet.removeAttribute("open");lockScroll(false);}
+    function hideMenu(animate){
+      if(!sheet.hasAttribute("open"))return;
+      if(animate===false || reduced()){hideMenuNow();return;}
+      sheetAnim.close(hideMenuNow);
+    }
     entry.onclick=function(){
       if(reportBusy)return;
+      sheetAnim.cancel();sheetAnim.open();
       if(sheet.showModal)sheet.showModal();else sheet.setAttribute("open","");
       lockScroll(true);
     };
-    $("logDismiss").onclick=hideMenu;
-    sheet.oncancel=function(e){e.preventDefault();hideMenu();};
-    sheet.onclick=function(e){if(e.target!==sheet)return;var b=sheet.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)hideMenu();};
-    function close(){
+    $("logDismiss").onclick=function(){hideMenu(true);};
+    sheet.oncancel=function(e){e.preventDefault();hideMenu(true);};
+    sheet.onclick=function(e){if(e.target!==sheet)return;var b=sheet.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)hideMenu(true);};
+    function closeNow(){
+      boxAnim.cancel();box.classList.remove("closing");
       if(box.close)box.close();else box.removeAttribute("open");
       body.textContent="";lockScroll(false);
     }
-    function prepare(saving){
+    function close(animate){
+      if(!box.hasAttribute("open")){body.textContent="";return;}
+      if(animate===false || reduced()){closeNow();return;}
+      boxAnim.close(closeNow);
+    }
+    function shareText(text, finish){
+      if(!text){busy(false);finish("没有可发送的 txt 日志");return;}
+      var data={title:"Quick Charge 日志",text:text};
+      function done(msg){busy(false);finish(msg);}
+      busy(true);
+      if(typeof navigator.share==="function"){
+        try{
+          if(window.File && navigator.canShare){
+            var f=new File([text],"QuickCharge-logs-"+Date.now()+".txt",{type:"text/plain"});
+            if(navigator.canShare({files:[f]}))data={title:data.title,files:[f]};
+          }
+          navigator.share(data).then(function(){done("已交给系统分享");},function(e){done(e.name==="AbortError"?"已取消分享":"当前宿主不支持分享，请保存后发送");});
+          return;
+        }catch(e){done("无法打开分享面板，请保存后发送");return;}
+      }
+      var encoded=btoa(unescape(encodeURIComponent(text)));
+      if(encoded.length>88000){
+        status.textContent="正在准备日志文件…";
+        run("txt save",function(sr){
+          if(sr.code!==0){done("日志较长，准备文件失败");return;}
+          var path=String(sr.out||"").trim().split("\n").pop();
+          if(!/^\/sdcard\/Download\/QuickCharge\/QuickCharge-logs-[\w-]+\.txt$/.test(path)){done("日志较长，无法准备分享文件");return;}
+          exec("am start -a android.intent.action.SEND -t text/plain --eu android.intent.extra.STREAM 'file://"+path+"' --grant-read-uri-permission",function(r){
+            done(r.code===0&&!/Error:|Exception/.test((r.out||"")+(r.err||""))?"已请求系统分享，请在接收应用中确认":"分享不可用，请保存日志后发送");
+          },15000);
+        },30000);
+        return;
+      }
+      exec("msg=$(printf %s '"+encoded+"' | base64 -d) && [ -n \"$msg\" ] && am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.SUBJECT 'Quick Charge 日志' --es android.intent.extra.TEXT \"$msg\"",function(r){
+        done(r.code===0&&!/Error:|Exception/.test((r.out||"")+(r.err||""))?"已请求系统分享，请在接收应用中确认":"分享不可用，请保存日志后发送");
+      },15000);
+    }
+    function prepareSend(){
       if(reportBusy)return;
       if(!MOD){status.textContent="模块未连接，请检查管理器授权";return;}
-      busy(true);status.textContent="正在整理本次状态与近期事件…";
-      setTimeout(function(){
-        run(saving?"report save":"report",function(r){
-          busy(false);
-          var text=String(r.out||"").trim();
-          if(r.code!==0){status.textContent=r.code===-2?"操作超时，请先检查下载目录":saving?"未能保存，请检查下载目录的写入权限":"生成失败，请重试或检查模块版本";return;}
-          if(saving){
-            var path=text.split("\n").pop();
-            status.textContent=/^\/sdcard\/Download\/QuickCharge\/QuickCharge-[\w-]+\.txt$/.test(path)?"已保存："+path:"未确认保存结果，请检查下载目录";
-            return;
-          }
-          if(!/^Quick Charge /.test(text)||!text.endsWith("--- END QC ---")){status.textContent="预览内容不完整，请改用保存日志";return;}
-          body.textContent=text;status.textContent="诊断报告已生成，尚未发送";
-          if(box.showModal)box.showModal();else box.setAttribute("open","");
-          body.scrollTop=0;lockScroll(true);
-        },30000);
-      },40);
+      busy(true);status.textContent="正在提取 txt 日志…";
+      run("txt",function(r){
+        if(r.code!==0){busy(false);status.textContent="提取日志失败，请检查模块版本";return;}
+        shareText(String(r.out||""),function(msg){status.textContent=msg;});
+      },30000);
     }
-    send.onclick=function(){hideMenu();prepare(false);};
-    save.onclick=function(){
-      hideMenu();
-      if(!window.showSaveFilePicker || !MOD){prepare(true);return;}
-      busy(true);
-      function fallback(e){busy(false);if(e&&e.name==="AbortError"){status.textContent="已取消保存";return;}prepare(true);}
-      try{
-        window.showSaveFilePicker({suggestedName:"QuickCharge_bugreport_"+new Date().toISOString().slice(0,16).replace(/[:T]/g,"_")+".txt",types:[{description:"诊断日志",accept:{"text/plain":[".txt"]}}]}).then(function(handle){
-          status.textContent="正在保存…";
-          run("report",function(r){
-            if(r.code!==0||!String(r.out).trim().endsWith("--- END QC ---")){busy(false);status.textContent="报告不完整，未保存";return;}
-            handle.createWritable().then(function(stream){return stream.write(r.out).then(function(){return stream.close();});}).then(function(){busy(false);status.textContent="已保存："+handle.name;},function(){busy(false);status.textContent="保存失败，请检查目录权限";});
-          },30000);
-        },fallback);
-      }catch(e){fallback(e);}
-    };
-    $("reportCancel").onclick=close;
-    box.addEventListener("cancel",function(e){e.preventDefault();close();});
+    function prepareSave(){
+      if(reportBusy)return;
+      if(!MOD){status.textContent="模块未连接，请检查管理器授权";return;}
+      busy(true);status.textContent="正在保存 txt 日志…";
+      run("txt save",function(r){
+        busy(false);
+        if(r.code!==0){status.textContent="保存失败，请检查下载目录";return;}
+        var path=String(r.out||"").trim().split("\n").pop();
+        status.textContent=/^\/sdcard\/Download\/QuickCharge\/QuickCharge-logs-[\w-]+\.txt$/.test(path)?"已保存："+path:"未确认保存结果";
+      },30000);
+    }
+    send.onclick=function(){hideMenu(false);prepareSend();};
+    save.onclick=function(){hideMenu(false);prepareSave();};
+    $("reportCancel").onclick=function(){close(true);};
+    box.addEventListener("cancel",function(e){e.preventDefault();close(true);});
     share.onclick=function(){
       if(reportBusy || !body.textContent)return;
       var text=body.textContent, data={title:"Quick Charge 诊断报告",text:text};
@@ -2095,6 +2269,7 @@ try {
             fail("命令通道正常，但没找到模块目录。请确认 Quick Charge 已安装并启用后点“重挂”。");
             return;
           }
+          initAutoToggle();
           load();
           timer = setInterval(load, 30000);
           startPower();
@@ -2146,8 +2321,7 @@ try {
     $("unlockOn").addEventListener("change", function () {
       if (this.checked) {
         this.checked = false;   /* 确认前先回弹，确认成功后 render 会置位 */
-        ask("解除阶梯限流会写 0 到 charge_control_limit / thermal_charging，\n充电不再按温度降档，机身会更热。\n\n原值会备份，但不会因为电池温度高而自动撤销——\n要还原得自己点关闭。\n\n确定开启？",
-          function () { apply("unlock on", "阶梯限流已解除"); });
+        apply("unlock off", "已请求恢复原厂阶梯");
         return;
       }
       apply("unlock off", "阶梯限流已还原");
@@ -2189,6 +2363,15 @@ try {
       var on = this.checked;
       apply(on ? "ufcs on" : "ufcs off", on ? "UFCS 自动提流已开启" : "UFCS 自动提流已停用");
     });
+    $("ufcsForce").addEventListener("change", function () {
+      var el = this, on = el.checked;
+      if (!on) { apply("ufcs force off", "UFCS 强制接管已关闭"); return; }
+      el.checked = false;
+      ask("强制接管会在系统已经给票时继续写 force_val，可能超过系统/适配器原本的功率上限，发热和电池压力都会增加。确定开启？", function () {
+        el.checked = true;
+        apply("ufcs force on", "UFCS 强制接管已开启");
+      }, function () { el.checked = false; });
+    });
     $("coolOn").addEventListener("change", function () {
       var on = this.checked;
       apply(on ? "cool on" : "cool off", on ? "降流解锁已开启" : "降流解锁已关闭");
@@ -2199,9 +2382,11 @@ try {
     });
     bindRange("boostMa", "boostMaV",
       function (v) { return Number(v) > 0 ? v + "mA" : "自动"; },
-      function (v) { return Number(v) > 0 ? "boost " + v : "boost on"; });
+      function (v) { return Number(v) > 0 ? "boost " + v : "boost on"; }, boostClamp);
     bindRange("ufMv", "ufMvV", function (v) { return v + "mV"; },
       function (v) { return "ufcs mv " + v; });
+    bindRange("ufMax", "ufMaxV", function (v) { return v + "mA"; },
+      function (v) { return "ufcs max " + v; });
     bindRange("pscale", "pscaleV", function (v) { return v + "%"; },
       function (v) { return "pscale " + v; });
     bindRange("ncT", "ncTV", function (v) { return "上报 " + v + "℃"; },
@@ -2260,8 +2445,6 @@ try {
     }
     syncTheme(themeNow);
     /* KSU 式锚定菜单：点行 → 浮层贴在行下方，选中项打勾 */
-    var popEl = $("pop");
-    var popFor = null;
     /* KSU GlassDropdownPopup 完整复刻（GlassMotion.kt / GlassDropdownPopup.kt）：
        - 尺寸弹簧 ζ=0.8、k=(2π/response)²：开 0.35s / 关 0.22s
        - 中心弹簧同式：开 0.22s（比尺寸快 → 行程是弧线）/ 关 0.35s（互换）
@@ -2281,9 +2464,9 @@ try {
     var TH = 0.0015;                       /* Compose visibilityThreshold */
     var MARGIN = 16;
 
-    function spring(response) {
+    function spring(response, zeta) {
       return { x: 0, v: 0, x0: 0, v0: 0, t: 0, target: 0, done: true,
-               zeta: 0.8, w0: Math.PI * 2 / response };
+               zeta: zeta || 0.8, w0: Math.PI * 2 / response };
     }
     var sSize = spring(0.35), sPos = spring(0.22);
     var twFade = { v: 0, from: 0, to: 0, t: 0, dur: 50, done: true };
@@ -2322,6 +2505,64 @@ try {
       var f = t.dur <= 0 ? 1 : Math.min(1, t.t / t.dur);
       t.v = t.from + (t.to - t.from) * f;
       if (f >= 1) { t.v = t.to; t.done = true; }
+    }
+
+    function reducedMotion() {
+      try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; }
+    }
+
+    /* 模仿 Miuix DialogMotion：入场 ζ=0.84 / response=0.30s，
+       离场 ζ=0.97 / response=0.33s；只动 transform + opacity，由 rAF 驱动。 */
+    function dialogAnimator(el) {
+      var s = spring(0.30, 0.84), raf = 0, last = 0, closing = false, done = null;
+      function render() {
+        var p = Math.max(0, Math.min(1, s.x));
+        el.style.opacity = String(p);
+        el.style.transform = "scale(" + (0.94 + 0.06 * p) + ") translateY(" + (10 * (1 - p)) + "px)";
+      }
+      function tick(now) {
+        var dt = (now - last) / 1000; last = now;
+        if (!(dt > 0) || dt > 0.032) dt = 0.016;
+        var fin = springStep(s, dt);
+        render();
+        if (fin) {
+          raf = 0;
+          if (closing) {
+            var cb = done; done = null;
+            if (cb) cb();
+          } else {
+            el.style.opacity = ""; el.style.transform = "";
+          }
+          return;
+        }
+        raf = requestAnimationFrame(tick);
+      }
+      function start() {
+        if (raf) cancelAnimationFrame(raf);
+        last = performance.now(); raf = requestAnimationFrame(tick);
+      }
+      function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; }
+      return {
+        open: function () {
+          closing = false; done = null; el.classList.remove("closing");
+          s = spring(0.30, 0.84);
+          s.x = 0; s.x0 = 0; s.v0 = 0; s.target = 1; s.t = 0; s.done = false;
+          if (reducedMotion()) { s.x = 1; s.done = true; el.style.opacity = ""; el.style.transform = ""; return; }
+          el.style.opacity = "0";
+          el.style.transform = "scale(.94) translateY(10px)";
+          start();
+        },
+        close: function (cb) {
+          closing = true; done = cb;
+          el.classList.add("closing");
+          var cur = s.x;
+          s = spring(0.33, 0.97);
+          s.x = cur; s.x0 = cur; s.v0 = 0; s.target = 0; s.t = 0; s.done = false;
+          if (reducedMotion()) { s.x = 0; s.done = true; el.style.opacity = "0"; el.style.transform = "scale(.94) translateY(10px)"; cb(); return; }
+          start();
+        },
+        cancel: stop
+      };
     }
 
     /* arcFrame：宽、高比、圆角由 sizeProgress 插值，中心由 positionProgress 插值 */
@@ -2366,6 +2607,16 @@ try {
       popRaf = requestAnimationFrame(popTick);
     }
     function popStart() {
+      if (document.hidden || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        if (popRaf) { cancelAnimationFrame(popRaf); popRaf = 0; }
+        sSize.x = sSize.target; sSize.v = 0; sSize.done = true;
+        sPos.x = sPos.target; sPos.v = 0; sPos.done = true;
+        twFade.v = twFade.to; twFade.done = true;
+        twSharp.v = twSharp.to; twSharp.done = true;
+        popRender();
+        if (!popShow) popFinishClose();
+        return;
+      }
       if (!popRaf) { popLast = performance.now(); popRaf = requestAnimationFrame(popTick); }
     }
     function popFinishClose() {
@@ -2605,8 +2856,8 @@ try {
         toast(ok ? "已刷新" : "已在刷新中", false);
       });
     });
-    bindReports();
-    bindAbout();
+    bindReports(dialogAnimator);
+    bindAbout(dialogAnimator);
     bindTap("openRepo",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge");});
     bindTap("rebuild", function () {
       var btn = $("rebuild");
@@ -2776,11 +3027,7 @@ try {
       ["lostpointercapture","pointercancel"].forEach(function(ev){bar.addEventListener(ev,function(e){end(e,true);});});
       window.addEventListener("blur",function(){end(null,true);});
       var angle=null;
-      window.addEventListener("deviceorientation",function(e){
-        if(document.hidden||motion.matches||e.gamma==null||e.beta==null)return;
-        var a=Math.round(Math.atan2(e.beta,e.gamma)*60/Math.PI)*3+90;
-        if(a!==angle){bar.style.setProperty("--light-angle",a+"deg");angle=a;}
-      });
+      ;
       return {select:select};
     })();
     var _pg = "";
