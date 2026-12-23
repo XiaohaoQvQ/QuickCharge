@@ -148,7 +148,7 @@
   }
   .acts button:active{background:var(--line)}
   /* 以前只设 disabled 不改样式，按钮看着跟没点一样 */
-  .acts button:disabled,.bigbtn:disabled{opacity:.5;transform:none;pointer-events:none}
+  .acts button:disabled,.bigbtn:disabled,#unlockRestore:disabled{opacity:.5;transform:none;pointer-events:none}
   .acts button:disabled::before{
     content:"";display:inline-block;width:9px;height:9px;margin-right:6px;
     border-radius:50%;border:1.5px solid currentColor;border-top-color:transparent;
@@ -398,7 +398,7 @@
   .reportActions button{flex:1;min-height:44px;font:inherit;font-size:14px;font-weight:600;border:0;border-radius:22px;background:rgba(255,111,56,.12);color:var(--accent-2)}
   .reportActions button:active{opacity:.7}.reportActions button:disabled{opacity:.5}
   #logSheet{position:fixed;inset:0;z-index:125;margin:auto;padding:24px;width:min(420px,calc(100% - 32px));height:max-content;max-height:90vh;overflow:auto;box-sizing:border-box;border-radius:30px;background:var(--bg);color:var(--fg);border:1px solid #ffffff24;box-shadow:0 12px 54px #0002,inset 0 1px 1px #ffffff38}
-  #logSheet:not([open]){display:none}#logSheet::backdrop{background:rgba(0,0,0,.34);backdrop-filter:blur(3px);transition:opacity .18s ease}
+  #logSheet:not([open]){display:none}#logSheet::backdrop{background:#0007;transition:opacity .18s ease}
   #logSheet.closing{pointer-events:none}#logSheet.closing::backdrop{opacity:0}
   #logSheet h2{margin:0 0 12px;text-align:center;line-height:28px;font-size:19px;color:var(--fg);font-weight:550;letter-spacing:normal}
   .sheetList{background:var(--card);border-radius:20px;overflow:hidden}
@@ -419,11 +419,12 @@
   #aboutVer{font-size:14px;color:var(--dim)}.aboutList{position:relative;max-width:560px;min-height:calc(100% - 56px);margin:auto;padding:0 12px calc(18px + env(safe-area-inset-bottom))}
   .aboutList .card{padding:3px 0;overflow:hidden;border:0;border-radius:22px}.aboutList .listRow{padding:12px 18px;font-size:16px;min-height:55px}
   @supports (backdrop-filter:blur(1px)){
-    #logSheet,.aboutTop{background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(28px) saturate(155%)}
+    .aboutTop{background:color-mix(in srgb,var(--bg) 94%,transparent);backdrop-filter:blur(28px) saturate(155%)}
     .sheetList,.aboutList .card{background:color-mix(in srgb,var(--card) 86%,transparent);backdrop-filter:blur(20px) saturate(150%)}
   }
   @media(prefers-reduced-motion:reduce){
-    #logSheet[open],#logSheet.closing,#support[open],#support.closing,#reportBox[open],#reportBox.closing,#about,#payImage,.payTabs button,.listRow.qcAnimated{transition:none!important;animation:none!important}
+    #logSheet[open],#logSheet.closing,#support[open],#support.closing,#welcome[open],#welcome.closing,#reportBox[open],#reportBox.closing,#about,#payImage,.payTabs button,.listRow.qcAnimated{transition:none!important;animation:none!important}
+    #logSheet.bottomSheet::backdrop,#support.bottomSheet::backdrop,#welcome.bottomSheet::backdrop{animation:none!important}
   }
   #reportStatus{word-break:normal;overflow-wrap:anywhere}#reportBox{position:fixed;inset:0;z-index:120;margin:auto;width:min(92vw,480px);max-height:88vh;overflow:auto;background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:24px;padding:18px}
   #reportBox:not([open]){display:none}#reportBox::backdrop{background:#0008;transition:opacity .18s ease}#reportBox p{font-size:13px;color:var(--dim)}
@@ -432,7 +433,7 @@
   #reportCancel{background:var(--line);color:var(--fg)}.mask{z-index:105}
 
   #welcome{position:fixed;inset:0;z-index:130;margin:auto;width:min(92vw,380px);height:max-content;max-height:92vh;overflow:auto;background:var(--card);color:var(--fg);border:0;border-radius:30px;padding:26px 22px 18px;text-align:center;box-shadow:0 18px 70px #0003}
-  #welcome:not([open]){display:none}#welcome::backdrop{background:#0008;backdrop-filter:blur(4px);transition:opacity .18s ease}
+  #welcome:not([open]){display:none}#welcome::backdrop{background:#0007;transition:opacity .18s ease}
   #welcome.closing{pointer-events:none}#welcome.closing::backdrop{opacity:0}
   .wcIcon{width:62px;height:62px;margin:0 auto 14px;border-radius:20px;display:grid;place-items:center;background:linear-gradient(145deg,#ffb13b,#ff7a1a);color:#fff;font-size:32px;line-height:1;box-shadow:0 8px 22px #ff7a1a55}
   #welcome h2{margin:0;font-size:20px;font-weight:650;letter-spacing:-.2px;color:var(--fg)}
@@ -443,6 +444,14 @@
   #welcome .wcPrimary{background:#ff8a1f;color:#fff;box-shadow:0 6px 18px #ff8a1f44}
   #welcome .wcPrimary:active,#welcome button:active{transform:scale(.98)}
   #welcome .wcLater{background:transparent;color:var(--dim);min-height:38px;font-weight:500}
+
+  #logSheet.bottomSheet,#support.bottomSheet,#welcome.bottomSheet{top:auto;bottom:0;left:0;right:0;margin:0 auto;width:100%;max-width:640px;height:max-content;max-height:90vh;border-radius:28px 28px 0 0;padding-bottom:calc(18px + env(safe-area-inset-bottom));box-shadow:0 16px 60px #0005,inset 0 1px 1px #ffffff38}
+
+  @keyframes qcBackdropIn{from{opacity:0}to{opacity:1}}
+  @keyframes qcBackdropOut{from{opacity:1}to{opacity:0}}
+  #logSheet.bottomSheet[open]::backdrop,#support.bottomSheet[open]::backdrop,#welcome.bottomSheet[open]::backdrop{animation:qcBackdropIn .18s ease both}
+  #logSheet.bottomSheet.closing::backdrop,#support.bottomSheet.closing::backdrop,#welcome.bottomSheet.closing::backdrop{animation:qcBackdropOut .18s ease both}
+  #logSheet.bottomSheet::before,#support.bottomSheet::before,#welcome.bottomSheet::before{content:"";display:block;width:32px;height:4px;margin:0 auto 12px;border-radius:999px;background:color-mix(in srgb,var(--fg) 18%,transparent)}
   #support,#logSheet,#reportBox{will-change:transform,opacity}
   #support{position:fixed;inset:0;z-index:125;margin:auto;width:min(92vw,372px);height:max-content;max-height:92vh;overflow:auto;background:var(--card);color:var(--fg);border:0;border-radius:28px;padding:20px;text-align:center}
   #support:not([open]){display:none}#support::backdrop{background:#0007;transition:opacity .18s ease}#support h2{margin:0;font-size:19px;color:inherit}#support p{font-size:12px;line-height:1.55;color:var(--dim);margin:8px 0 14px}
@@ -531,10 +540,17 @@ try {
   <div class="switch" id="ufHint" style="display:none">检测到公有快充就接管，拔线与超温自动交还</div>
 
   <div class="row" style="margin-top:16px"><label for="ufT">提流熔断温度</label><span class="val" id="ufTV">—</span></div>
-  <div class="rw"><input type="range" id="ufT" min="36" max="51" step="1"></div>
+  <div class="rw"><input type="range" id="ufT" min="36" max="50" step="1"></div>
   <div class="ticks" id="ufTTicks">
-    <span style="left:0">36</span><span style="left:86%">50</span><span style="left:100%">无上限</span>
+    <span style="left:0">36℃</span><span style="left:100%">50℃</span>
   </div>
+  <label class="listRow" for="ufTNone" style="margin-top:2px">
+    <span class="listTx">
+      <span class="listT">不设提流熔断</span>
+      <span class="listS">温度再高也不交还系统</span>
+    </span>
+    <input type="checkbox" id="ufTNone" class="listCb">
+  </label>
   </div></div>
 </div>
 
@@ -544,35 +560,36 @@ try {
     <span class="chev"></span>
   </div>
   <div class="bd" id="foldExtremeBd"><div class="bd-in">
-  <div class="hint" style="margin:-2px 0 10px;color:#ff6b35">
-    全新安装默认在仅充电模式下就会伪装电池 30℃、CPU 36℃、非核心 40℃；
-    继续调整会进一步放宽安全边界，清楚后果再开。
-  </div>
-
   <div class="row"><label for="battSp">电池 NTC 上报</label><span class="val" id="battSpV">—</span></div>
   <div class="rw"><input type="range" id="battSp" min="20" max="45" step="1"></div>
+  <div class="switch" id="battSpHint" style="margin-top:2px">按此值上报；真实到下面的温度墙会撤销</div>
   <label class="listRow" for="battSpOff" style="margin-top:2px">
     <span class="listTx">
-      <span class="listT">关闭电池 NTC 伪装</span>
-      <span class="listS">电池温度保持真实</span>
+      <span class="listT">电池 NTC 伪装</span>
+      <span class="listS">关闭后使用系统值</span>
     </span>
     <input type="checkbox" id="battSpOff" class="listCb">
   </label>
-  <div class="switch" id="battSpHint" style="margin-top:2px">按此值上报；真实到下面的温度墙会撤销</div>
-
   <div class="row" style="margin-top:16px"><label for="battStop">电池伪装温度墙</label><span class="val" id="battStopV">—</span></div>
-  <div class="rw"><input type="range" id="battStop" min="36" max="51" step="1"></div>
+  <div class="rw"><input type="range" id="battStop" min="36" max="50" step="1"></div>
   <div class="ticks" id="battStopTicks">
-    <span>36℃</span><span>50℃</span><span>无上限</span>
+    <span style="left:0">36℃</span><span style="left:100%">50℃</span>
   </div>
-  <div class="switch" id="battStopHint">真实电池到这条线就撤销伪装、交还原厂；拖到最右不设墙</div>
+  <label class="listRow" for="battStopNone" style="margin-top:2px">
+    <span class="listTx">
+      <span class="listT">不设电池温度墙</span>
+      <span class="listS">真实高温也不会自动撤销</span>
+    </span>
+    <input type="checkbox" id="battStopNone" class="listCb">
+  </label>
+  <div class="switch" id="battStopHint">真实电池到这条线就撤销伪装、交还原厂</div>
 
   <div class="row" style="margin-top:16px"><label>CPU 伪装</label><span class="val" id="cpuNow">—</span></div>
   <div class="rw"><input type="range" id="coreT" min="20" max="100" step="1" value="45"></div>
   <label class="listRow" for="coreOff" style="margin-top:2px">
     <span class="listTx">
-      <span class="listT">关闭伪装</span>
-      <span class="listS" id="coreHint" style="margin-top:0">交回真实温度</span>
+      <span class="listT">CPU 伪装</span>
+      <span class="listS" id="coreHint" style="margin-top:0">关闭后使用系统值</span>
     </span>
     <input type="checkbox" id="coreOff" class="listCb">
   </label>
@@ -640,8 +657,15 @@ try {
   <div class="switch" id="ovpMvHint">硬线 4610mV 不随这个值变，始终锁存到拔线</div>
 
   <div class="row" style="margin-top:16px"><label for="chgStop">充电温度墙</label><span class="val" id="chgStopV">—</span></div>
-  <div class="rw"><input type="range" id="chgStop" min="36" max="51" step="1"></div>
-  <div class="switch" id="chgStopHint">纯充电时的撤销线，默认 40℃；拖到最右不设</div>
+  <div class="rw"><input type="range" id="chgStop" min="36" max="50" step="1"></div>
+  <label class="listRow" for="chgStopNone" style="margin-top:2px">
+    <span class="listTx">
+      <span class="listT">不设充电温度墙</span>
+      <span class="listS">纯充电也不自动撤销</span>
+    </span>
+    <input type="checkbox" id="chgStopNone" class="listCb">
+  </label>
+  <div class="switch" id="chgStopHint">纯充电时的撤销线，默认 40℃</div>
 
   <label class="listRow" for="coolOn" style="margin-top:12px">
     <span class="listTx">
@@ -684,13 +708,14 @@ try {
       <span class="listS" id="autoHint" role="status" aria-live="polite">正在读取设置…</span>
     </span>
     <input type="checkbox" id="autoToggle" class="listCb" aria-label="自动伪拔插">
-  </label><label class="listRow" for="unlockOn">
-    <span class="listTx">
-      <span class="listT">旧版阶梯设置 · 仅可还原</span>
-      <span class="listS" id="thermalHint">写 0 解除 HAL 限流；不按温度撤销</span>
-    </span>
-    <input type="checkbox" id="unlockOn" class="listCb">
   </label>
+  <button class="listRow qcAnimated" type="button" id="unlockRestore">
+    <span class="listTx">
+      <span class="listT">恢复原厂阶梯</span>
+      <span class="listS" id="thermalHint">正在读取…</span>
+    </span>
+    <span class="listChev">›</span>
+  </button>
   <div class="row" style="margin-top:14px"><label for="boostMa">固定电流</label><span class="val" id="boostMaV">—</span></div>
   <div class="rw"><input type="range" id="boostMa" min="0" max="12000" step="250"></div>
   <div class="switch" id="boostHint">0 = 自动逐档加；给数字则固定压到该值</div>
@@ -712,8 +737,8 @@ try {
   <h2>温度与硬件</h2>
   <label class="listRow" for="ncOff">
     <span class="listTx">
-      <span class="listT">关闭非核心温区伪装</span>
-      <span class="listS">pa / gpu / ddr 等温区交回真实</span>
+      <span class="listT">非核心温区伪装</span>
+      <span class="listS">关闭后使用系统值</span>
     </span>
     <input type="checkbox" id="ncOff" class="listCb">
   </label>
@@ -862,7 +887,7 @@ try {
     <footer><button type="button" id="numCancel">取消</button><button type="submit">确定</button></footer>
   </form>
 </dialog>
-<dialog id="welcome" aria-labelledby="welcomeTitle" aria-describedby="welcomeCopy">
+<dialog id="welcome" class="bottomSheet" aria-labelledby="welcomeTitle" aria-describedby="welcomeCopy">
   <div class="wcIcon" aria-hidden="true">★</div>
   <h2 id="welcomeTitle">感谢使用 Quick Charge</h2>
   <p class="wcLead">模块开发不易，感谢你愿意使用它。</p>
@@ -873,18 +898,18 @@ try {
     <button type="button" id="welcomeLater" class="wcLater">以后再说</button>
   </div>
 </dialog>
-<dialog id="support" aria-labelledby="supportTitle">
+<dialog id="support" class="bottomSheet" aria-labelledby="supportTitle">
   <h2 id="supportTitle">自愿赞赏</h2>
-  <p>感谢支持 Xiaohao。</p>
+  <p>感谢支持 Xiaohao</p>
   <div class="payTabs" role="group" aria-label="赞赏方式">
     <button id="payWX" aria-pressed="true" type="button">微信支付</button>
     <button id="payAli" aria-pressed="false" type="button">支付宝</button>
   </div>
   <img id="payImage" alt="微信赞赏码">
-  <p id="payNote">可截图后在微信中扫一扫，请核对收款人。</p>
+  <p id="payNote">可截图后在微信中扫一扫，请核对收款人</p>
   <button type="button" id="supportClose">关闭</button>
 </dialog>
-<dialog id="logSheet" aria-labelledby="logTitle">
+<dialog id="logSheet" class="bottomSheet" aria-labelledby="logTitle">
   <h2 id="logTitle">发送日志</h2>
   <div class="sheetList">
     <button type="button" id="saveLog"><svg viewBox="0 0 24 24"><path d="M12 3v17m-7-7 7 7 7-7"/></svg>保存日志<span>›</span></button>
@@ -1220,6 +1245,22 @@ try {
     }
     return null;
   }
+  function validState(d) {
+    if (!d || typeof d !== "object" || Array.isArray(d)) return false;
+    if (typeof d.daemon !== "boolean" || typeof d.charging !== "boolean") return false;
+    if (d.emul_ok !== 0 && d.emul_ok !== 1) return false;
+    if (d.real !== null && typeof d.real !== "number") return false;
+    if (d.target !== null && d.target !== undefined && typeof d.target !== "number") return false;
+    return true;
+  }
+  function markStateStale() {
+    if (!S) return;
+    $("daemon").textContent = "状态未知";
+    $("dmSrc").textContent = "上次有效数据 · 状态读取失败";
+    $("modeHint").textContent = "上次有效数据 · 当前状态未知";
+    $("sum").textContent = "上次有效数据 · 当前状态未知";
+    $("outSrc").textContent = "上次有效数据 · 状态未知";
+  }
   var _loading = false, _loadAgain = false;
   function load(cb) {
     if (!MOD) { if (cb) cb(false); return; }
@@ -1231,10 +1272,12 @@ try {
     run("json", function (r) {
       _loading = false;
       var d = parseJSON(r.out);
-      if (!d) {
-        fail("读取状态失败：退出码 " + r.code +
-             (r.err ? "，" + pickFirstLine(r.err) : "") +
-             (r.out ? "，输出 " + r.out.replace(/\s+/g, " ").slice(0, 120) : "，没有输出"));
+      if (r.code !== 0 || !validState(d)) {
+        fail(r.code !== 0
+          ? "读取状态失败：命令退出码 " + r.code + (r.err ? "，" + pickFirstLine(r.err) : "")
+          : "读取状态失败：输出不是有效状态数据" +
+            (r.out ? "，输出 " + r.out.replace(/\s+/g, " ").slice(0, 120) : "，没有输出"));
+        markStateStale();
         if (cb) cb(false);
         if (_loadAgain) { _loadAgain = false; load(); }
         return;
@@ -1262,13 +1305,50 @@ try {
       default:          return d.hz + "Hz";
     }
   }
+  function validMode(v) { return v === "static" || v === "charge" || v === "off"; }
+  function heartbeatAge(d) {
+    if (!d || typeof d.daemon_age !== "number") return null;
+    var age = d.daemon_age;
+    return isFinite(age) && age >= 0 ? age : null;
+  }
+  function daemonHealthy(d) {
+    var age = heartbeatAge(d);
+    return !!(d && d.daemon && age !== null && age <= 30);
+  }
+  function rewriteState(d) {
+    if (!d || !d.daemon) return "daemon_down";
+    var age = heartbeatAge(d);
+    if (age === null) return "heartbeat_unknown";
+    if (age > 30) return "heartbeat_stale";
+    if (!validMode(d.mode)) return "mode_unknown";
+    if (d.mode === "off") return "off";
+    if (d.mode === "charge" && !d.charging) return "idle";
+    if (d.emul_ok === 0) return "verify_failed";
+    if (rewritten(d)) return "rewritten";
+    return "pending";
+  }
   function modeText(d) {
-    switch (d.mode) {
-      case "static": return "任何场景都改写";
-      case "charge": return d.charging ? "插电中 · 已接管" : "未插电 · 插电后接管";
-      case "off":    return "不改写 · 读数为真实值";
-      default:       return "选择改写范围";
-    }
+    var st = rewriteState(d);
+    if (st === "mode_unknown") return "模式状态未知";
+    if (st === "daemon_down") return "守护未运行 · 状态未知";
+    if (st === "heartbeat_unknown" || st === "heartbeat_stale") return "状态未知";
+    if (st === "off") return "不改写 · 读数为真实值";
+    if (d.mode === "charge" && !d.charging) return "未插电 · 插电后接管";
+    if (st === "verify_failed") return (d.mode === "charge" ? "插电中" : "全局") + " · 回读未通过";
+    if (st === "rewritten") return d.mode === "charge" ? "插电中 · 已接管" : "任何场景都改写";
+    if (d.mode === "charge") return "插电中 · 尚未接管";
+    return "全局模式 · 尚未接管";
+  }
+  function chgStopValue(d) {
+    var v = d ? d.batt_stop_chg : null;
+    if (v === null || v === undefined || v === "") return 40;
+    var n = Number(v);
+    return isFinite(n) ? n : 40;
+  }
+  function boolValue(v) {
+    if (v === true || v === 1 || v === "1" || v === "true" || v === "on") return true;
+    if (v === false || v === 0 || v === "0" || v === "false" || v === "off") return false;
+    return null;
   }
   function rewritten(d) {
     if (d.mode === "off") return false;
@@ -1283,17 +1363,21 @@ try {
   }
   function summary(d) {
     var r = (d.real === null || d.real === undefined) ? null : d.real;
-    if (!d.daemon) return "守护未运行";
-    if (d.mode === "off") return r === null ? "未改写" : "未改写 · 真实 " + r + "℃";
-    if (d.mode === "charge" && !d.charging) return "待机中 · 插电后接管";
-    if (rewritten(d)) {
-      if (d.emul_ok === 0) return "写入失败 · 系统仍读真实温度";
+    var st = rewriteState(d);
+    if (st === "daemon_down") return "守护未运行";
+    if (st === "heartbeat_unknown") return "守护心跳未知 · 状态未知";
+    if (st === "heartbeat_stale") return "守护心跳停止 · 状态未知";
+    if (st === "mode_unknown") return "状态未知 · 模式缺失";
+    if (st === "off") return r === null ? "未改写" : "未改写 · 真实 " + r + "℃";
+    if (st === "idle") return "待机中 · 插电后接管";
+    if (st === "verify_failed") return "回读未通过 · 未确认已接管" + (r === null ? "" : " · 真实 " + r + "℃");
+    if (st === "rewritten") {
       return "系统看到 " + d.target + "℃" +
         (r === null ? "" : " · 真实 " + r + "℃");
     }
     if (r === null)
-      return "读不到真实温度" + (d.real_why ? " · " + d.real_why : "");
-    return "未改写 · 真实 " + r + "℃";
+      return "尚未接管 · 读不到真实温度" + (d.real_why ? " · " + d.real_why : "");
+    return "尚未接管 · 真实 " + r + "℃";
   }
   function render(d) {
     $("ver").textContent = "v" + (d.version || "—");
@@ -1303,14 +1387,26 @@ try {
       $("realSrc").textContent = d.daemon ? (d.real_why || "读不到") : "守护没跑";
     } else {
       $("real").textContent = d.real + "℃";
-      $("realSrc").textContent = (d.sentinel && d.sentinel !== "none") ? d.sentinel : "—";
+      var rsrc = (d.sentinel && d.sentinel !== "none") ? d.sentinel : "—";
+      if (d.real_src === "cache") rsrc = "缓存" + (d.real_age >= 0 ? " · " + d.real_age + "s 前" : "");
+      $("realSrc").textContent = rsrc;
     }
-    if (rewritten(d)) {
+    var rst = rewriteState(d);
+    if (rst === "daemon_down" || rst === "heartbeat_unknown" || rst === "heartbeat_stale" || rst === "mode_unknown") {
+      $("out").textContent = "—";
+      $("outSrc").textContent = "状态未知";
+    } else if (rst === "verify_failed") {
+      $("out").textContent = (d.target !== null && d.target !== undefined && d.target > 0) ? d.target + "℃" : "—";
+      $("outSrc").textContent = "回读未通过";
+    } else if (rst === "rewritten") {
       $("out").textContent = d.target + "℃";
-      $("outSrc").textContent = d.emul_ok === 0 ? "写入失败" : "已改写";
-    } else {
+      $("outSrc").textContent = "已改写";
+    } else if (rst === "off" || rst === "idle") {
       $("out").textContent = (d.real === null || d.real === undefined) ? "—" : "同真实";
       $("outSrc").textContent = "未改写";
+    } else {
+      $("out").textContent = (d.real === null || d.real === undefined) ? "—" : "同真实";
+      $("outSrc").textContent = "尚未接管";
     }
     if (d.mount_mode === "nomount") {
       $("mounted").textContent = (d.nm_files || 0) + " 项";
@@ -1331,12 +1427,12 @@ try {
       $("mounted").textContent = (d.mounted || 0) + " 条";
       $("mntSrc").textContent = (d.mounted || 0) > 0 ? "未挂载" : "无需覆盖";
     }
-    var daemonAge = Number(d.daemon_age);
-    var daemonStale = d.daemon && (!(daemonAge >= 0) || daemonAge > 30);
-    $("daemon").textContent = !d.daemon ? "停止" : (daemonStale ? "心跳停止" : "运行");
+    var daemonAge = heartbeatAge(d);
+    $("daemon").textContent = !d.daemon ? "停止" : (daemonAge === null ? "心跳未知" : (daemonAge > 30 ? "心跳停止" : "运行"));
     $("dmSrc").textContent = !d.daemon ? "点下面重启"
-      : daemonStale ? (daemonAge >= 0 ? "运行但心跳停止 · " + daemonAge + "s 未更新" : "运行但心跳停止")
-      : (daemonAge >= 0 ? daemonAge + "s 前心跳" : "pid 存活");
+      : daemonAge === null ? "运行但心跳未知"
+      : daemonAge > 30 ? "运行但心跳停止 · " + daemonAge + "s 未更新"
+      : daemonAge + "s 前心跳";
     /* 纯文本：real_why 目前是后端静态串，但放进 innerHTML 等于给它留了个
      * 后门——哪天后端拼进设备名或节点路径就是一个 XSS。 */
     $("sum").textContent = summary(d);
@@ -1362,31 +1458,36 @@ try {
     }
     $("shellHint").textContent = "恒定上报这个值：不设温度墙、不设熔断线、不按电量退出";
     var ufOn = d.uf === "on";
-    var ufAuto = Number(d.uf_auto) !== 0;
+    var ufcsKnown = boolValue(d.uf_auto);
+    var ufAuto = ufcsKnown === true;
     var pr = String(d.proto || "").toLowerCase();
     var prName = { ufcs: "UFCS", pps: "PPS", vooc: "VOOC", pd: "PD",
                    none: "未接电源", unknown: "无法识别" }[pr] || "未知";
     var prOk = (pr === "ufcs" || pr === "pps");
     var ufT = Number(d.uf_t) || 0;
-    if (rngPush("ufT", ufT > 0 ? ufT : 51)) {
+    if (rngPush("ufT", ufT > 0 ? ufT : 50)) {
       $("ufTV").textContent = ufT > 0 ? ufT + "℃" : "无上限";
     }
+    $("ufTNone").checked = !(ufT > 0);
+    $("ufT").disabled = !(ufT > 0);
     $("ufV").textContent = ufOn ? ((d.uf_ma || 0) + "mA")
-      : (!ufAuto ? "已停用" : (prOk ? "待接管" : "不适用"));
+      : (ufcsKnown === null ? "状态未知" : (!ufAuto ? "已停用" : (prOk ? "待接管" : "不适用")));
     $("ufHint").textContent = ufOn
       ? "接管中 · 目标 " + (Number(d.uf_tgt) || 4400) + "mV" +
         (ufT > 0 ? " · 到 " + ufT + "℃ 交还" : " · 不设温度墙")
-      : (!ufAuto
-          ? "已手动停用；sh action.sh ufcs on 可恢复"
-          : (prOk
-              ? "已检测到 " + prName + "，握手中；接通后自动接管"
-              : "当前协议 " + prName + "，不写入；换 UFCS / PPS 充电器才生效"));
+      : (ufcsKnown === null
+          ? "状态未知：未读取到 UFCS 自动提流状态"
+          : (!ufAuto
+              ? "已手动停用；sh action.sh ufcs on 可恢复"
+              : (prOk
+                  ? "已识别 " + prName + "，尚未接管"
+                  : "当前协议 " + prName + "，不写入；换 UFCS / PPS 充电器才生效")));
     var bsp = (d.batt_spoof && d.batt_spoof !== "off") ? Number(d.batt_spoof) : 0;
     if (bsp > 0) lastBatt = bsp;
     if (rngPush("battSp", bsp > 0 ? bsp : lastBatt)) {
       $("battSpV").textContent = bsp > 0 ? bsp + "℃" : "关";
     }
-    $("battSpOff").checked = !(bsp > 0);
+    $("battSpOff").checked = bsp > 0;
     $("battSp").disabled = !(bsp > 0);
     var wallNow = (d.batt_stop === null || d.batt_stop === undefined) ? 44 : Number(d.batt_stop);
     $("battSpHint").textContent = bsp > 0
@@ -1397,16 +1498,18 @@ try {
                      : "；当前未设置温度墙，真实高温不会自动撤销")
       : "电池温度保持真实；开启后才改写";
     var bstop = (d.batt_stop === null || d.batt_stop === undefined) ? 44 : Number(d.batt_stop);
-    if (rngPush("battStop", bstop > 0 ? bstop : 51)) {
+    if (rngPush("battStop", bstop > 0 ? bstop : 50)) {
       $("battStopV").textContent = bstop > 0 ? bstop + "℃" : "无上限";
     }
-    var actualChg = d.batt_stop_chg == null ? 40 : Number(d.batt_stop_chg);
+    $("battStopNone").checked = !(bstop > 0);
+    $("battStop").disabled = !(bstop > 0);
+    var actualChg = chgStopValue(d);
     $("battStopHint").textContent = "电池上报撤销线：日常 " + (bstop ? bstop+"℃" : "未设置") +
       " · 仅充电 " + (actualChg ? actualChg+"℃" : "未设置");
-    $("unlockOn").checked = d.unlock === true;
+    $("unlockRestore").disabled = d.unlock !== true;
     $("thermalHint").textContent = d.unlock === true
-      ? "已解锁：HAL 限流节点写 0；不按温度撤销"
-      : "写 0 解除 HAL 限流；不按温度撤销";
+      ? "检测到旧版阶梯设置，点击恢复"
+      : "当前为原厂阶梯";
     var ct = (d.core && d.core !== "off") ? Number(d.core) : 0;
     var xp = [];
     if (bsp > 0) xp.push("电池 " + bsp + "℃");
@@ -1415,7 +1518,7 @@ try {
     $("sumExtreme").textContent = xp.length ? xp.join(" · ") : "安全边界未动";
     if (ct > 0) lastCore = ct;
     rngPush("coreT", ct > 0 ? ct : lastCore);
-    $("coreOff").checked = !(ct > 0);
+    $("coreOff").checked = ct > 0;
     $("coreT").disabled = !(ct > 0);
     $("cpuNow").textContent = ct > 0 ? "上报 " + ct + "℃" : "未伪装";
     $("coreHint").textContent = ct > 0
@@ -1460,35 +1563,44 @@ try {
       : "恒定 " + d.shell_temp + "℃ · 不看真实温度";
 
     /* ---------------- 第二页：进阶参数 ---------------- */
-    var ovpOn = Number(d.ovp) !== 0;
+    var ovpKnown = boolValue(d.ovp);
+    var ovpOn = ovpKnown === true;
     var ovpMv = Number(d.ovp_mv) || 4575;
     $("ovpOn").checked = ovpOn;
     $("ovpMv").disabled = !ovpOn;
     if (rngPush("ovpMv", ovpMv)) $("ovpMvV").textContent = ovpMv + "mV";
-    $("ovpHint").textContent = ovpOn
-      ? "开着：单芯触及阈值连两拍就撤票交还原厂，锁存到拔线"
-      : "已关闭：过压只靠驱动自身保护";
+    $("ovpHint").textContent = ovpKnown === null
+      ? "状态未知：未读取到过压保护状态"
+      : (ovpOn
+          ? "开着：单芯触及阈值连两拍就撤票交还原厂，锁存到拔线"
+          : "已关闭：过压只靠驱动自身保护");
     $("ovpMvHint").textContent = ovpOn
       ? "超 " + ovpMv + "mV 连两拍撤票；硬线 4610mV 始终锁存"
       : "开启后才生效；硬线 4610mV 始终锁存";
 
-    var cs = Number(d.batt_stop_chg);
-    if (isNaN(cs)) cs = 40;
-    if (rngPush("chgStop", cs > 0 ? cs : 51)) $("chgStopV").textContent = cs > 0 ? cs + "℃" : "不设";
+    var cs = chgStopValue(d);
+    if (rngPush("chgStop", cs > 0 ? cs : 50)) $("chgStopV").textContent = cs > 0 ? cs + "℃" : "不设";
+    $("chgStopNone").checked = !(cs > 0);
+    $("chgStop").disabled = !(cs > 0);
     $("chgStopHint").textContent = cs > 0
       ? "纯充电时的撤销线（" + cs + "℃）；拖主页温度墙会把它重置"
       : "纯充电也不撤销；拖主页温度墙会把它重置";
 
-    $("coolOn").checked = Number(d.cool) !== 0;
-    $("coolHint").textContent = Number(d.cool) !== 0
-      ? "开着：亮屏被压流时写 cool_down=0，20 秒复查，没效果自动还原"
-      : "已关闭：不写 cool_down，亮屏降流交给系统";
+    var coolKnown = boolValue(d.cool);
+    $("coolOn").checked = coolKnown === true;
+    $("coolHint").textContent = coolKnown === null
+      ? "状态未知：未读取到降流解锁状态"
+      : (coolKnown
+          ? "开着：亮屏被压流时写 cool_down=0，20 秒复查，没效果自动还原"
+          : "已关闭：不写 cool_down，亮屏降流交给系统");
 
-    var ufcsAuto = Number(d.uf_auto) !== 0;
+    var ufcsAuto = ufAuto;
     $("ufcsOn").checked = ufcsAuto;
-    $("ufcsOnHint").textContent = ufcsAuto
-      ? "开着：检测到 UFCS / PPS 就接管票值，拔线与超温自动交还"
-      : "已停用：不写票值，功率全按原厂";
+    $("ufcsOnHint").textContent = ufcsKnown === null
+      ? "状态未知：未读取到 UFCS 自动提流状态"
+      : (ufcsAuto
+          ? "开着：检测到 UFCS / PPS 就接管票值，拔线与超温自动交还"
+          : "已停用：不写票值，功率全按原厂");
 
     var ufForce = Number(d.uf_force) === 1;
     $("ufcsForce").checked = ufForce;
@@ -1500,14 +1612,17 @@ try {
     if (rngPush("ufMax", ufMax)) $("ufMaxV").textContent = ufMax + "mA";
     $("ufMaxHint").textContent = "当前上限 " + ufMax + "mA；只在 UFCS 接管或强制接管时生效";
 
-    var bOn = Number(d.boost) !== 0, bMa = Number(d.boost_ma) || 0;
+    var boostKnown = boolValue(d.boost);
+    var bOn = boostKnown === true, bMa = Number(d.boost_ma) || 0;
     $("boostOn").checked = bOn;
     $("boostMa").disabled = !bOn;
     if (rngPush("boostMa", bMa)) $("boostMaV").textContent = bMa > 0 ? bMa + "mA" : "自动";
-    $("boostHint").textContent = !bOn
-      ? "已关闭：不写 FCC，功率全按原厂曲线"
-      : (bMa > 0 ? "固定压到 " + bMa + "mA，不逐档试探"
-                 : "自动：FCC ×1.3 起步，20 秒看功率，不涨回退");
+    $("boostHint").textContent = boostKnown === null
+      ? "状态未知：未读取到功率助推状态"
+      : (!bOn
+          ? "已关闭：不写 FCC，功率全按原厂曲线"
+          : (bMa > 0 ? "固定压到 " + bMa + "mA，不逐档试探"
+                     : "自动：FCC ×1.3 起步，20 秒看功率，不涨回退"));
 
     var ufMv = Number(d.uf_tgt) || 4400;
     if (rngPush("ufMv", ufMv)) $("ufMvV").textContent = ufMv + "mV";
@@ -1520,7 +1635,7 @@ try {
       : "显示功率 = 实测 × " + ps + "%";
 
     var nct = (d.noncore && d.noncore !== "off") ? Number(d.noncore) : 0;
-    $("ncOff").checked = !(nct > 0);
+    $("ncOff").checked = nct > 0;
     $("ncT").disabled = !(nct > 0);
     if (nct > 0) lastNc = nct;
     rngPush("ncT", nct > 0 ? nct : lastNc);
@@ -1533,11 +1648,14 @@ try {
     cellsNow = cm;
     $("cellsV").textContent = cm === "auto" ? "自动" : (cm === "2" ? "双芯" : "单芯");
 
-    var updOn = Number(d.upd_check) !== 0;
+    var updKnown = boolValue(d.upd_check);
+    var updOn = updKnown === true;
     $("updOn").checked = updOn;
-    $("updSub").textContent = updOn
-      ? "开启 · 由 KernelSU / Magisk 检测新版本"
-      : "已关闭 · 管理器不再提示更新";
+    $("updSub").textContent = updKnown === null
+      ? "状态未知"
+      : (updOn
+          ? "开启 · 由 KernelSU / Magisk 检测新版本"
+          : "已关闭 · 管理器不再提示更新");
 
     var ovOn = Number(d.ov_off) !== 1;
     $("ovOn").checked = ovOn;
@@ -1606,21 +1724,32 @@ try {
     if (!g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
-    if (pwr.length < 2) return;
     var i, x, y, n = pwr.length;
-    var max = Math.max.apply(null, pwr), min = Math.min.apply(null, pwr);
-    var mid = (max + min) / 2, span = Math.max(max - min, 10);
-    var lo = mid - span * 0.62, hi = mid + span * 0.62;
-    if (lo < 0) { hi -= lo; lo = 0; }
-    if (hi - lo < 1) hi = lo + 1;
+    if (n < 2) return;
     var pad = 4;
+
+    /* 功率序列：缺失处断线，不用 0 顶替。 */
+    var hasP = false, pmin = 1e9, pmax = -1e9, allP = true;
+    for (i = 0; i < n; i++) {
+      var p = metricNumber(pwr[i]);
+      if (p === null) { allP = false; continue; }
+      hasP = true;
+      if (p < pmin) pmin = p;
+      if (p > pmax) pmax = p;
+    }
+    var lo = 0, hi = 1;
+    if (hasP) {
+      var pmid = (pmax + pmin) / 2, pspan = Math.max(pmax - pmin, 10);
+      lo = pmid - pspan * 0.62; hi = pmid + pspan * 0.62;
+      if (lo < 0) { hi -= lo; lo = 0; }
+      if (hi - lo < 1) hi = lo + 1;
+    }
 
     /* 温度序列：缺失处断线，全空就不画 */
     var tv = [], last = null, tmin = 1e9, tmax = -1e9;
     for (i = 0; i < n; i++) {
-      var t = tempArr[i];
-      if (t === null || t === undefined || !isFinite(Number(t))) t = null;
-      else { t = Number(t); last = t; }
+      var t = metricNumber(tempArr[i]);
+      if (t !== null) { last = t; }
       tv.push(t);
       if (t !== null) { if (t < tmin) tmin = t; if (t > tmax) tmax = t; }
     }
@@ -1647,30 +1776,48 @@ try {
       g.stroke();
     }
 
-    /* 功率线 + 填充 */
-    g.beginPath();
-    for (i = 0; i < n; i++) {
-      x = pad + (w - pad * 2) * i / (n - 1);
-      y = h - pad - (h - pad * 2) * (pwr[i] - lo) / (hi - lo);
-      if (i) g.lineTo(x, y); else g.moveTo(x, y);
-    }
+    if (!hasP) return;
     var accent = getComputedStyle(document.documentElement).getPropertyValue("--accent");
     accent = (accent || "").replace(/^\s+|\s+$/g, "") || "#ff6b35";
+
+    /* 功率线：只在连续有效区间连接 */
+    g.beginPath();
+    var startedP = false;
+    for (i = 0; i < n; i++) {
+      var pv = metricNumber(pwr[i]);
+      if (pv === null) { startedP = false; continue; }
+      x = pad + (w - pad * 2) * i / (n - 1);
+      y = h - pad - (h - pad * 2) * (pv - lo) / (hi - lo);
+      if (startedP) g.lineTo(x, y); else { g.moveTo(x, y); startedP = true; }
+    }
     g.strokeStyle = accent;
     g.lineWidth = 2;
     g.lineJoin = "round";
     g.stroke();
-    g.lineTo(w - pad, h - pad);
-    g.lineTo(pad, h - pad);
-    g.closePath();
-    g.fillStyle = "rgba(255,107,53,.10)";
-    g.fill();
 
-    /* 两个末点 */
-    g.beginPath();
-    g.arc(w - pad, h - pad - (h - pad * 2) * (pwr[n - 1] - lo) / (hi - lo), 2.4, 0, Math.PI * 2);
-    g.fillStyle = accent;
-    g.fill();
+    /* 没有缺口时才填充，避免把缺失区间画成有效数据 */
+    if (allP) {
+      g.beginPath();
+      for (i = 0; i < n; i++) {
+        x = pad + (w - pad * 2) * i / (n - 1);
+        y = h - pad - (h - pad * 2) * (metricNumber(pwr[i]) - lo) / (hi - lo);
+        if (i) g.lineTo(x, y); else g.moveTo(x, y);
+      }
+      g.lineTo(w - pad, h - pad);
+      g.lineTo(pad, h - pad);
+      g.closePath();
+      g.fillStyle = "rgba(255,107,53,.10)";
+      g.fill();
+    }
+
+    /* 末点 */
+    var lastP = metricNumber(pwr[n - 1]);
+    if (lastP !== null) {
+      g.beginPath();
+      g.arc(w - pad, h - pad - (h - pad * 2) * (lastP - lo) / (hi - lo), 2.4, 0, Math.PI * 2);
+      g.fillStyle = accent;
+      g.fill();
+    }
     if (hasT && tv[n - 1] !== null) {
       g.beginPath();
       g.arc(w - pad, h - pad - (h - pad * 2) * (tv[n - 1] - tmin) / (tmax - tmin), 2.2, 0, Math.PI * 2);
@@ -1727,12 +1874,13 @@ try {
       sampleFailed=!d||(w===null&&t===null&&ma===null);
       if(!sampleFailed){
         powerCache={data:d,w:w,ma:ma,t:t};lastSample=new Date().toTimeString().slice(0,8);
-        if(w!==null){
-          pwr.push(w);tempArr.push(t);
-          var keep=Math.round(180000/pwrMs);
-          while(pwr.length>keep){pwr.shift();tempArr.shift();}
-        }else{pwr=[];tempArr=[];}
       }
+      /* 单条样本的字段可以缺失：按时间点推入 null，绘制时断线；
+         整条失败也标记缺口，而不是清空历史。 */
+      pwr.push(sampleFailed ? null : w);
+      tempArr.push(sampleFailed ? null : t);
+      var keep=Math.round(180000/pwrMs);
+      while(pwr.length>keep){pwr.shift();tempArr.shift();}
       paintPower();
     });
   }
@@ -1746,7 +1894,9 @@ try {
     clearInterval(pwrTimer);pwrTimer=null;
     clearTimeout(deferredSample);deferredSample=0;
     if(paintId)cancelAnimationFrame(paintId);paintId=0;
-    pwr=[];tempArr=[];powerCache=null;sampleFailed=false;lastSample="";
+    /* 停采只断开当前曲线，不清掉已经采到的历史；恢复采样后继续追加。 */
+    if(pwr.length){pwr.push(null);tempArr.push(null);}
+    powerCache=null;sampleFailed=false;lastSample="";
     $("telemetry").classList.add("stale");$("psrc").textContent="等待刷新";
     $("pma").textContent=$("pw").textContent=$("ptemp").textContent="—";$("sampleTime").textContent="尚未采样";
   }
@@ -1759,85 +1909,101 @@ try {
    *   done   (ok) 命令结束回调，用来恢复按钮/解锁滑块。
    *   ms     超时，重挂这类要 60 秒。
    */
-  var _inflight = {};
-  var _pending = {};
+  var _queues = {}, _busy = {};
+  function applyKey(arg) {
+    /* 同一功能的不同命令（core 42 / core off、batt 30 / batt off）必须串行；
+       只按完整命令做键会让旧值和新开关并发，最后谁先返回谁生效。 */
+    var m = /^([a-z]+)/.exec(arg);
+    return m ? m[1] : arg;
+  }
   function apply(arg, okMsg, opts) {
     opts = opts || {};
-    /* 同一条命令还在跑就不再发：连点按钮会并发起多个 shell 进程，
-     * 它们互相排队，比只跑一次慢得多。滑块的值不同（base 28 / base 29），
-     * 所以不受这个影响。 */
-    if (_inflight[arg]) { _pending[arg] = { okMsg: okMsg, opts: opts }; return; }
-    _inflight[arg] = opts.done ? [opts.done] : [];
-    var fired = false;
-    function fin(ok) {
-      if (fired) return;
-      fired = true;
-      var callbacks = _inflight[arg];
-      delete _inflight[arg];
-      callbacks.forEach(function (done) { try { done(ok); } catch (e) {} });
-      /* 失败也要刷一次：滑块已经显示新值，得让真实状态尽快把它纠正回来 */
-      if (opts.quiet) _later(function () { load(); }, ok ? 900 : 300);
-      else load();
-      var pending = _pending[arg];
-      if (pending) {
-        delete _pending[arg];
-        apply(arg, pending.okMsg, pending.opts);
+    var key = applyKey(arg);
+    var q = _queues[key] || (_queues[key] = []);
+    q.push({ arg: arg, okMsg: okMsg, opts: opts });
+    if (_busy[key]) return;
+    _busy[key] = true;
+    function drain() {
+      var queue = _queues[key];
+      if (!queue || !queue.length) { delete _busy[key]; delete _queues[key]; return; }
+      var entry = queue.shift();
+      runOne(key, entry, drain);
+    }
+    function runOne(k, entry, next) {
+      var fired = false;
+      var arg = entry.arg, okMsg = entry.okMsg, opts = entry.opts;
+      function fin(ok) {
+        if (fired) return;
+        fired = true;
+        if (opts.done) { try { opts.done(ok); } catch (e) {} }
+        /* 失败也要刷一次：滑块已经显示新值，得让真实状态尽快把它纠正回来 */
+        if (opts.quiet) _later(function () { load(); }, ok ? 900 : 300);
+        else load();
+        next();
       }
-    }
-    function go() {
-      /* 有的宿主只给同步 exec：a.exec(cmd) 一直阻塞到命令跑完，
-       * 浏览器没机会重绘。先让出一帧，把「重挂中…」和灰态画出来再发命令，
-       * 否则用户看到的是「点了一下，几秒后按钮才变」，像是没点上。 */
-      setTimeout(function () { go1(); }, 30);
-    }
-    function go1() {
-      run(arg, function (r) {
-        var last = "";
-        var raw = r.err && !r.out ? r.err : (r.out || r.err || "");
-        var arr = raw.replace(/\s+$/, "").split("\n");
-        last = arr[arr.length - 1] || "";
-        if (r.code === 0) {
-          toast(okMsg, false);
-        } else {
-          toast(last || ("设置失败（" + r.code + "）"), true);
-          fail("执行 " + arg + " 失败：" + (last || r.err || ("退出码 " + r.code)));
-        }
-        fin(r.code === 0);
-      }, opts.ms || 15000);
-    }
-    if (!MOD) {
-      connect(function (cok) {
-        if (!cok) {
-          toast("执行通道未就绪", true);
-          fail("还没连上模块，打开诊断日志查看原因。");
-          fin(false);
-          return;
-        }
-        detectMod(function (ok) {
-          if (ok) { go(); return; }
-          toast("模块路径未找到", true);
-          fail("没有找到 Quick Charge 的安装目录，可能是模块未启用或未安装。");
-          fin(false);
+      function go() {
+        /* 有的宿主只给同步 exec：a.exec(cmd) 一直阻塞到命令跑完，
+         * 浏览器没机会重绘。先让出一帧，把「重挂中…」和灰态画出来再发命令，
+         * 否则用户看到的是「点了一下，几秒后按钮才变」，像是没点上。 */
+        setTimeout(function () { go1(); }, 30);
+      }
+      function go1() {
+        run(arg, function (r) {
+          var last = "";
+          var raw = r.err && !r.out ? r.err : (r.out || r.err || "");
+          var arr = raw.replace(/\s+$/, "").split("\n");
+          last = arr[arr.length - 1] || "";
+          if (r.code === 0) {
+            toast(okMsg, false);
+          } else {
+            toast(last || ("设置失败（" + r.code + "）"), true);
+            fail("执行 " + arg + " 失败：" + (last || r.err || ("退出码 " + r.code)));
+          }
+          fin(r.code === 0);
+        }, opts.ms || 15000);
+      }
+      if (!MOD) {
+        connect(function (cok) {
+          if (!cok) {
+            toast("执行通道未就绪", true);
+            fail("还没连上模块，打开诊断日志查看原因。");
+            fin(false);
+            return;
+          }
+          detectMod(function (ok) {
+            if (ok) { go(); return; }
+            toast("模块路径未找到", true);
+            fail("没有找到 Quick Charge 的安装目录，可能是模块未启用或未安装。");
+            fin(false);
+          });
         });
-      });
-      return;
+        return;
+      }
+      go();
     }
-    go();
+    drain();
   }
+  var askPrev = null, askKey = null;
   function ask(msg, onYes, onNo) {
+    askPrev = document.activeElement;
     $("askMsg").textContent = msg;
     $("ask").className = "mask show";
     lockScroll(true);
-    $("askYes").onclick = function () {
+    function finish(yes) {
       $("ask").className = "mask";
       lockScroll(false);
-      onYes();
+      if (askKey) { document.removeEventListener("keydown", askKey); askKey = null; }
+      if (askPrev && askPrev.focus) { try { askPrev.focus(); } catch (e) {} }
+      if (yes) onYes(); else if (onNo) onNo();
+    }
+    $("askYes").onclick = function () { finish(true); };
+    $("askNo").onclick = function () { finish(false); };
+    if (askKey) document.removeEventListener("keydown", askKey);
+    askKey = function (e) {
+      if (e.key === "Escape") { e.preventDefault(); finish(false); }
     };
-    $("askNo").onclick = function () {
-      $("ask").className = "mask";
-      lockScroll(false);
-      if (onNo) onNo();
-    };
+    document.addEventListener("keydown", askKey);
+    $("askNo").focus({preventScroll:true});
   }
   function lockScroll(on) {
     var v = $("vp");
@@ -1873,6 +2039,13 @@ try {
   function rngBusy(id) {
     var r = RNG[id];
     return !!(r && (r.editing || r.drag || new Date().getTime() < r.hold));
+  }
+  function rngCancel(id) {
+    var r = RNG[id];
+    if (!r) return;
+    if (r.t) { clearTimeout(r.t); r.t = null; }
+    r.hold = 0;
+    r.seq = (r.seq || 0) + 1;
   }
   function rngPush(id, v) {
     if (rngBusy(id)) return false;
@@ -1930,7 +2103,7 @@ try {
     if (!el) return;
     var wrap = el.parentNode;
     var r = { el: el, label: $(labelId), fmt: fmt, cmd: cmd, clamp: clamp || null,
-              hold: 0, drag: 0, t: null, local: local || null };
+              hold: 0, drag: 0, t: null, local: local || null, seq: 0 };
     RNG[id] = r;
     attachNumberEditor(id,r);
     function show(v) { if (r.label) r.label.textContent = fmt(v); }
@@ -1945,14 +2118,18 @@ try {
       var v = el.value;
       if (r.local) { r.local(num(v)); return; }
       clearTimeout(r.t);
-      /* 以前固定锁 2.2 秒：调完一个值，这个滑块连同整块面板在这段时间里
-       * 都不接受新数据，用户看到的就是「卡住」。现在锁到命令真正返回，
-       * 8 秒兜底（exec 本身 15 秒超时，正常不会走到）。 */
-      r.hold = new Date().getTime() + 8000;
+      /* 最新一次提交未完成前一直锁住；不再按固定 20 秒兜底。
+       * 旧请求完成时序号已过期，不会误解除最新请求的保护。 */
+      r.hold = Infinity;
+      var seq = ++r.seq;
       r.t = setTimeout(function () {
+        r.t = null;
         apply(r.cmd(v), "已更新", {
           quiet: true,
-          done: function () { r.hold = new Date().getTime() + 250; }
+          done: function () {
+            if (seq !== r.seq) return;
+            r.hold = new Date().getTime() + 250;
+          }
         });
       }, 200);
     });
@@ -1974,7 +2151,6 @@ try {
       sv = num(el.value);
       var b = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
       width = b ? Math.max(40, b.width - 18) : 260;
-      clearTimeout(r.t);
     }
     function move(e) {
       if (!active) return;
@@ -2004,12 +2180,25 @@ try {
       r.drag = 0;
       if (!was) return;
       if (num(el.value) === sv) return;
+      /* 只有新的有效修改才替换待提交值；轻点、竖向滚动、拖回原位
+         都保留上一次已确认但尚未发出的修改。 */
+      clearTimeout(r.t);
       fire(el, "change");
+    }
+    function cancel(e) {
+      if (!active) return;
+      active = 0; mode = 0;
+      r.drag = 0;
+      /* 系统抢占手势：回滚到本次起点，不触发提交。 */
+      if (num(el.value) !== sv) {
+        el.value = sv;
+        fire(el, "input");
+      }
     }
     hit.addEventListener("touchstart", function (e) { lastTouch = new Date().getTime(); start(e); }, EVO || false);
     hit.addEventListener("touchmove", move, EVO || false);
     hit.addEventListener("touchend", end, false);
-    hit.addEventListener("touchcancel", end, false);
+    hit.addEventListener("touchcancel", cancel, false);
     hit.addEventListener("mousedown", function (e) {
       if (new Date().getTime() - lastTouch < 700) return;
       start(e);
@@ -2110,10 +2299,10 @@ try {
       if (w.showModal) w.showModal(); else w.setAttribute("open", "");
     }, 420);
   }
-  function bindWelcome(dialogAnimator) {
+  function bindWelcome(dialogAnimator, bottomSheetAnimator) {
     var w = $("welcome");
     if (!w) return;
-    welcomeAnim = dialogAnimator(w); welcomeBound = true;
+    welcomeAnim = bottomSheetAnimator(w); welcomeBound = true;
     function reduced() { try { return window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } }
     function close(animate, after) {
       if (!w.hasAttribute("open")) { if (after) after(); return; }
@@ -2141,17 +2330,17 @@ try {
     });
     if (S && S.version) maybeWelcome(S.version);
   }
-  function bindAbout(dialogAnimator){
+  function bindAbout(dialogAnimator, bottomSheetAnimator){
     var page=$("about"), entry=$("aboutEntry"), back=$("aboutBack"), raf=0;
     var hero=page.querySelector(".aboutHero"), parts=hero.children;
     var support=$("support"),image=$("payImage"),payTimer=0;
-    var supportAnim=dialogAnimator(support);
+    var supportAnim=bottomSheetAnimator(support);
     function reduced(){try{return window.matchMedia("(prefers-reduced-motion: reduce)").matches;}catch(e){return false;}}
     function applyPay(wx){
       $("payAli").setAttribute("aria-pressed",String(!wx));$("payWX").setAttribute("aria-pressed",String(wx));
       var name=wx?"微信":"支付宝";
       image.alt=name+"赞赏码";
-      $("payNote").textContent="可截图后在"+name+"中扫一扫，请核对收款人。";
+      $("payNote").textContent="可截图后在"+name+"中扫一扫，请核对收款人";
     }
     function choosePay(wx, animate){
       applyPay(wx);
@@ -2213,7 +2402,7 @@ try {
     page.addEventListener("scroll",function(){if(!raf)raf=requestAnimationFrame(fade);},{passive:true});
     bindTap("openReleases",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge/releases");});
   }
-  function bindReports(dialogAnimator){
+  function bindReports(dialogAnimator, bottomSheetAnimator){
     var toggle=$("logOn"), status=$("reportStatus"), box=$("reportBox"), body=$("reportBody");
     var send=$("sendLog"),save=$("saveLog"),share=$("reportShare");
     toggle.addEventListener("change",function(){
@@ -2225,7 +2414,7 @@ try {
       }});
     });
     var sheet=$("logSheet"),entry=$("logMenu");
-    var sheetAnim=dialogAnimator(sheet),boxAnim=dialogAnimator(box);
+    var sheetAnim=bottomSheetAnimator(sheet),boxAnim=dialogAnimator(box);
     function reduced(){try{return window.matchMedia("(prefers-reduced-motion: reduce)").matches;}catch(e){return false;}}
     function busy(on){reportBusy=on;entry.disabled=send.disabled=save.disabled=share.disabled=on;}
     function hideMenuNow(){sheetAnim.cancel();sheet.classList.remove("closing");if(sheet.close)sheet.close();else sheet.removeAttribute("open");lockScroll(false);}
@@ -2371,12 +2560,13 @@ try {
     bindRange("coreT", "cpuNow", function (v) { return "上报 " + v + "℃"; },
       function (v) { return "core " + v; });
     $("coreOff").addEventListener("change", function () {
-      var off = this.checked;
-      $("coreT").disabled = off;
-      if (off) {
-        apply("core off", "已关闭 CPU 伪装");
-      } else {
+      var on = this.checked;
+      if (!on) rngCancel("coreT");
+      $("coreT").disabled = !on;
+      if (on) {
         apply("core " + $("coreT").value, "CPU 伪装 -> " + $("coreT").value + "℃");
+      } else {
+        apply("core off", "已关闭 CPU 伪装");
       }
     });
     bindRange("battSp", "battSpV", function (v) { return v + "℃"; },
@@ -2385,26 +2575,19 @@ try {
       function (v) { return Number(v) >= 51 ? "无上限" : v + "℃"; },
       function (v) { return Number(v) >= 51 ? "batt stop 0" : "batt stop " + v; });
     $("battSpOff").addEventListener("change", function () {
-      var el = this, off = el.checked;
-      if (!off) {
-        ask("开启后系统与充电都按伪装温度判断电池，模块不会因为真实温度高而自动关掉它。\n\n真实高温下继续大电流充电会加速析锂，可能导致鼓包，且不在保修范围。确定开启？",
-          function () {
-            $("battSp").disabled = false;
-            apply("batt " + $("battSp").value, "电池 NTC 伪装 -> " + $("battSp").value + "℃");
-          },
-          function () { el.checked = true; });
+      var on = this.checked;
+      if (!on) rngCancel("battSp");
+      if (on) {
+        $("battSp").disabled = false;
+        apply("batt " + $("battSp").value, "电池 NTC 伪装 -> " + $("battSp").value + "℃");
         return;
       }
       $("battSp").disabled = true;
       apply("batt off", "电池 NTC 伪装已关闭");
     });
-    $("unlockOn").addEventListener("change", function () {
-      if (this.checked) {
-        this.checked = false;   /* 确认前先回弹，确认成功后 render 会置位 */
-        apply("unlock off", "已请求恢复原厂阶梯");
-        return;
-      }
-      apply("unlock off", "阶梯限流已还原");
+    $("unlockRestore").addEventListener("click", function () {
+      if (this.disabled) return;
+      apply("unlock off", "已请求恢复原厂阶梯");
     });
     bindRange("hz", "hzV",
       function (v) { return hzLabel(v); },
@@ -2439,6 +2622,42 @@ try {
     bindRange("chgStop", "chgStopV",
       function (v) { return Number(v) >= 51 ? "不设" : v + "℃"; },
       function (v) { return Number(v) >= 51 ? "batt stop chg 0" : "batt stop chg " + v; });
+    $("ufTNone").addEventListener("change", function () {
+      var el = this;
+      rngCancel("ufT");
+      if (el.checked) {
+        $("ufT").disabled = true;
+        apply("ufcs t 0", "提流熔断已取消");
+      } else {
+        $("ufT").disabled = false;
+        var v = $("ufT").value;
+        apply("ufcs t " + v, "提流熔断 -> " + v + "℃");
+      }
+    });
+    $("battStopNone").addEventListener("change", function () {
+      var el = this;
+      rngCancel("battStop");
+      if (el.checked) {
+        $("battStop").disabled = true;
+        apply("batt stop 0", "电池温度墙已取消");
+      } else {
+        $("battStop").disabled = false;
+        var v = $("battStop").value;
+        apply("batt stop " + v, "电池温度墙 -> " + v + "℃");
+      }
+    });
+    $("chgStopNone").addEventListener("change", function () {
+      var el = this;
+      rngCancel("chgStop");
+      if (el.checked) {
+        $("chgStop").disabled = true;
+        apply("batt stop chg 0", "充电温度墙已取消");
+      } else {
+        $("chgStop").disabled = false;
+        var v = $("chgStop").value;
+        apply("batt stop chg " + v, "充电温度墙 -> " + v + "℃");
+      }
+    });
     $("ufcsOn").addEventListener("change", function () {
       var on = this.checked;
       apply(on ? "ufcs on" : "ufcs off", on ? "UFCS 自动提流已开启" : "UFCS 自动提流已停用");
@@ -2458,6 +2677,7 @@ try {
     });
     $("boostOn").addEventListener("change", function () {
       var on = this.checked;
+      if (!on) rngCancel("boostMa");
       apply(on ? "boost on" : "boost off", on ? "功率助推已开启（自动）" : "功率助推已关闭");
     });
     bindRange("boostMa", "boostMaV",
@@ -2473,11 +2693,12 @@ try {
       function (v) { return "noncore " + v; });
     $("ncOff").addEventListener("change", function () {
       if (this.checked) {
-        $("ncT").disabled = true;
-        apply("noncore off", "非核心温区伪装已关闭");
-      } else {
         $("ncT").disabled = false;
         apply("noncore " + $("ncT").value, "非核心温区伪装 -> " + $("ncT").value + "℃");
+      } else {
+        rngCancel("ncT");
+        $("ncT").disabled = true;
+        apply("noncore off", "非核心温区伪装已关闭");
       }
     });
     bindTap("cellsRow", function () {
@@ -2639,6 +2860,57 @@ try {
           s = spring(0.33, 0.97);
           s.x = cur; s.x0 = cur; s.v0 = 0; s.target = 0; s.t = 0; s.done = false;
           if (reducedMotion()) { s.x = 0; s.done = true; el.style.opacity = "0"; el.style.transform = "scale(.94) translateY(10px)"; cb(); return; }
+          start();
+        },
+        cancel: stop
+      };
+    }
+
+    /* KernelSU / Material 3 风格：底部弹层从屏幕底部滑入。 */
+    function bottomSheetAnimator(el) {
+      var s = spring(0.30, 0.84), raf = 0, last = 0, closing = false, done = null;
+      function render() {
+        var p = Math.max(0, Math.min(1, s.x));
+        el.style.transform = "translateY(" + (100 * (1 - p)) + "%)";
+      }
+      function tick(now) {
+        var dt = (now - last) / 1000; last = now;
+        if (!(dt > 0) || dt > 0.032) dt = 0.016;
+        var fin = springStep(s, dt);
+        render();
+        if (fin) {
+          raf = 0;
+          if (closing) {
+            var cb = done; done = null;
+            if (cb) cb();
+          } else {
+            el.style.opacity = ""; el.style.transform = "";
+          }
+          return;
+        }
+        raf = requestAnimationFrame(tick);
+      }
+      function start() {
+        if (raf) cancelAnimationFrame(raf);
+        last = performance.now(); raf = requestAnimationFrame(tick);
+      }
+      function stop() { if (raf) cancelAnimationFrame(raf); raf = 0; }
+      return {
+        open: function () {
+          closing = false; done = null; el.classList.remove("closing");
+          s = spring(0.30, 0.84);
+          s.x = 0; s.x0 = 0; s.v0 = 0; s.target = 1; s.t = 0; s.done = false;
+          if (reducedMotion()) { s.x = 1; s.done = true; el.style.opacity = ""; el.style.transform = ""; return; }
+          el.style.transform = "translateY(100%)";
+          start();
+        },
+        close: function (cb) {
+          closing = true; done = cb;
+          el.classList.add("closing");
+          var cur = s.x;
+          s = spring(0.33, 0.97);
+          s.x = cur; s.x0 = cur; s.v0 = 0; s.target = 0; s.t = 0; s.done = false;
+          if (reducedMotion()) { s.x = 0; s.done = true; el.style.transform = "translateY(100%)"; cb(); return; }
           start();
         },
         cancel: stop
@@ -2936,9 +3208,9 @@ try {
         toast(ok ? "已刷新" : "已在刷新中", false);
       });
     });
-    bindReports(dialogAnimator);
-    bindAbout(dialogAnimator);
-    bindWelcome(dialogAnimator);
+    bindReports(dialogAnimator, bottomSheetAnimator);
+    bindAbout(dialogAnimator, bottomSheetAnimator);
+    bindWelcome(dialogAnimator, bottomSheetAnimator);
     bindTap("openRepo",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge");});
     bindTap("starOpen",function(){openUrl("https://github.com/XiaohaoQvQ/QuickCharge");});
     bindTap("rebuild", function () {

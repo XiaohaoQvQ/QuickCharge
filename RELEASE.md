@@ -1,27 +1,51 @@
-# 3.3.74
+# 3.3.76
 
-更新日志基线：v3.3.73（上一个 GitHub Release）。  
+更新日志基线：v3.3.74（上一个 GitHub Release）。  
 本日志按“当前版本 → 上一个已发布版本”累计生成。
 
 ## 简体中文
 
-- 新增首次打开欢迎弹窗：
-  - 第一次安装模块，或模块更新后第一次成功打开 WebUI 时显示
-  - 使用 `localStorage["qc.welcome"] = 当前版本号` 记录
-  - 同一版本只显示一次，更新版本后再次显示
-  - 弹窗包含“给项目点个 Star”“自愿赞助”“以后再说”
-  - 弹出/关闭动画与发送日志弹窗共用 `dialogAnimator`
-- 设置页新增独立“支持”卡片：
-  - 自愿赞赏
-  - 点点 Star
-  - “点点 Star”描述：`觉得作者写得好，点个 star 吧，求求了`
-- 移除欢迎弹窗和赞赏页里的“赞助不影响/不能解锁功能”提示。
+- 发送日志、自愿赞赏、首次安装欢迎弹窗改为 KernelSU / Material 3 底部弹层：
+  - 全宽贴底、顶部 28px 圆角
+  - 从底部滑入滑出
+  - 遮罩淡化，不再瞬间压暗
+  - 顶部拖拽条
+- 修复连续设置时关闭命令被后续请求覆盖的问题：
+  - 同功能设置改为 FIFO 队列
+  - 关闭与恢复命令按提交顺序执行
+  - 每个完成回调只执行一次
+- 统一状态判断：
+  - 守护停止、心跳过期、回读失败或未接管时不再显示“已接管”
+  - 缺失、空值、布尔值、数组等异常心跳显示“状态未知”
+  - `mode` 缺失或非法时显示“状态未知”
+  - `mode=off` 遇到未知心跳不再断言读数为真实值
+- 修复状态字段处理：
+  - 布尔字段显式解析，缺失字段不再显示为开启
+  - 读取非零退出码时拒绝覆盖状态
+  - 空对象 `{}`、数组等无效状态不会覆盖上次有效数据
+  - 读取失败后旧读数标注“上次有效数据 · 当前状态未知”
+- 修复滑块保护期：
+  - 最新请求完成前持续保护
+  - 旧请求回调不能解除新请求的保护
+  - 关闭助推时取消未触发的旧电流任务
+  - 覆盖层内容校验修复 bind 挂载误判为“未挂载”的问题
+- 其他：
+  - 停止采样保留近期曲线并在停采处断线
+  - 首页与进阶页统一充电温度墙解析
+  - UFCS / PPS 未接管时显示“已识别协议，尚未接管”
+  - 安装初始化失败返回实际非零退出码
 
 ## English
 
-- Added a first-open welcome dialog after a fresh install or module update. It is recorded per version in `localStorage["qc.welcome"]`, so it appears only once per version.
-- Added a dedicated “Support” section in Settings with voluntary support and a GitHub Star entry.
-- Star row description: `觉得作者写得好，点个 star 吧，求求了`.
-- Removed the voluntary-support lock/unlock notice from the welcome and support dialogs.
+- Send-log, voluntary-support and first-open welcome dialogs now use KernelSU / Material 3 bottom sheets: full-width, 28px top corners, slide in/out from the bottom, animated scrim, and drag handle.
+- Settings for the same feature are queued in FIFO order so a later write can no longer discard a pending close/reset command. Every completion callback runs once.
+- Unified status handling: daemon stopped, stale heartbeat, readback failure and not-yet-engaged states no longer report “engaged”. Invalid heartbeat types and missing modes show “unknown”.
+- Boolean fields are parsed explicitly; invalid/empty state objects no longer overwrite the last good state, and stale reads are labelled.
+- Slider protection now follows the latest request until it finishes; old callbacks cannot release it.
+- Fixed bind-mount detection that could falsely show “not mounted” and trigger repeated remounts.
+- Preserved recent power/thermal history across sampling pauses.
+- Unified charging-temperature cutoff parsing on both pages.
+- Improved UFCS/PPS not-yet-engaged messaging.
+- `customize.sh` now propagates the actual initialization failure exit code.
 
-`QuickCharge-v3.3.74.zip` · `3037401` · Rust
+`QuickCharge-v3.3.76.zip` · `3037601` · Rust

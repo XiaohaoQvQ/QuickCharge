@@ -46,7 +46,7 @@ fn ps_temp_name(p: &str) -> String {
     }
 }
 
-fn live_batt_zone_temp() -> Option<i64> {
+fn live_batt_zone_temp_src() -> Option<(i64, String)> {
     let rd = fs::read_dir("/sys/class/thermal").ok()?;
     let mut best: Option<(i32, i64)> = None;
     for e in rd.flatten() {
@@ -61,13 +61,17 @@ fn live_batt_zone_temp() -> Option<i64> {
         let rank = if ty == "battery" || ty == "batt" { 0 } else { 1 };
         if best.map(|(r, _)| rank < r).unwrap_or(true) { best = Some((rank, v)); }
     }
-    best.map(|(_, v)| v)
+    best.map(|(_, v)| (v, "thermal_zone".into()))
 }
 
 pub fn battery_temp(ctx: &Ctx) -> Option<i64> {
+    battery_temp_with_src(ctx).map(|(v, _)| v)
+}
+
+pub fn battery_temp_with_src(ctx: &Ctx) -> Option<(i64, String)> {
     // 优先读取未被伪装的电池 thermal_zone，避免使用启动时保存的静态
     // power_supply 备份；后者会让 UI/温控长期停在旧温度。
-    if let Some(v) = live_batt_zone_temp() { return Some(v); }
+    if let Some(v) = live_batt_zone_temp_src() { return Some(v); }
     let marker = ctx.run.join("spoof.applied.batt");
     let nodes = [
         ctx.ps.join("battery/temp"),
@@ -89,7 +93,7 @@ pub fn battery_temp(ctx: &Ctx) -> Option<i64> {
                 if let Some(c) = batt_temp_norm(v) {
                     // 某些设备/模块会把第一个 battery/temp 写成 0；优先找非零真实节点，
                     // 否则 real=0 会把 PS 节点的单位判断带偏。
-                    if c > 0 { return Some(c); }
+                    if c > 0 { return Some((c, ps_temp_name(&p.to_string_lossy()))); }
                     zero_seen = true;
                 }
             }
@@ -105,7 +109,7 @@ pub fn battery_temp(ctx: &Ctx) -> Option<i64> {
                 if let Some(v) = line.strip_prefix("TEMP=").or_else(|| line.strip_prefix("POWER_SUPPLY_TEMP=")) {
                     if let Ok(n) = v.trim().parse::<i64>() {
                         if let Some(c) = batt_temp_norm(n) {
-                            if c > 0 { return Some(c); }
+                            if c > 0 { return Some((c, "power_supply_uevent".into())); }
                             zero_seen = true;
                         }
                     }
@@ -129,13 +133,13 @@ pub fn battery_temp(ctx: &Ctx) -> Option<i64> {
         if let Some(raw) = raw {
             if let Ok(v) = raw.parse::<i64>() {
                 if let Some(c) = temp_auto(v) {
-                    if c > 0 { return Some(c); }
+                    if c > 0 { return Some((c, ps_temp_name(&p.to_string_lossy()))); }
                     zero_seen = true;
                 }
             }
         }
     }
-    if zero_seen { Some(0) } else { None }
+    if zero_seen { Some((0, "power_supply_zero".into())) } else { None }
 }
 
 pub fn ps_attr(ctx: &Ctx, attr: &str) -> Option<String> {
@@ -353,7 +357,9 @@ fn median(ctx: &Ctx, raw: i64, code: i64) -> i64 {
 pub fn power_json(ctx: &Ctx, state: &State) -> String {
     let st = battery_status(ctx);
     let cap = capacity(ctx);
-    let temp = battery_temp(ctx);
+    let temp_info = battery_temp_with_src(ctx);
+    let temp = temp_info.as_ref().map(|(v, _)| *v);
+    let temp_src = temp_info.map(|(_, s)| s).unwrap_or_default();
     let bcc = bcc_parse(ctx);
     let (mut c, mut mv, cells, cells_src, src);
     if bcc.ok && bcc.ma.map(|m| m.abs() >= 50).unwrap_or(false) {
@@ -414,9 +420,9 @@ pub fn power_json(ctx: &Ctx, state: &State) -> String {
     let wrstr = wr.map(|v| format!("{:.2}", v)).unwrap_or_else(|| "null".into());
     let st_clean = st.replace('"', "").replace('\\', "");
     format!(
-        "{{\"ma\":{},\"mv\":{},\"w\":{},\"wr\":{},\"status\":\"{}\",\"cap\":{},\"temp\":{},\"cells\":{},\"cells_src\":\"{}\",\"src\":\"{}\",\"plat\":\"{}\"}}\n",
+        "{{\"ma\":{},\"mv\":{},\"w\":{},\"wr\":{},\"status\":\"{}\",\"cap\":{},\"temp\":{},\"temp_src\":\"{}\",\"cells\":{},\"cells_src\":\"{}\",\"src\":\"{}\",\"plat\":\"{}\"}}\n",
         json_num(ma), json_num(mv), wstr, wrstr, st_clean, json_num(cap), json_num(temp),
-        cells, cells_src, src, plat
+        temp_src.replace('"', "").replace('\\', ""), cells, cells_src, src, plat
     )
 }
 

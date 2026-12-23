@@ -731,7 +731,7 @@ fn same_mount_path(a: &str, b: &str) -> bool {
     }
 }
 
-fn bind_state(ctx: &Ctx) -> (usize, usize) {
+fn bind_mount_state(ctx: &Ctx) -> (usize, usize) {
     let want: Vec<String> = read_lines(&ctx.mounts_file).into_iter()
         .map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
     if want.is_empty() { return (0, 0); }
@@ -745,8 +745,33 @@ fn bind_state(ctx: &Ctx) -> (usize, usize) {
     (hit, want.len())
 }
 
+fn bind_state(ctx: &Ctx) -> (usize, usize) {
+    /* 用目标文件内容判断覆盖是否真正生效。
+     * 仅查 /proc/mounts 会因为 /vendor 与 /system/vendor 别名、
+     * 文件 bind 挂载或挂载命名空间差异漏判，导致界面一直显示“未挂载”，
+     * 并触发 mount_watch 反复卸载/重挂。 */
+    let files = crate::ctx::collect_files(&ctx.overrides);
+    let total = files.len();
+    if total == 0 { return (0, 0); }
+    let mut hit = 0;
+    for src in files {
+        let Ok(rel) = src.strip_prefix(&ctx.overrides) else { continue; };
+        let dst = Path::new("/").join(rel);
+        if let (Ok(a), Ok(b)) = (fs::read(&src), fs::read(&dst)) {
+            if a == b { hit += 1; }
+        }
+    }
+    (hit, total)
+}
+
 pub fn bind_alive(ctx: &Ctx) -> bool {
-    let (hit, total) = bind_state(ctx);
+    /* NoMount / Meta 模式下，内容相等也可能来自镜像，不能据此误报成 bind。
+     * 这两种模式下仍按实际挂载表判断；纯 bind 模式才用内容兜底。 */
+    let (hit, total) = if nm_active().is_some() || mm_active().is_some() {
+        bind_mount_state(ctx)
+    } else {
+        bind_state(ctx)
+    };
     total > 0 && hit >= total
 }
 

@@ -23,7 +23,6 @@ pub fn install(ctx: &Ctx) {
     if !(ml.contains("oppo") || ml.contains("oneplus") || ml.contains("realme")) {
         println!("! 未确认厂商（{}），继续安装；如无法运行请检查机型", if mfr.is_empty() { "未知" } else { &mfr });
     }
-    println!("Quick Charge v3.3.74 · Rust 运行时");
     println!("- 机型 {} ({}) · {} · Android {}", prop("ro.vendor.oplus.market.name"), prop("ro.product.model"),
         prop("ro.soc.model"), prop("ro.build.version.release"));
     let _ = fs::create_dir_all(&ctx.data);

@@ -27,5 +27,6 @@ if [ "$rc" -ne 0 ]; then
     # 安装脚本失败时仍然让模块落盘；post-fs-data 会重试初始化，便于真机查日志
     msg="! qcmon install 返回 $rc，模块已解包；首次启动会重试初始化，请查看日志"
     if type ui_print >/dev/null 2>&1; then ui_print "$msg"; else printf '%s\n' "$msg" >&2; fi
+    exit "$rc"
 fi
 exit 0
