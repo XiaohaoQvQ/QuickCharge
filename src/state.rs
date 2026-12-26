@@ -8,7 +8,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("shell_temp", "30"),
     ("core_temp", "36"),
     ("noncore_temp", "40"),
-    ("chg_unlock", "0"),
     ("cool_unlock", "1"),
     ("pkb_unlock", "1"),
     ("curve_offset", "120"),
@@ -18,7 +17,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("cells_mode", "auto"),
     ("batt_spoof", "30"),
     ("batt_stop", "44"),
-    ("batt_stop_chg", "40"),
+    ("batt_stop_chg", "0"),
     ("off_manual", "0"),
     ("overrides_off", "0"),
     ("overrides_manual", "0"),
@@ -28,10 +27,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ufcs_auto", "1"),
     ("ufcs_mv", "4400"),
     ("ufcs_t", "46"),
-    ("ufcs_force", "0"),
-    ("ufcs_max", "6000"),
+    ("ufcs_force", "1"),
+    ("ufcs_max", "12000"),
     ("ovp_guard", "1"),
-    ("ovp_mv", "4575"),
+    ("ovp_mv", "4600"),
     ("boost", "1"),
     ("boost_ma", "0"),
     ("upd_check", "1"),
@@ -91,6 +90,18 @@ impl State {
         let lv = s.get("log_level");
         if lv != "0" {
             s.map.insert("log_level".into(), "2".into());
+        }
+        /* beta14 起 UFCS 默认强制接管并使用最大电流；旧状态只迁移一次，
+         * 之后用户显式关闭 force 或调低 max 不会被反复覆盖。 */
+        if s.get("ufcs_defaults_new") != "1" {
+            s.map.insert("ufcs_force".into(), "1".into());
+            s.map.insert("ufcs_auto".into(), "1".into());
+            s.map.insert("ufcs_max".into(), "12000".into());
+            s.map.insert("ufcs_defaults_new".into(), "1".into());
+            let _ = s.save(ctx);
+            let _ = std::fs::remove_file(ctx.run.join("ufcs.hold"));
+            let _ = std::fs::remove_file(ctx.run.join("ufcs.soft"));
+            let _ = std::fs::remove_file(ctx.run.join("ufcs.cool"));
         }
         normalize_temp_wall(&mut s, "batt_stop", 44, 50);
         normalize_temp_wall(&mut s, "ufcs_t", 46, 100);

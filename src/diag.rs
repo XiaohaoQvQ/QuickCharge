@@ -54,11 +54,11 @@ pub fn snapshot(ctx: &Ctx, state: &State, zones: &[thermal::Zone]) -> String {
         state.get_or("batt_spoof", "30"), state.get_int("batt_stop", 0), state.get_int("batt_stop_chg", 0),
         state.get_or("core_temp", "36"), state.get_or("noncore_temp", "40"),
         zones.len(), real.map(|x| x.to_string()).unwrap_or_else(|| "?".into()), src, why, emul));
-    lines.push(format!("Charging: UFCS={} active={} boost={} target_mA={} OVP={}/{} latch={} unlock={} cool={} cells={} scale={}%",
+    lines.push(format!("Charging: UFCS={} active={} boost={} target_mA={} OVP={}/{} latch={} cool={} cells={} scale={}%",
         state.get_or("ufcs_auto", "1"), if ctx.run.join("ufcs.lease").exists() { "on" } else { "off" },
         state.get_or("boost", "1"), state.get_int("boost_ma", 0), state.get_or("ovp_guard", "1"),
         state.get_int("ovp_mv", 4575), if ctx.run.join("ovp.hold").exists() { "held" } else { "off" },
-        state.get_or("chg_unlock", "0"), state.get_or("cool_unlock", "1"),
+        state.get_or("cool_unlock", "1"),
         state.get_or("cells_mode", "auto"), state.get_int("power_scale", 100)));
     let hz = state.get_or("hz", "off");
     lines.push(format!("Display: target={} hard={} active={}Hz policy={} (Hz, not app FPS)", hz,

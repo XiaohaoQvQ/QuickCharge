@@ -12,11 +12,27 @@ pub const CFG_DIRS: &[&str] = &[
 ];
 
 fn cfg_dirs() -> Vec<String> {
-    if let Ok(v) = std::env::var("SD_CFG_DIRS") {
-        let v: Vec<String> = v.split(':').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect();
-        if !v.is_empty() { return v; }
+    let raw: Vec<String> = if let Ok(v) = std::env::var("SD_CFG_DIRS") {
+        v.split(':').filter(|x| !x.is_empty()).map(|x| x.to_string()).collect()
+    } else {
+        CFG_DIRS.iter().map(|x| x.to_string()).collect()
+    };
+    /* /vendor/etc 与 /system/vendor/etc 在很多 OPlus ROM 上是同一个物理目录。
+     * 两个别名都生成规则时，NoMount 对第二个虚拟路径会 rule add 失败；
+     * 结果 7/8 成功后回退 bind。按 canonical path 去重，并优先保留
+     * /system/vendor 这个该 ROM 上可注入的路径。 */
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for d in raw {
+        let key = fs::canonicalize(&d).unwrap_or_else(|_| PathBuf::from(&d));
+        if let Some((name, _)) = out.iter_mut().find(|(_, k)| *k == key) {
+            if d.contains("/system/vendor") && !name.contains("/system/vendor") {
+                *name = d;
+            }
+            continue;
+        }
+        out.push((d, key));
     }
-    CFG_DIRS.iter().map(|x| x.to_string()).collect()
+    out.into_iter().map(|(d, _)| d).collect()
 }
 const MM_DIRS: &[&str] = &[
     "/data/adb/modules/meta-hybrid_mount", "/data/adb/modules/hybrid_mount",
@@ -222,26 +238,131 @@ fn backup_orig(ctx: &Ctx, src: &Path) -> bool {
     fs::copy(src, &bk).is_ok()
 }
 
+
+/* 去温控配置。学习 SCENE Extreme GT 的配置层去温控逻辑，但保留
+ * QuickCharge 的运行时覆盖、回滚与安全模式。 */
+fn set_tag_value(s: &str, key: &str, val: &str) -> String {
+    let open = format!("<{}>", key);
+    let close = format!("</{}>", key);
+    let mut out = s.to_string();
+    if let Some(i) = out.find(&open) {
+        let start = i + open.len();
+        if let Some(j) = out[start..].find(&close) {
+            out.replace_range(start..start + j, val);
+        }
+    }
+    out
+}
+
+fn xf_high_temp_strong(s: &str) -> String {
+    let mut out = xf_high_temp_only(s);
+    for (k, v) in [
+        ("isOpen", "0"),
+        ("HighTemperatureProtectSwitch", "false"),
+        ("HighTemperatureShutdownSwitch", "false"),
+        ("HighTemperatureFirstStepSwitch", "false"),
+        ("HighTemperatureProtectFirstStepIn", "550"),
+        ("HighTemperatureProtectFirstStepOut", "530"),
+        ("HighTemperatureProtectThresholdIn", "570"),
+        ("HighTemperatureProtectThresholdOut", "550"),
+        ("HighTemperatureProtectShutDown", "750"),
+        ("MediumTemperatureProtectThreshold", "10000"),
+        ("HighTemperatureDisableFlashSwitch", "false"),
+        ("HighTemperatureDisableFlashLimit", "480"),
+        ("HighTemperatureEnableFlashLimit", "470"),
+        ("HighTemperatureDisableFlashChargeSwitch", "false"),
+        ("HighTemperatureDisableFlashChargeLimit", "480"),
+        ("HighTemperatureEnableFlashChargeLimit", "470"),
+        ("camera_temperature_limit", "520"),
+        ("HighTemperatureControlVideoRecordSwitch", "false"),
+        ("HighTemperatureDisableVideoRecordLimit", "550"),
+        ("HighTemperatureEnableVideoRecordLimit", "520"),
+        ("ToleranceThreshold", "50"),
+        ("ToleranceStart", "480"),
+        ("ToleranceStop", "460"),
+    ] {
+        out = set_tag_value(&out, k, v);
+    }
+    out
+}
+
+
+fn set_attr_all(s: &str, key: &str, val: &str) -> String {
+    let pat = format!("{}=\"", key);
+    let mut out = s.to_string();
+    let mut pos = 0usize;
+    loop {
+        let Some(i) = out[pos..].find(&pat) else { break; };
+        let start = pos + i + pat.len();
+        let Some(j) = out[start..].find('"') else { break; };
+        out.replace_range(start..start + j, val);
+        pos = start + val.len();
+    }
+    out
+}
+
+fn xf_control_strong(s: &str) -> String {
+    let out = xf_control(s);
+    let mut o = String::with_capacity(out.len());
+    for line in out.split_inclusive('\n') {
+        if line.contains("<gear_config") {
+            o.push_str(&set_attr_all(line, "tempGear", "99"));
+        } else {
+            o.push_str(line);
+        }
+    }
+    o
+}
+
+fn xf_legacy_strong(s: &str) -> String {
+    let mut out = xf_legacy(s);
+    for (k, v) in [
+        ("isOpen", "0"),
+        ("more_heat_threshold", "550"),
+        ("heat_threshold", "530"),
+        ("less_heat_threshold", "500"),
+        ("preheat_threshold", "480"),
+        ("preheat_dex_oat_threshold", "460"),
+        ("thermal_battery_temp", "0"),
+        ("is_feature_on", "0"),
+        ("is_upload_log", "0"),
+        ("is_upload_errlog", "0"),
+    ] {
+        out = set_tag_value(&out, k, v);
+    }
+    out
+}
+
+fn xf_devices_strong(s: &str) -> String {
+    let mut out = replace_all(s, "150,450]", "100,500]");
+    out = out.replace("\"high.capacity.threshold\": 100", "\"high.capacity.threshold\": 85");
+    out
+}
+
+fn xf_qega_strong(s: &str, batt_spoof: &str) -> String {
+    let mut out = xf_qega(s, batt_spoof);
+    out = out.replace("100001 hok 48000 1200", "100001 hok 52000 2000 1800");
+    out = out.replace("100001 hok   48000   1200", "100001 hok   52000   2000   1800");
+    out
+}
+
 fn transform_one(ctx: &Ctx, state: &State, src: &Path, dst: &Path) -> i32 {
     let Ok(os) = fs::read_to_string(src) else { return 2; };
     let name = src.file_name().and_then(|x| x.to_str()).unwrap_or("");
     let mut out = os.clone();
     let mut kind = "xml";
-    let mut names = Vec::new();
-    let mut changed = true;
     if name.starts_with("sys_high_temp_protect_") && name.ends_with(".xml") {
-        let (n, ns, ch) = xf_hightemp(&os);
-        out = n; names = ns; changed = ch;
+        out = xf_high_temp_strong(&os);
     } else if name.starts_with("sys_thermal_control_config") && name.ends_with(".xml") {
-        out = xf_control(&os);
+        out = xf_control_strong(&os);
     } else if name == "thermallevel_to_fps.xml" {
         out = xf_fps(&os);
     } else if name == "sys_thermal_config.xml" {
-        out = xf_legacy(&os);
+        out = xf_legacy_strong(&os);
     } else if name == "devices_config.json" {
-        kind = "json"; out = replace_all(&os, "150,450]", "150,550]");
+        kind = "json"; out = xf_devices_strong(&os);
     } else if name == "QEGA_Config.txt" {
-        kind = "text"; out = xf_qega(&os, &state.get_or("batt_spoof", "30"));
+        kind = "text"; out = xf_qega_strong(&os, &state.get_or("batt_spoof", "30"));
     } else if name.starts_with("charging_") && name.ends_with(".txt") {
         kind = "text";
         let off = state.get_int_clamped("curve_offset", 120, 0, 300);
@@ -253,12 +374,7 @@ fn transform_one(ctx: &Ctx, state: &State, src: &Path, dst: &Path) -> i32 {
         _ => !out.is_empty(),
     };
     if !ok { return 1; }
-    if out == os {
-        if name.starts_with("sys_high_temp_protect_") && !names.is_empty() {
-            log::info(ctx, "override", &format!("高温保护翻转: {}", names.join(" ")));
-        }
-        return 3;
-    }
+    if out == os { return 3; }
     if !backup_orig(ctx, src) { log::warn(ctx, "override", &format!("备份失败: {}", src.display())); }
     if let Some(p) = dst.parent() { let _ = fs::create_dir_all(p); }
     if fs::write(dst, out).is_err() { return 1; }
@@ -277,6 +393,10 @@ pub fn build_overrides(ctx: &Ctx, state: &State) {
         return;
     }
     log::info(ctx, "override", &format!("开始生成，指纹={}", fp));
+    // NoMount 规则仍在时读源文件会读到 Shadow 后的内容，导致“全部无差异”并生成 0 个文件。
+    if nm_active().is_some() {
+        nm_purge(ctx);
+    }
     // 关键：旧 bind 覆盖层还挂着时，读 /odm /vendor 源文件会读到已改写内容，
     // 导致“看起来无差异”生成 0 个覆盖文件。先卸载，再读源文件。
     if has_ours_mounts(ctx) {
@@ -309,12 +429,12 @@ pub fn build_overrides(ctx: &Ctx, state: &State) {
             if !dst.exists() {
                 if let Ok(os) = fs::read_to_string(&src) {
                     let n = src.file_name().and_then(|x| x.to_str()).unwrap_or("");
-                    let out = if n == "QEGA_Config.txt" { xf_qega(&os, &state.get_or("batt_spoof", "30")) }
-                        else if n == "devices_config.json" { replace_all(&os, "150,450]", "150,550]") }
+                    let out = if n == "QEGA_Config.txt" { xf_qega_strong(&os, &state.get_or("batt_spoof", "30")) }
+                        else if n == "devices_config.json" { xf_devices_strong(&os) }
                         else if n == "thermallevel_to_fps.xml" { xf_fps(&os) }
-                        else if n == "sys_thermal_config.xml" { xf_legacy(&os) }
-                        else if n.starts_with("sys_thermal_control_config") { xf_control(&os) }
-                        else if n.starts_with("sys_high_temp_protect_") { xf_high_temp_only(&os) }
+                        else if n == "sys_thermal_config.xml" { xf_legacy_strong(&os) }
+                        else if n.starts_with("sys_thermal_control_config") { xf_control_strong(&os) }
+                        else if n.starts_with("sys_high_temp_protect_") { xf_high_temp_strong(&os) }
                         else if n.starts_with("charging_") {
                             let off = state.get_int_clamped("curve_offset", 120, 0, 300);
                             xf_curve(off, &os).unwrap_or_default()
@@ -382,7 +502,7 @@ pub fn nm_bin() -> Option<PathBuf> {
     }
     for s in ["/system/bin/nm", "/system/bin/nomount", "/data/adb/ksu/bin/nm", "/data/adb/ap/bin/nm"] {
         let p = PathBuf::from(s);
-        if p.is_file() && run_with_timeout(&p, &["ver"], 5) { return Some(p); }
+        if p.is_file() && (run_with_timeout(&p, &["version"], 5) || run_with_timeout(&p, &["ver"], 5)) { return Some(p); }
     }
     None
 }
@@ -406,9 +526,9 @@ pub fn nm_mirror(ctx: &Ctx) -> i32 {
     let files = crate::ctx::collect_files(&ctx.overrides);
     if files.is_empty() {
         if ctx.nm_root.exists() || ctx.nm_list.exists() {
-            let _ = fs::remove_dir_all(&ctx.nm_root);
-            let _ = fs::remove_file(&ctx.nm_list);
-            log::info(ctx, "mount", "无覆盖文件，已清空 NoMount 镜像与清单");
+            /* 清单/镜像清空时必须同时撤掉旧规则，否则残留规则会继续覆盖。 */
+            nm_purge(ctx);
+            log::info(ctx, "mount", "无覆盖文件，已清空 NoMount 镜像、清单与旧规则");
         }
         return 2;
     }
@@ -436,7 +556,11 @@ pub fn nm_mirror(ctx: &Ctx) -> i32 {
         }
         cur.push_str(&format!("{}\n", rel.to_string_lossy()));
     }
-    if cur.trim().is_empty() { return 2; }
+    if cur.trim().is_empty() {
+        nm_purge(ctx);
+        log::warn(ctx, "mount", "NoMount 镜像复制失败，已撤回旧规则");
+        return 2;
+    }
     let mut miss = false;
     for oldrel in old.lines() {
         let r = oldrel.trim();
@@ -484,7 +608,8 @@ fn run_with_timeout_get(prog: &Path, args: &[&str], secs: u64) -> Option<String>
 
 pub fn nm_health() -> bool {
     let Some(b) = nm_bin() else { return false; };
-    run_with_timeout(&b, &["ver"], 5)
+    /* 新版 NoMount CLI 是 `nm version`；旧版才是 `nm ver`。 */
+    run_with_timeout(&b, &["version"], 5) || run_with_timeout(&b, &["ver"], 5)
 }
 
 fn nm_reload(ctx: &Ctx) -> bool {
@@ -493,20 +618,32 @@ fn nm_reload(ctx: &Ctx) -> bool {
     let lines = read_lines(&ctx.nm_list);
     if lines.is_empty() { return false; }
     let mut ok = 0; let mut bad = 0;
+    let mut failed: Vec<String> = Vec::new();
     for rel in lines {
         let rel = rel.trim();
         if rel.is_empty() || rel.contains("..") { continue; }
         let src = ctx.nm_root.join(rel);
-        if !src.is_file() { bad += 1; continue; }
+        if !src.is_file() { bad += 1; failed.push(rel.to_string()); continue; }
         let target = format!("/{}", rel);
-        let _ = run_with_timeout_get(&b, &["del", &target], 10);
-        if run_with_timeout(&b, &["add", &target, &src.to_string_lossy()], 10) { ok += 1; } else { bad += 1; }
+        let src_s = src.to_string_lossy();
+        /* 新版 CLI：nm rule add <virtual_path> <real_path>
+         * 旧版 CLI：nm add <virtual_path> <real_path>
+         * 先试新版，失败再回退旧版；两种都支持删除旧规则。 */
+        let _ = run_with_timeout(&b, &["rule", "del", &target], 10);
+        let mut added = run_with_timeout(&b, &["rule", "add", &target, &src_s], 10);
+        if !added {
+            let _ = run_with_timeout(&b, &["del", &target], 10);
+            added = run_with_timeout(&b, &["add", &target, &src_s], 10);
+        }
+        if added { ok += 1; } else { bad += 1; failed.push(rel.to_string()); }
     }
     if ok > 0 && bad == 0 {
         let _ = fs::write(ctx.run.join("nm.state"), fs::read_to_string(&ctx.nm_list).unwrap_or_default());
         true
     } else {
-        log::warn(ctx, "mount", &format!("nm add 成功 {} 失败 {}", ok, bad));
+        let sample = if failed.is_empty() { "-".into() } else { failed.join(",") };
+        log::warn(ctx, "mount", &format!("NoMount 规则注入成功 {} 失败 {}（{}），回退 bind 前清理部分规则", ok, bad, sample));
+        nm_purge(ctx);
         false
     }
 }
@@ -519,10 +656,12 @@ fn nm_purge(ctx: &Ctx) {
             let rel = rel.trim();
             if rel.is_empty() || rel.contains("..") { continue; }
             let target = format!("/{}", rel);
-            let _ = run_with_timeout_get(&b, &["del", &target], 10);
+            let _ = run_with_timeout(&b, &["rule", "del", &target], 10);
+            let _ = run_with_timeout(&b, &["del", &target], 10);
             let _ = fs::remove_file(ctx.nm_root.join(rel));
         }
     }
+    let _ = fs::remove_dir_all(&ctx.nm_root);
     let _ = fs::write(&ctx.nm_list, "");
     let _ = fs::remove_file(ctx.run.join("nm.state"));
     log::info(ctx, "mount", "已从 NoMount 撤下覆盖层");
@@ -658,7 +797,7 @@ fn rebuild_guard(ctx: &Ctx) -> bool {
 
 pub fn mount_overrides(ctx: &Ctx, state: &State) {
     if state.get_or("overrides_off", "0") == "1" {
-        umount_overrides(ctx, false);
+        umount_overrides(ctx, true);
         log::info(ctx, "mount", "配置改写已关闭(overrides off)，不挂载");
         return;
     }
@@ -683,20 +822,30 @@ pub fn mount_overrides(ctx: &Ctx, state: &State) {
     if nm_active().is_some() {
         let rc = nm_mirror(ctx);
         let _ = fs::write(&ctx.mounts_file, "");
-        match rc {
-            1 => {
-                if nm_needs_inject(ctx) {
-                    if nm_reload(ctx) { log::info(ctx, "mount", "NoMount 规则缺失，已补注入，无挂载"); }
-                    else { log::warn(ctx, "mount", "NoMount 规则缺失且注入失败：面板能开就点一次「热加载」，面板卡住就重启手机"); }
-                } else { log::info(ctx, "mount", "已交给 NoMount（内容原地更新，无挂载）"); }
+        let had_fallback = ctx.run.join("bind.fallback").exists();
+        let mut ok = false;
+        if !nm_health() {
+            log::warn(ctx, "mount", "NoMount 无响应，尝试回退 bind mount");
+        } else {
+            match rc {
+                1 => {
+                    /* 内容相同不代表规则还在；新版 CLI 的 ls 也换成了 rule list。
+                     * 统一重新注入，避免检查命令不兼容时误判。 */
+                    if nm_reload(ctx) { log::info(ctx, "mount", "NoMount 规则已补注入，无挂载"); ok = true; }
+                    else { log::warn(ctx, "mount", "NoMount 规则缺失且注入失败，尝试回退 bind mount"); }
+                }
+                0 => {
+                    if nm_reload(ctx) { log::info(ctx, "mount", "已交给 NoMount 注入，无挂载"); ok = true; }
+                    else { log::warn(ctx, "mount", "NoMount 注入失败，尝试回退 bind mount"); }
+                }
+                _ => log::warn(ctx, "mount", "NoMount 镜像写入失败，退回 bind mount"),
             }
-            0 => {
-                if nm_reload(ctx) { log::info(ctx, "mount", "已交给 NoMount 注入，无挂载"); }
-                else { log::warn(ctx, "mount", "NoMount 注入失败：面板能开就点一次「热加载」，面板卡住就重启手机"); }
-            }
-            _ => log::warn(ctx, "mount", "NoMount 镜像写入失败，退回 bind mount"),
         }
-        if rc != 2 { return; }
+        if ok {
+            if had_fallback { umount_overrides(ctx, false); }
+            let _ = fs::remove_file(ctx.run.join("bind.fallback"));
+            return;
+        }
     }
     if let Some(mm) = mm_active() {
         let rc = nm_mirror(ctx);
@@ -719,6 +868,9 @@ pub fn mount_overrides(ctx: &Ctx, state: &State) {
     }
     let n = list.lines().count();
     let _ = fs::write(&ctx.mounts_file, list);
+    if n > 0 && nm_active().is_some() {
+        let _ = fs::write(ctx.run.join("bind.fallback"), "1\n");
+    }
     log::info(ctx, "mount", &format!("配置覆盖已挂载，累计 {}/{} 条", n, total));
 }
 
@@ -765,9 +917,10 @@ fn bind_state(ctx: &Ctx) -> (usize, usize) {
 }
 
 pub fn bind_alive(ctx: &Ctx) -> bool {
-    /* NoMount / Meta 模式下，内容相等也可能来自镜像，不能据此误报成 bind。
-     * 这两种模式下仍按实际挂载表判断；纯 bind 模式才用内容兜底。 */
-    let (hit, total) = if nm_active().is_some() || mm_active().is_some() {
+    /* NoMount / Meta 正常时，内容相等也可能来自镜像，不能据此误报成 bind。
+     * 但 NoMount 注入失败、已经回退 bind 时，必须用内容验证兜底。 */
+    let fallback = ctx.run.join("bind.fallback").exists();
+    let (hit, total) = if !fallback && (nm_active().is_some() || mm_active().is_some()) {
         bind_mount_state(ctx)
     } else {
         bind_state(ctx)
@@ -779,29 +932,20 @@ pub fn mount_mode(ctx: &Ctx) -> String {
     // 先看真实 bind 挂载：NoMount/Hybrid 镜像失败时可能回退到 bind，
     // 此时不能仍按 nm.list 旧状态显示。
     if bind_alive(ctx) { return "bind".into(); }
+    let active = overrides_state(ctx) == "yes";
     if nm_active().is_some() {
-        return if ctx.nm_list.is_file() && fs::metadata(&ctx.nm_list).map(|m| m.len() > 0).unwrap_or(false) { "nomount".into() } else { "nomount-idle".into() };
+        return if active { "nomount".into() } else { "nomount-idle".into() };
     }
     if mm_active().is_some() {
-        return if ctx.nm_list.is_file() && fs::metadata(&ctx.nm_list).map(|m| m.len() > 0).unwrap_or(false) { "meta".into() } else { "meta-idle".into() };
+        return if active { "meta".into() } else { "meta-idle".into() };
     }
     "none".into()
 }
 
 pub fn overrides_state(ctx: &Ctx) -> String {
     if bind_alive(ctx) { return "yes".into(); }
-    if nm_active().is_some() {
-        if ctx.nm_list.is_file() && fs::metadata(&ctx.nm_list).map(|m| m.len() > 0).unwrap_or(false) && ctx.nm_root.is_dir() {
-            return "yes".into();
-        }
-        return "no".into();
-    }
-    if mm_active().is_some() {
-        if ctx.nm_list.is_file() && fs::metadata(&ctx.nm_list).map(|m| m.len() > 0).unwrap_or(false) && ctx.nm_root.is_dir() {
-            return "yes".into();
-        }
-        return "no".into();
-    }
+    /* NoMount/Meta 的清单存在不代表规则还在。只信实际目标文件内容；
+     * 规则丢失时返回 no/partial，让 mount_watch 重新注入。 */
     let (hit, total) = bind_state(ctx);
     if total > 0 && hit >= total { "yes".into() }
     else if hit > 0 { "partial".into() }
@@ -842,5 +986,63 @@ pub fn mount_watch(ctx: &Ctx, state: &State) {
         log::info(ctx, "mount", &format!("覆盖层已自动补挂（第 {} 次尝试）", nn));
     } else {
         log::warn(ctx, "mount", &format!("覆盖层仍未生效，第 {} 次尝试", nn));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strong_control_raises_gear_and_flips_true() {
+        let src = r#"<root><feature><x flag="true" /></feature><globalPolicy><gear_config tempGear="5" cpu="3" /><gear_config tempGear="8" cpu="5" /></globalPolicy></root>"#;
+        let out = xf_control_strong(src);
+        assert!(out.contains("flag=\"false\""));
+        assert_eq!(out.matches("tempGear=\"99\"").count(), 2);
+        assert!(verify_xml(src, &out));
+    }
+
+    #[test]
+    fn strong_high_temp_sets_switch_and_threshold() {
+        let src = "<filter-conf><isOpen>1</isOpen><HighTemperatureProtectSwitch>true</HighTemperatureProtectSwitch><HighTemperatureProtectThresholdIn>490</HighTemperatureProtectThresholdIn></filter-conf>";
+        let out = xf_high_temp_strong(src);
+        assert!(out.contains("<HighTemperatureProtectSwitch>false</HighTemperatureProtectSwitch>"));
+        assert!(out.contains("<HighTemperatureProtectThresholdIn>570</HighTemperatureProtectThresholdIn>"));
+        assert!(out.contains("<isOpen>0</isOpen>"));
+    }
+
+    #[test]
+    fn strong_devices_range() {
+        let out = xf_devices_strong(r#"{"temp_window":"[150,450]"}"#);
+        assert!(out.contains("[100,500]"));
+    }
+
+    #[test]
+    fn strong_legacy_is_open() {
+        let out = xf_legacy_strong("<root><isOpen>1</isOpen><thermal_battery_temp>30</thermal_battery_temp></root>");
+        assert!(out.contains("<isOpen>0</isOpen>"));
+        assert!(out.contains("<thermal_battery_temp>0</thermal_battery_temp>"));
+    }
+
+    #[test]
+    fn cfg_dirs_dedup_vendor_alias() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("qc_cfg_dirs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let sys = root.join("system/vendor/etc");
+        let vendor = root.join("vendor");
+        let _ = std::fs::create_dir_all(&sys);
+        let _ = symlink(root.join("system/vendor"), &vendor);
+        let old = std::env::var("SD_CFG_DIRS").ok();
+        let dirs = format!("{}:{}", vendor.join("etc").display(), sys.display());
+        unsafe { std::env::set_var("SD_CFG_DIRS", &dirs); }
+        let out = cfg_dirs();
+        match old {
+            Some(v) => unsafe { std::env::set_var("SD_CFG_DIRS", v); },
+            None => unsafe { std::env::remove_var("SD_CFG_DIRS"); },
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(out.len(), 1, "vendor/system-vendor 别名应去重: {:?}", out);
+        assert!(out[0].contains("/system/vendor/etc"), "应优先保留 system/vendor: {:?}", out);
     }
 }

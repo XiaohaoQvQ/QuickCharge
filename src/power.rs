@@ -257,7 +257,8 @@ pub fn chg_current(ctx: &Ctx, bcc: &Bcc) -> Option<i64> {
     if bcc.ok {
         if let Some(ma) = bcc.ma {
             let best = ma * 1000;
-            if (50000..15000000).contains(&best.abs()) { return Some(best); }
+            /* 高电量尾段常见 10~30mA；旧 50mA 门槛会让 UI 直接显示“—”。 */
+            if best.abs() <= 15000000 { return Some(best); }
         }
     }
     let paths = [
@@ -354,6 +355,107 @@ fn median(ctx: &Ctx, raw: i64, code: i64) -> i64 {
     }
 }
 
+const CHGLOG_HEADER: &str = "sec,cap,ma,mv,w,temp,proto,status\n";
+const CHGLOG_KEEP: usize = 3600;
+
+fn trim_chglog(ctx: &Ctx) {
+    let p = ctx.data.join("chglog.csv");
+    /* 先看大小再读文件：原来每 2 秒整读一次（最多 300KB），纯浪费 I/O。 */
+    let Ok(m) = std::fs::metadata(&p) else { return; };
+    if m.len() < 300_000 { return; }
+    let Ok(s) = std::fs::read_to_string(&p) else { return; };
+    let lines: Vec<&str> = s.lines().collect();
+    if lines.len() <= CHGLOG_KEEP + 100 { return; }
+    let mut out = String::from(CHGLOG_HEADER);
+    for l in &lines[lines.len() - CHGLOG_KEEP..] { out.push_str(l); out.push('\n'); }
+    let _ = fs::write(&p, out);
+}
+
+/* 记录本次充电开始的时刻，给 UI 画“从充电开始的秒数”横轴。
+ * 充电期间同时把完整样本写入 data/chglog.csv，WebUI 没开也在记；
+ * 不充电时不写。协商瞬间 battery_status 会短暂变 Not charging，用 5 拍（约 10s）宽限。 */
+pub fn charge_tick(ctx: &Ctx, state: &State) {
+    let st = battery_status(ctx);
+    let f = ctx.run.join("chg.start");
+    let gap = ctx.run.join("chg.gap");
+    if st == "Charging" || st == "Full" {
+        let _ = fs::remove_file(&gap);
+        if charge_start(ctx).is_none() {
+            let _ = fs::write(&f, format!("{}|{}\n", crate::ctx::now_epoch(), crate::ctx::boot_id()));
+            let _ = fs::write(ctx.data.join("chglog.csv"), CHGLOG_HEADER);
+        }
+        if let Some(cs) = charge_secs(ctx) {
+            let bcc = bcc_parse(ctx);
+            let ma = current_ma(ctx, &bcc).unwrap_or(0).abs();
+            let mv = pack_mv(ctx, state).unwrap_or(0);
+            let w = battery_power_w(ctx, state).unwrap_or(0.0);
+            let temp = battery_temp(ctx).unwrap_or(0);
+            let cap = capacity(ctx).unwrap_or(-1);
+            let (proto, _) = crate::features::resolve_proto(ctx);
+            let line = format!("{},{},{},{},{:.1},{},{},{}\n", cs, cap, ma, mv, w, temp, proto, st);
+            if let Ok(mut fh) = std::fs::OpenOptions::new()
+                .create(true).append(true).open(ctx.data.join("chglog.csv"))
+            {
+                use std::io::Write;
+                let _ = fh.write_all(line.as_bytes());
+            }
+            trim_chglog(ctx);
+        }
+    } else {
+        let n = crate::ctx::read1(&gap).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0) + 1;
+        let _ = fs::write(&gap, format!("{}\n", n));
+        if n >= 5 {
+            let _ = fs::remove_file(&f);
+        }
+    }
+}
+
+fn charge_start(ctx: &Ctx) -> Option<i64> {
+    let s = crate::ctx::read1(&ctx.run.join("chg.start"))?;
+    let mut it = s.split('|');
+    let t0 = it.next()?.trim().parse::<i64>().ok()?;
+    let boot = it.next().unwrap_or("").trim();
+    /* 开机号缺失（早期格式）或与本次开机不一致：都属于残留会话，丢弃后重开，
+     * 否则跨开机残留会让横轴秒数变成一个很大的值。 */
+    if boot.is_empty() || boot != crate::ctx::boot_id() { return None; }
+    Some(t0)
+}
+
+pub fn charge_secs(ctx: &Ctx) -> Option<i64> {
+    Some((crate::ctx::now_epoch() - charge_start(ctx)?).max(0))
+}
+
+pub fn hist_json(ctx: &Ctx) -> String {
+    let s = std::fs::read_to_string(ctx.data.join("chglog.csv")).unwrap_or_default();
+    let rows: Vec<&str> = s.lines().skip(1).filter(|l| !l.trim().is_empty()).collect();
+    let n = rows.len();
+    let step = if n > 900 { (n + 899) / 900 } else { 1 };
+    let mut out = String::from("{\"n\":");
+    out.push_str(&n.to_string());
+    out.push_str(",\"rows\":[");
+    let mut first = true;
+    let mut i = 0;
+    while i < n {
+        if i % step != 0 && i != n - 1 { i += 1; continue; }
+        let f: Vec<&str> = rows[i].split(',').collect();
+        if f.len() >= 6 {
+            if !first { out.push(','); }
+            first = false;
+            out.push('[');
+            out.push_str(f[0]); out.push(',');
+            out.push_str(f[2]); out.push(',');
+            out.push_str(f[3]); out.push(',');
+            out.push_str(f[4]); out.push(',');
+            out.push_str(f[5]); out.push(',');
+            out.push_str(f[1]);
+            out.push(']');
+        }
+        i += 1;
+    }
+    out.push_str("]}");
+    out
+}
+
 pub fn power_json(ctx: &Ctx, state: &State) -> String {
     let st = battery_status(ctx);
     let cap = capacity(ctx);
@@ -362,7 +464,7 @@ pub fn power_json(ctx: &Ctx, state: &State) -> String {
     let temp_src = temp_info.map(|(_, s)| s).unwrap_or_default();
     let bcc = bcc_parse(ctx);
     let (mut c, mut mv, cells, cells_src, src);
-    if bcc.ok && bcc.ma.map(|m| m.abs() >= 50).unwrap_or(false) {
+    if bcc.ok {
         src = "bcc";
         let resolved = cells_resolve(ctx, state, bcc.v0, bcc.v1, None);
         cells = resolved.cells;
@@ -410,8 +512,9 @@ pub fn power_json(ctx: &Ctx, state: &State) -> String {
         let med = median(ctx, cc, code);
         ma = Some(med);
         if let Some(mvv) = mv {
-            w = Some((med.abs() as f64) * (mvv as f64) / 1_000_000.0);
-            wr = Some((raw_c.abs() as f64) * (mvv as f64) / 1_000_000.0);
+            /* 充电为正、放电/未充电为负，UI 直接显示带符号瓦数。 */
+            w = Some((med as f64) * (mvv as f64) / 1_000_000.0);
+            wr = Some((raw_c as f64) * (mvv as f64) / 1_000_000.0);
         }
     }
     let (plat, _) = platform(ctx);
@@ -420,9 +523,9 @@ pub fn power_json(ctx: &Ctx, state: &State) -> String {
     let wrstr = wr.map(|v| format!("{:.2}", v)).unwrap_or_else(|| "null".into());
     let st_clean = st.replace('"', "").replace('\\', "");
     format!(
-        "{{\"ma\":{},\"mv\":{},\"w\":{},\"wr\":{},\"status\":\"{}\",\"cap\":{},\"temp\":{},\"temp_src\":\"{}\",\"cells\":{},\"cells_src\":\"{}\",\"src\":\"{}\",\"plat\":\"{}\"}}\n",
+        "{{\"ma\":{},\"mv\":{},\"w\":{},\"wr\":{},\"status\":\"{}\",\"cap\":{},\"temp\":{},\"temp_src\":\"{}\",\"cells\":{},\"cells_src\":\"{}\",\"src\":\"{}\",\"plat\":\"{}\",\"chg_s\":{}}}\n",
         json_num(ma), json_num(mv), wstr, wrstr, st_clean, json_num(cap), json_num(temp),
-        temp_src.replace('"', "").replace('\\', ""), cells, cells_src, src, plat
+        temp_src.replace('"', "").replace('\\', ""), cells, cells_src, src, plat, json_num(charge_secs(ctx))
     )
 }
 
@@ -436,7 +539,7 @@ pub fn current_ma(ctx: &Ctx, bcc: &Bcc) -> Option<i64> {
 
 pub fn pack_mv(ctx: &Ctx, state: &State) -> Option<i64> {
     let bcc = bcc_parse(ctx);
-    if bcc.ok && bcc.ma.map(|m| m.abs() >= 50).unwrap_or(false) {
+    if bcc.ok {
         let c = cells_resolve(ctx, state, bcc.v0, bcc.v1, None);
         let mv = if c.cells == 2 {
             if (2500..=5000).contains(&bcc.v1) { bcc.v0 + bcc.v1 } else { bcc.v0 * 2 }
@@ -495,4 +598,84 @@ pub fn input_current_ua(ctx: &Ctx) -> Option<i64> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hist_json_parses_rows() {
+        let _env = crate::ctx::TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("qc_hist_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(&root);
+        let old = std::env::var("SD_DATA").ok();
+        unsafe { std::env::set_var("SD_DATA", &root); }
+        let _ = std::fs::write(root.join("chglog.csv"),
+            "sec,cap,ma,mv,w,temp,proto,status\n10,50,3000,8300,24.9,31,pps,Charging\n12,50,3100,8310,25.7,31,pps,Charging\n");
+        let ctx = Ctx::new();
+        let out = hist_json(&ctx);
+        match old {
+            Some(v) => unsafe { std::env::set_var("SD_DATA", v); },
+            None => unsafe { std::env::remove_var("SD_DATA"); },
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(out.contains("\"n\":2"), "{}", out);
+        assert!(out.contains("[10,3000,8300,24.9,31,50]"), "{}", out);
+        assert!(out.contains("[12,3100,8310,25.7,31,50]"), "{}", out);
+    }
+
+    #[test]
+    fn charge_start_rejects_other_boot() {
+        let _env = crate::ctx::TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("qc_chgstart_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(root.join("run"));
+        let old = std::env::var("SD_DATA").ok();
+        unsafe { std::env::set_var("SD_DATA", &root); }
+        let ctx = Ctx::new();
+        let _ = std::fs::create_dir_all(&ctx.run);
+        let _ = std::fs::write(ctx.run.join("chg.start"), "1700000000|not-this-boot\n");
+        let bad = charge_start(&ctx);
+        let _ = std::fs::write(ctx.run.join("chg.start"), "1700000000\n");
+        let legacy = charge_start(&ctx);
+        let _ = std::fs::write(ctx.run.join("chg.start"),
+            format!("1700000000|{}\n", crate::ctx::boot_id()));
+        let good = charge_start(&ctx);
+        match old {
+            Some(v) => unsafe { std::env::set_var("SD_DATA", v); },
+            None => unsafe { std::env::remove_var("SD_DATA"); },
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(bad.is_none(), "开机号不符应作废");
+        assert!(legacy.is_none(), "缺少开机号的旧格式应作废");
+        assert_eq!(good, Some(1700000000), "当前开机的会话应保留");
+    }
+
+    #[test]
+    fn hist_json_downsamples_large_log() {
+        let _env = crate::ctx::TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = std::env::temp_dir().join(format!("qc_hist_ds_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(&root);
+        let old = std::env::var("SD_DATA").ok();
+        unsafe { std::env::set_var("SD_DATA", &root); }
+        let mut s = String::from("sec,cap,ma,mv,w,temp,proto,status\n");
+        for i in 1..=3000 {
+            s.push_str(&format!("{i},50,3000,8300,24.9,31,pps,Charging\n"));
+        }
+        let _ = std::fs::write(root.join("chglog.csv"), &s);
+        let ctx = Ctx::new();
+        let out = hist_json(&ctx);
+        match old {
+            Some(v) => unsafe { std::env::set_var("SD_DATA", v); },
+            None => unsafe { std::env::remove_var("SD_DATA"); },
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(out.contains("\"n\":3000"), "{}", &out[..80.min(out.len())]);
+        let points = out.matches('[').count();
+        assert!(points <= 902, "应降采样到 900 点内，实际 {}", points);
+        assert!(out.contains("[3000,3000,8300,24.9,31,50]"), "最后一点应保留");
+    }
 }

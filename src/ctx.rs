@@ -353,3 +353,8 @@ pub fn cmd_out(program: &str, args: &[&str]) -> Option<Output> {
     let owned: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     run_timeout(&p, &owned, 8)
 }
+
+
+/* 单元测试会改 SD_* 环境变量，所有涉及 Ctx 的测试共用这把锁串行执行。 */
+#[cfg(test)]
+pub static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

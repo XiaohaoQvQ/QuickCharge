@@ -34,6 +34,15 @@ fn boot_count(ctx: &Ctx) -> i64 {
     read_int(&ctx.data.join("boot.count")).unwrap_or(0)
 }
 
+/* 手动重挂/重建/切换配置属于明确恢复动作，必须同时退出安全模式；
+ * 否则本次能挂上，但 phase.pfs 仍是 step=safe-mode，下次开机继续跳过。 */
+fn clear_safe_mode(ctx: &Ctx) {
+    let had = ctx.data.join("phase.pfs").exists() || boot_count(ctx) > 3;
+    let _ = fs::write(ctx.data.join("boot.count"), "0\n");
+    let _ = fs::remove_file(ctx.data.join("phase.pfs"));
+    if had { log::info(ctx, "cmd", "已退出安全模式（手动恢复）"); }
+}
+
 fn scr_state(ctx: &Ctx, state: &State) -> String {
     if state.get_or("temp_mode", "static") == "off" { return "disabled".into(); }
     if ctx.run.join("scr.fail").exists() { return "none".into(); }
@@ -121,6 +130,7 @@ pub fn json(ctx: &Ctx) -> String {
     let uf_auto = st.get_int_clamped("ufcs_auto", 1, 0, 1);
     let uf_t = st.get_int_clamped("ufcs_t", 0, 0, 100);
     let uf_mv = st.get_int_clamped("ufcs_mv", 4400, 4000, 4600);
+    let uf_pmax = st.get_int_clamped("ufcs_pmax", 75, 0, 110);
     let tick = st.get_int_clamped("tick", 15, 5, 300);
     let (zone, real, src, why, _emul) = thermal::read_real(ctx, &zones);
     let (mut real_age, mut real_src) = (-1i64, src.clone());
@@ -154,13 +164,13 @@ pub fn json(ctx: &Ctx) -> String {
     // 原版 json 每次被 WebUI 拉取都会顺手刷新模块描述，避免 KSU 列表停留在旧计数
     sync_desc(ctx, &st);
     format!(
-        "{{\"version\":\"{}\",\"version_code\":{},\"mode\":\"{}\",\"shell_temp\":{},\"shell_set\":{},\"target\":{},\"core\":\"{}\",\"noncore\":\"{}\",\"level\":\"{}\",\"sentinel\":\"{}\",\"real\":{},\"real_src\":\"{}\",\"real_age\":{},\"real_why\":\"{}\",\"emul_ok\":{},\"screen\":{},\"screen_mode\":\"{}\",\"screen_base\":{},\"batt_spoof\":\"{}\",\"batt_real\":{},\"batt_stop\":{},\"batt_stop_chg\":{},\"unlock\":{},\"upd_check\":{},\"ovp\":{},\"ovp_mv\":{},\"boost\":{},\"boost_ma\":{},\"cool\":{},\"pscale\":{},\"cells\":\"{}\",\"ov_off\":{},\"proto\":\"{}\",\"uf\":\"{}\",\"uf_auto\":{},\"uf_ma\":{},\"uf_mv\":{},\"uf_t\":{},\"uf_tgt\":{},\"uf_force\":{},\"uf_max\":{},\"log_level\":{},\"tick\":{},\"mounted\":{},\"daemon\":{},\"daemon_age\":{},\"boot_count\":{},\"safety\":{},\"zones\":{},\"hz\":\"{}\",\"hz_now\":{},\"hz_hard\":{},\"hz_state\":\"{}\",\"hz_list\":\"{}\",\"charging\":{},\"mount_mode\":\"{}\",\"mm_name\":\"{}\",\"nm_files\":{},\"module_state\":\"{}\",\"module_why\":\"{}\"}}\n",
+        "{{\"version\":\"{}\",\"version_code\":{},\"mode\":\"{}\",\"shell_temp\":{},\"shell_set\":{},\"target\":{},\"core\":\"{}\",\"noncore\":\"{}\",\"level\":\"{}\",\"sentinel\":\"{}\",\"real\":{},\"real_src\":\"{}\",\"real_age\":{},\"real_why\":\"{}\",\"emul_ok\":{},\"screen\":{},\"screen_mode\":\"{}\",\"screen_base\":{},\"batt_spoof\":\"{}\",\"batt_real\":{},\"batt_stop\":{},\"batt_stop_chg\":{},\"upd_check\":{},\"ovp\":{},\"ovp_mv\":{},\"boost\":{},\"boost_ma\":{},\"cool\":{},\"pscale\":{},\"cells\":\"{}\",\"ov_off\":{},\"proto\":\"{}\",\"uf\":\"{}\",\"uf_auto\":{},\"uf_ma\":{},\"uf_mv\":{},\"uf_t\":{},\"uf_tgt\":{},\"uf_force\":{},\"uf_max\":{},\"uf_pmax\":{},\"log_level\":{},\"tick\":{},\"mounted\":{},\"daemon\":{},\"daemon_age\":{},\"boot_count\":{},\"safety\":{},\"zones\":{},\"hz\":\"{}\",\"hz_now\":{},\"hz_hard\":{},\"hz_state\":\"{}\",\"hz_list\":\"{}\",\"charging\":{},\"mount_mode\":\"{}\",\"mm_name\":\"{}\",\"nm_files\":{},\"module_state\":\"{}\",\"module_why\":\"{}\"}}\n",
         jesc(&ver), vc, jesc(&mode), shell_temp, shell_temp, target,
         jesc(&core), jesc(&noncore), log_level, jesc(&zone), real_s, jesc(&real_src), real_age, jesc(&why), emul_ok,
         screen, jesc(&screen_mode), screen_base, jesc(&st.get_or("batt_spoof", "30")), batt_real, batt_stop, batt_stop_chg,
-        st.get_or("chg_unlock", "0") == "1", if upd { 1 } else { 0 }, ovp_guard, ovp_mv, boost, boost_ma, cool_unlock, pscale,
+        if upd { 1 } else { 0 }, ovp_guard, ovp_mv, boost, boost_ma, cool_unlock, pscale,
         jesc(&st.get_or("cells_mode", "auto")), overrides_off, jesc(&proto), if ctx.run.join("ufcs.lease").exists() { "on" } else { "off" },
-        uf_auto, ufma, ufmv, uf_t, uf_mv, st.get_int_clamped("ufcs_force",0,0,1), st.get_int_clamped("ufcs_max",6000,3000,12000), log_level, tick, mounted, dm, uptime_hb, bc, safety, zones.len(),
+        uf_auto, ufma, ufmv, uf_t, uf_mv, st.get_int_clamped("ufcs_force",1,0,1), st.get_int_clamped("ufcs_max",12000,3000,12000), uf_pmax, log_level, tick, mounted, dm, uptime_hb, bc, safety, zones.len(),
         jesc(&hz), hzn, hzh, jesc(&hzs), jesc(&hz_list(ctx)), chg, jesc(&cfg::mount_mode(ctx)), jesc(&mmn), nmn, jesc(&ms), jesc(&mw)
     )
 }
@@ -195,7 +205,7 @@ fn status(ctx: &Ctx) -> String {
 }
 
 pub fn help() -> String {
-    "Quick Charge (QC) 控制入口。\n\n  无参数     打印状态\n  带子命令   供元模块 / 脚本 / WebUI 调用\n\n子命令：\n  help                         显示这段帮助\n  status                       当前状态\n  json                         机器可读状态（JSON，供 WebUI 使用）\n  probe                        温度读取自检\n  zones                        温区判定全表\n  check                        适配检查\n  diag [秒] [间隔]             现场诊断采样\n  temp <off|static|charge> [℃] 温度模式（默认 charge 30℃）\n  shell <℃|off>                等同 temp static\n  core <off|20-100>            CPU/GPU/DDR 固定伪装\n  noncore <off|20-100>         其它温区固定伪装\n  batt <off|20-45>             电池 NTC 伪装（默认 30℃）\n  batt stop <0|36-50>          真实电池到线撤销伪装\n  batt stop chg <0|36-50>      纯充电时的撤销线\n  base <20-33>                 伪装温度（只改数值）\n  restart                      重启守护进程\n  hz <60-185|off> [soft|hard]  设置刷新率\n  hzguard <on|off>             开关强制锁定\n  update <on|off>              模块更新检查\n  ufcs <on|off>                UFCS / PPS 自动提流\n  ufcs mv <4000-4600>          目标电池电压 mV\n  ufcs t <0|36-100>            提流熔断温度\n  ufcs force <on|off>          系统已接管时也强制接管提流（默认关）\n  ufcs max <3000-12000>        UFCS 最大电流（默认 6000mA）\n  ovp <on|off|4300-4650>       电压红线\n  boost <on|off|2500-12000>    功率助推\n  power                        电流/电压/功率 JSON\n  pscale <50-200>              功率系数\n  cells <auto|1|2>             电芯数\n  unlock <on|off>              取消充电阶梯限流\n  cool <on|off>                亮屏降流解锁\n  pkbunlock <on|off>           PKB110 兼容锁：默认开（允许 cool_down 解锁）\n  tiers                        充电阶梯诊断\n  level <on|off>               诊断日志开关\n  logs [e|w|i|d|boot|daemon|N] 查看日志\n  report [save]                预览报告 / 保存到 Download/QuickCharge\n  mount | umount               手动挂载/卸载配置覆盖层\n  overrides <on|off>           配置改写总开关\n  rebuild                      重新生成并挂载\n  reboot-safe                  退出安全模式并重挂\n  reset                        恢复初始状态\n  menu                         交互菜单（终端）\n".into()
+    "Quick Charge (QC) 控制入口。\n\n  无参数     打印状态\n  带子命令   供元模块 / 脚本 / WebUI 调用\n\n子命令：\n  help                         显示这段帮助\n  status                       当前状态\n  json                         机器可读状态（JSON，供 WebUI 使用）\n  probe                        温度读取自检\n  zones                        温区判定全表\n  check                        适配检查\n  diag [秒] [间隔]             现场诊断采样\n  temp <off|static|charge> [℃] 温度模式（默认 charge 30℃）\n  shell <℃|off>                等同 temp static\n  core <off|20-100>            CPU/GPU/DDR 固定伪装\n  noncore <off|20-100>         其它温区固定伪装\n  batt <off|20-45>             电池 NTC 伪装（默认 30℃）\n  batt stop <0|36-50>          真实电池到线撤销伪装\n  batt stop chg <0|36-50>      纯充电时的撤销线\n  base <20-33>                 伪装温度（只改数值）\n  restart                      重启守护进程\n  hz <60-185|off> [soft|hard]  设置刷新率\n  hzguard <on|off>             开关强制锁定\n  update <on|off>              模块更新检查\n  ufcs <on|off>                UFCS / PPS 自动提流\n  ufcs mv <4000-4600>          目标电池电压 mV\n  ufcs t <0|36-100>            提流熔断温度\n  ufcs force <on|off>          系统已接管时也强制接管提流（默认开）\n  ufcs max <3000-12000>        UFCS 最大电流（默认 12000mA）\n  ufcs pmax <0-110>            UFCS 功率上限 W（默认 75；0 关闭）\n  ovp <on|off|4300-4650>       电压红线\n  boost <on|off|2500-12000>    功率助推\n  power [hist]                 电流/电压/功率 JSON（hist 取充电历史）\n  pscale <50-200>              功率系数\n  cells <auto|1|2>             电芯数\n  cool <on|off>                亮屏降流解锁\n  pkbunlock <on|off>           PKB110 兼容锁：默认开（允许 cool_down 解锁）\n  tiers                        充电阶梯诊断\n  level <on|off>               诊断日志开关\n  logs [e|w|i|d|boot|daemon|N] 查看日志\n  report [save]                预览报告 / 保存到 Download/QuickCharge\n  mount | umount               手动挂载/卸载配置覆盖层\n  overrides <on|off>           配置改写总开关\n  rebuild                      重新生成并挂载\n  reboot-safe                  退出安全模式并重挂\n  reset                        恢复初始状态\n  menu                         交互菜单（终端）\n".into()
 }
 
 fn spawn_daemon(ctx: &Ctx) -> bool {
@@ -321,7 +331,7 @@ fn set_hz_command(ctx: &Ctx, st: &mut State, args: &[String]) -> i32 {
 }
 
 fn set_ufcs(ctx: &Ctx, st: &mut State, args: &[String]) -> i32 {
-    let Some(a) = args.first() else { println!("用法: ufcs <on|off|mv N|t N|force on/off|max N>"); return 1; };
+    let Some(a) = args.first() else { println!("用法: ufcs <on|off|mv N|t N|force on/off|max N|pmax N>"); return 1; };
     match a.as_str() {
         "on" | "off" => {
             st.set(ctx, "ufcs_auto", if a == "on" { "1" } else { "0" });
@@ -337,7 +347,7 @@ fn set_ufcs(ctx: &Ctx, st: &mut State, args: &[String]) -> i32 {
             let v = args.get(1).and_then(|x| x.parse::<i64>().ok()).unwrap_or(-1);
             if !(4000..=4600).contains(&v) { println!("4000-4600 mV"); return 1; }
             st.set(ctx, "ufcs_mv", &v.to_string());
-            if st.get_or("ufcs_force", "0") == "1" {
+            if st.get_or("ufcs_force", "1") == "1" {
                 let _ = fs::remove_file(ctx.run.join("ufcs.hold"));
                 let _ = fs::remove_file(ctx.run.join("ufcs.soft"));
                 let _ = fs::remove_file(ctx.run.join("ufcs.cool"));
@@ -373,7 +383,13 @@ fn set_ufcs(ctx: &Ctx, st: &mut State, args: &[String]) -> i32 {
             if !(3000..=12000).contains(&v) { println!("3000-12000 mA"); return 1; }
             st.set(ctx, "ufcs_max", &v.to_string()); println!("UFCS 最大电流 -> {}mA", v);
         }
-        _ => { println!("用法: ufcs <on|off|mv N|t N|force on/off|max N>"); return 1; }
+        "pmax" => {
+            let v = args.get(1).and_then(|x| x.parse::<i64>().ok()).unwrap_or(-1);
+            if !(0..=110).contains(&v) { println!("0-110 W（0 关闭）"); return 1; }
+            st.set(ctx, "ufcs_pmax", &v.to_string());
+            println!("UFCS 功率上限 -> {}", if v == 0 { "关闭".to_string() } else { format!("{}W", v) });
+        }
+        _ => { println!("用法: ufcs <on|off|mv N|t N|force on/off|max N|pmax N>"); return 1; }
     }
     0
 }
@@ -430,6 +446,7 @@ fn update_toggle(ctx: &Ctx, on: bool) -> i32 {
 }
 
 fn reset(ctx: &Ctx, st: &mut State) -> i32 {
+    clear_safe_mode(ctx);
     if let Some(pid) = daemon_pid(ctx) {
         let _ = Command::new(sysbin("kill")).args(["-TERM", &pid.to_string()]).output();
         for _ in 0..20 { if !Path::new(&format!("/proc/{}", pid)).exists() { break; } std::thread::sleep(std::time::Duration::from_millis(100)); }
@@ -441,6 +458,7 @@ fn reset(ctx: &Ctx, st: &mut State) -> i32 {
     thermal::batt_off(ctx, &zones);
     thermal::clear_all(ctx, &zones);
     thermal::shell_apply(ctx, &zones, 0);
+    features::horae_start(ctx);
     cfg::umount_overrides(ctx, true);
     let _ = fs::remove_dir_all(&ctx.overrides);
     let _ = fs::remove_dir_all(&ctx.nm_root);
@@ -449,6 +467,8 @@ fn reset(ctx: &Ctx, st: &mut State) -> i32 {
     let _ = fs::write(ctx.data.join("boot.count"), "0\n");
     let _ = fs::remove_file(&ctx.state_file);
     let _ = fs::remove_file(ctx.run.join("ovp.hold"));
+    let _ = fs::remove_file(ctx.run.join("sensor"));
+    let _ = fs::remove_file(ctx.run.join("bind.fallback"));
     for ent in fs::read_dir(&ctx.run).into_iter().flatten().flatten() {
         let n = ent.file_name().to_string_lossy().to_string();
         if n.starts_with("spoof.applied.") || n.starts_with("ps_") || n.ends_with(".temp") { let _ = fs::remove_file(ent.path()); }
@@ -483,13 +503,16 @@ pub fn sync_desc(ctx: &Ctx, st: &State) -> bool {
     let nm_n = if (cfg::nm_active().is_some() || cfg::mm_active().is_some()) && ctx.nm_list.is_file() {
         read_lines(&ctx.nm_list).into_iter().filter(|x| !x.trim().is_empty()).count()
     } else { 0 };
-    // 真实 bind 挂载优先；否则 NoMount 非空清单；最后才回退 mounts.list
-    let n = if cfg::bind_alive(ctx) {
+    // 只信实际生效的内容：bind/NoMount 规则丢了就不能继续显示“配置 N 项”。
+    let active = cfg::overrides_state(ctx) == "yes";
+    let n = if active && cfg::bind_alive(ctx) {
         mounts_n
-    } else if nm_n > 0 {
+    } else if active && nm_n > 0 {
         nm_n
-    } else {
+    } else if active {
         mounts_n
+    } else {
+        0
     };
     if n > 0 {
         t.push_str(&format!(" · 配置 {} 项", n));
@@ -538,7 +561,14 @@ pub fn run_action(ctx: &Ctx, args: &[String]) -> i32 {
         "help" | "--help" | "-h" => { println!("{}", help()); 0 }
         "status" => { println!("{}", status(ctx)); 0 }
         "json" => { print!("{}", json(ctx)); 0 }
-        "power" => { print!("{}", power::power_json(ctx, &st)); 0 }
+        "power" => {
+            if rest.first().map(|x| x.as_str()) == Some("hist") {
+                print!("{}", power::hist_json(ctx));
+            } else {
+                print!("{}", power::power_json(ctx, &st));
+            }
+            0
+        }
         "ver" | "version" => { let (v, c, _) = modprop(ctx); println!("Quick Charge v{}（{}）", v, c); 0 }
         "logs" => { println!("{}", diag::logs(ctx, rest.first().map(|x| x.as_str()))); 0 }
         "txt" => {
@@ -675,14 +705,6 @@ pub fn run_action(ctx: &Ctx, args: &[String]) -> i32 {
             if !["auto", "1", "2"].contains(&v) { println!("用法: cells <auto|1|2>"); return 1; }
             st.set(ctx, "cells_mode", v); println!("电芯数 -> {}", v); sync_desc(ctx, &st); 0
         }
-        "unlock" => {
-            match rest.first().map(|x| x.as_str()) {
-                Some("on") => { st.set(ctx, "chg_unlock", "1"); println!("阶梯解锁 -> 开"); }
-                Some("off") => { st.set(ctx, "chg_unlock", "0"); features::unlock_restore(ctx); println!("阶梯解锁 -> 关"); }
-                _ => { println!("用法: unlock <on|off>"); return 1; }
-            }
-            sync_desc(ctx, &st); 0
-        }
         "cool" => {
             match rest.first().map(|x| x.as_str()) {
                 Some("on") => { st.set(ctx, "cool_unlock", "1"); println!("降流解锁 -> 开"); }
@@ -707,17 +729,18 @@ pub fn run_action(ctx: &Ctx, args: &[String]) -> i32 {
             }
             0
         }
-        "mount" => { cfg::build_overrides(ctx, &st); cfg::mount_overrides(ctx, &st); sync_desc(ctx, &st); println!("已执行覆盖层挂载"); 0 }
-        "umount" => { cfg::umount_overrides(ctx, false); sync_desc(ctx, &st); println!("已卸载配置覆盖层"); 0 }
+        "mount" => { clear_safe_mode(ctx); cfg::build_overrides(ctx, &st); cfg::mount_overrides(ctx, &st); sync_desc(ctx, &st); println!("已执行覆盖层挂载"); 0 }
+        "umount" => { cfg::umount_overrides(ctx, true); sync_desc(ctx, &st); println!("已卸载配置覆盖层"); 0 }
         "overrides" => {
             match rest.first().map(|x| x.as_str()) {
-                Some("on") => { st.set(ctx, "overrides_off", "0"); st.set(ctx, "overrides_manual", "1"); cfg::build_overrides(ctx, &st); cfg::mount_overrides(ctx, &st); println!("配置改写 -> 开"); }
-                Some("off") => { st.set(ctx, "overrides_off", "1"); st.set(ctx, "overrides_manual", "1"); cfg::umount_overrides(ctx, false); println!("配置改写 -> 关（只卸覆盖层，温度伪装照常）"); }
+                Some("on") => { st.set(ctx, "overrides_off", "0"); st.set(ctx, "overrides_manual", "1"); clear_safe_mode(ctx); cfg::build_overrides(ctx, &st); cfg::mount_overrides(ctx, &st); features::horae_stop(ctx); println!("配置改写 -> 开"); }
+                Some("off") => { st.set(ctx, "overrides_off", "1"); st.set(ctx, "overrides_manual", "1"); cfg::umount_overrides(ctx, true); features::horae_start(ctx); println!("配置改写 -> 关"); }
                 _ => { println!("用法: overrides <on|off>"); return 1; }
             }
             sync_desc(ctx, &st); 0
         }
         "rebuild" => {
+            clear_safe_mode(ctx);
             cfg::umount_overrides(ctx, false);
             let _ = fs::remove_file(&ctx.built);
             let _ = fs::remove_dir_all(&ctx.overrides);
@@ -726,8 +749,7 @@ pub fn run_action(ctx: &Ctx, args: &[String]) -> i32 {
             println!("覆盖层已重建"); sync_desc(ctx, &st); 0
         }
         "reboot-safe" => {
-            let _ = fs::write(ctx.data.join("boot.count"), "0\n");
-            let _ = fs::remove_file(ctx.data.join("phase.pfs"));
+            clear_safe_mode(ctx);
             cfg::build_overrides(ctx, &st);
             cfg::mount_overrides(ctx, &st);
             sync_desc(ctx, &st);

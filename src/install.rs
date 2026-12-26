@@ -28,12 +28,31 @@ pub fn install(ctx: &Ctx) {
     let _ = fs::create_dir_all(&ctx.data);
     let _ = fs::create_dir_all(&ctx.run);
     let _ = fs::write(ctx.data.join("moddir"), format!("{}\n", ctx.moddir.display()));
+    /* 更新模块时旧守护仍在使用旧二进制；先停掉它，避免安装后继续跑旧逻辑。 */
+    if let Some(pid) = crate::diag::daemon_pid(ctx) {
+        let _ = Command::new(crate::ctx::sysbin("kill")).args(["-TERM", &pid.to_string()]).output();
+        for _ in 0..20 {
+            if !Path::new(&format!("/proc/{}", pid)).exists() { break; }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    let _ = fs::remove_dir_all(ctx.run.join("daemon.lock"));
+    let _ = fs::remove_file(ctx.run.join("daemon.pid"));
+    /* 卸掉旧覆盖层，直到重启后再应用新版本。旧守护留下的温控/充电节点
+     * 也要恢复；否则安装后到重启前会残留伪装温度或限流解除状态。 */
+    cfg::umount_overrides(ctx, true);
+
     let existed = ctx.state_file.exists();
     let mut st = State::load(ctx);
     if !existed {
         st.save(ctx);
         log::info(ctx, "install", "首次安装：写入默认配置");
     }
+    let zones = thermal::scan_zones(ctx);
+    let mut rt = Rt::new(ctx);
+    features::reset_charge(ctx, &mut st, &mut rt);
+    thermal::clear_all(ctx, &zones);
+    features::horae_start(ctx);
     // 确认 module.prop 保留二进制通道
     let mp = ctx.moddir.join("module.prop");
     if let Ok(s) = fs::read_to_string(&mp) {
@@ -65,6 +84,7 @@ pub fn install(ctx: &Ctx) {
     }
     let _ = fs::write(ctx.data.join("need_reboot"), "");
     let _ = fs::write(ctx.data.join("boot.count"), "0\n");
+    let _ = fs::remove_file(ctx.data.join("phase.pfs"));
     action::sync_desc(ctx, &st);
     const QQ_URL: &str = "https://qun.qq.com/universal-share/share?ac=1&authKey=sxretTuuUbT6DSq6WUsRcAhqpzEtEmLdUgjcJW5EFkih769NPI7mFOtBWBsiLb56&busi_data=eyJncm91cENvZGUiOiIxMDAzNDgxNjYwIiwidG9rZW4iOiJnaGZRMVVNSCtOZFNyWUV4cEk2bU9Jd05neVpwUmVkOTIxV3VpcVRwS2Iram1rNC81TmtnNUJ3MjRxYm9JcGJEIiwidWluIjoiMjExMTgzNTIyMCJ9&data=Gr9CwynFwy41T0Lgv3epv7_E3bgXVe1lKsqwWOnF338a3I7veanebrcFNu2aJI8_5AZAHr7NXTdhgkf2iFtq-g&svctype=4&tempid=h5_group_info";
     println!("- 反馈  QQ 群（浏览器自动打开）");
@@ -92,6 +112,7 @@ pub fn uninstall(ctx: &Ctx) {
     }
     let _ = fs::remove_dir_all(ctx.run.join("daemon.lock"));
     let _ = fs::remove_file(ctx.run.join("daemon.pid"));
+    features::horae_start(ctx);
     let mut st = State::load(ctx);
     if ctx.state_file.exists() {
         features::hz_restore(ctx, &mut st);
@@ -124,7 +145,6 @@ pub fn uninstall(ctx: &Ctx) {
     thermal::clear_all(ctx, &zones);
     // 恢复充电节点
     let _ = fs::remove_file(ctx.run.join("cool.orig"));
-    features::unlock_restore(ctx);
     if let Ok(s) = fs::read_to_string(ctx.run.join("boost.orig")) {
         for line in s.lines() {
             if let Some((p, v)) = line.split_once('|') {

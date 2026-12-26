@@ -3,6 +3,7 @@ use crate::log;
 use crate::power::{batt_temp_norm, battery_temp, temp_norm_zone};
 use crate::state::State;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::path::{Path, PathBuf};
@@ -323,6 +324,7 @@ pub fn clear_all(ctx: &Ctx, zones: &[Zone]) {
         let t = z.path.join("temp");
         unmount_ours(ctx, &t);
     }
+    let _ = shell_apply(ctx, zones, 0);
     for ent in fs::read_dir(&ctx.run).into_iter().flatten().flatten() {
         let n = ent.file_name().to_string_lossy().to_string();
         if n.ends_with(".temp") || n.ends_with(".real") || n.starts_with("spoof.") || n == "uevent.battery.orig"
@@ -808,59 +810,31 @@ pub fn batt_off(ctx: &Ctx, zones: &[Zone]) -> bool {
 pub struct ShellState { pub ok: bool, pub why: String, pub fmt: String, pub max: String }
 
 fn shell_fmt(ctx: &Ctx) -> String {
-    let f = ctx.run.join("shell.fmt");
-    if let Some(v) = read1(&f) {
-        if ["idx", "name", "plain", "none"].contains(&v.as_str()) { return v; }
+    /* OPlus 的 /proc/shell-temp 协议固定是 10 行 "idx milliC"；
+     * 初始内容可能只是单个数字，不能据此把它当 plain 格式。原版 AAaTempSpoof
+     * 也总是逐行写入 0..9，并先执行 dumpsys horae testmode。 */
+    let _ = fs::write(ctx.run.join("shell.fmt"), "idx\n");
+    "idx".into()
+}
+
+fn shell_write_proc(ctx: &Ctx, ms: i64) -> bool {
+    if !ctx.shell_temp.exists() { return false; }
+    let _ = run_cmd(&sysbin("dumpsys"), &["horae", "testmode"]);
+    let Ok(mut f) = fs::OpenOptions::new().write(true).open(&ctx.shell_temp) else { return false; };
+    for i in 0..10 {
+        if f.write_all(format!("{} {}\n", i, ms).as_bytes()).is_err() { return false; }
     }
-    let first = fs::read_to_string(&ctx.shell_temp).ok().and_then(|s| s.lines().next().map(|x| x.to_string())).unwrap_or_default();
-    let fmt = if first.is_empty() { "none" }
-        else if first.contains(':') { "name" }
-        else if first.split_whitespace().count() >= 2 && first.chars().any(|c| c.is_ascii_digit()) { "idx" }
-        else if first.chars().any(|c| c.is_ascii_digit()) { "plain" }
-        else { "none" };
-    let _ = fs::write(&f, format!("{}\n", fmt));
-    fmt.into()
+    true
 }
 
-fn shell_write_proc(ctx: &Ctx, ms: i64, fmt: &str) -> bool {
+fn shell_clear_proc(ctx: &Ctx) -> bool {
     if !ctx.shell_temp.exists() { return false; }
-    let s = match fmt {
-        "name" => {
-            let mut s = String::new();
-            for n in ["shell_front", "shell_frame", "shell_back"] { s.push_str(&format!("{}:{}\n", n, ms)); }
-            s
-        }
-        "plain" => format!("{}\n", ms),
-        _ => {
-            let mut s = String::new();
-            for i in 0..10 { s.push_str(&format!("{} {}\n", i, ms)); }
-            s
-        }
-    };
-    fs::write(&ctx.shell_temp, s).is_ok()
-}
-
-fn shell_clear_proc(ctx: &Ctx, fmt: &str) -> bool {
-    if !ctx.shell_temp.exists() { return false; }
-    let s = match fmt {
-        "name" => {
-            let cur = fs::read_to_string(&ctx.shell_temp).unwrap_or_default();
-            let mut out = String::new();
-            for line in cur.lines() {
-                let n = line.split(':').next().unwrap_or(line);
-                out.push_str(&format!("{}:0\n", n));
-            }
-            if out.is_empty() { out = "0\n".into(); }
-            out
-        }
-        "plain" => "0\n".into(),
-        _ => {
-            let mut out = String::new();
-            for i in 0..10 { out.push_str(&format!("{} 0\n", i)); }
-            out
-        }
-    };
-    fs::write(&ctx.shell_temp, s).is_ok()
+    let _ = run_cmd(&sysbin("dumpsys"), &["horae", "testmode"]);
+    let Ok(mut f) = fs::OpenOptions::new().write(true).open(&ctx.shell_temp) else { return false; };
+    for i in 0..10 {
+        if f.write_all(format!("{} 0\n", i).as_bytes()).is_err() { return false; }
+    }
+    true
 }
 
 pub fn shell_apply(ctx: &Ctx, zones: &[Zone], celsius: i64) -> ShellState {
@@ -873,7 +847,7 @@ pub fn shell_apply(ctx: &Ctx, zones: &[Zone], celsius: i64) -> ShellState {
             let p = z.path.join("emul_temp");
             if p.exists() { let _ = write1(&p, "0"); }
         }
-        if ctx.shell_temp.exists() { shell_clear_proc(ctx, &fmt); }
+        if ctx.shell_temp.exists() { shell_clear_proc(ctx); }
         st.ok = true; st.why = "off".into();
         let _ = fs::write(ctx.run.join("shell.state"), format!("ok=1 why=off fmt={} up={} max=-\n", fmt, uptime_secs()));
         return st;
@@ -884,7 +858,7 @@ pub fn shell_apply(ctx: &Ctx, zones: &[Zone], celsius: i64) -> ShellState {
         let p = z.path.join("emul_temp");
         if p.exists() && write1(&p, &ms.to_string()) { any = true; }
     }
-    if ctx.shell_temp.exists() && shell_write_proc(ctx, ms, &fmt) { any = true; }
+    if ctx.shell_temp.exists() && shell_write_proc(ctx, ms) { any = true; }
     let mut max: Option<i64> = None;
     let mut verified = false;
     for z in &shell_zones {
@@ -962,6 +936,12 @@ pub fn read_real(ctx: &Ctx, zones: &[Zone]) -> (String, Option<i64>, String, Str
             }
         }
     }
+    read_real_live(ctx, zones)
+}
+
+/* daemon 写 sensor 缓存时必须绕过缓存本身，否则一次错误读数会被每轮原样写回，
+ * 330 秒过期也永远不会发生，界面就长期显示错误的“真实 12℃”。 */
+pub fn read_real_live(ctx: &Ctx, zones: &[Zone]) -> (String, Option<i64>, String, String, i64) {
     if let Some(i) = pick_batt_zone(zones) {
         let z = &zones[i];
         let name = z.path.file_name().unwrap_or_default().to_string_lossy().to_string();
